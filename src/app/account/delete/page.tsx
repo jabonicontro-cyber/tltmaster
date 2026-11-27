@@ -5,7 +5,7 @@ import { TriangleAlert } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
 import { DeleteAccountForm, FinishDeletionForm } from "@/components/account/delete-account-form";
 import { deletionSummary, refusalText } from "@/lib/account-deletion";
-import { myDeletionState } from "@/server/account-deletion";
+import { deletionConfirm, myDeletionState } from "@/server/account-deletion";
 import { getAccess } from "@/server/auth";
 import { mfaBlocks } from "@/server/mfa";
 import { platformStaffLevel } from "@/server/platform";
@@ -15,8 +15,9 @@ export const metadata = { title: "Delete my account" };
 
 /**
  * Delete my account (APP1; Apple 5.1.1(v)). Reached from My profile → Account, and from the no-access page. Says
- * exactly what happens and what stays before anything is asked; a refusal (only owner, demo, Taviron team, support
- * visit, portal sign-in) is shown with its next step instead of the form. The database decides (migration
+ * exactly what happens and what stays before anything is asked; a refusal (only owner, inside a demo while also having
+ * a real company, a role preview, Taviron team, support visit, portal sign-in) is shown with its next step instead of
+ * the form. The database decides (migration
  * 20261120024900); the person's own account only.
  */
 export default async function DeleteAccountPage() {
@@ -45,7 +46,8 @@ export default async function DeleteAccountPage() {
   }
 
   // The Taviron team is told before anything else, so this never becomes a path around the team rules.
-  const refusal = access.support ? "support_visit" : (await platformStaffLevel()) ? "platform_team" : state.refusal;
+  // A role preview is known only here (a cookie), so it is checked before the database's answer.
+  const refusal = access.support ? "support_visit" : (await platformStaffLevel()) ? "platform_team" : access.preview ? "preview" : state.refusal;
   if (refusal) {
     const r = refusalText(refusal, state.companies);
     return (
@@ -91,7 +93,7 @@ export default async function DeleteAccountPage() {
           {s.final}
         </p>
       </section>
-      <DeleteAccountForm signedInRecently={state.signedInRecently} />
+      <DeleteAccountForm signedInRecently={state.signedInRecently} confirm={deletionConfirm(state)} />
       <BackLink href={back} />
     </Frame>
   );

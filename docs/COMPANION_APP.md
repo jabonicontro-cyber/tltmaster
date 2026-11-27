@@ -271,7 +271,7 @@ normal website and the home-screen install) nothing changes.
 
 ### 5a. Delete my account (APP1, owner decision 2026-11-27; Apple 5.1.1(v))
 
-**Status: code written, tested locally, committed on `app1-integrated` (owner decisions 10, 13 and 14 added
+**Status: code written, tested locally, committed on `app1-integrated` (owner decisions 10, 13, 14, 15 and 16 added
 2026-11-27); not pushed; migration `20261120024900_delete_my_account` applied to the local dev database only, not to
 any hosted database.** Wording is plain on purpose and goes to the
 lawyer in January.
@@ -282,17 +282,25 @@ behave alike.
 
 **The page says before anything is asked:** what happens (sign-in closed everywhere; own details erased; access to
 each company ends), what stays ("Your work records stay with <company> because they are business records … under your
-name"), who is told (each company's owners, in Taviron) and that it cannot be undone. Then: type **DELETE** and enter the
-password. Someone who signs in without a password (QR code, face or fingerprint) signs in again and deletes within 5
-minutes instead; someone with an authenticator app must be verified (two-step) first. The button stays off until the
-word is typed.
+name"), who is told (each company's owners, in Taviron) and that it cannot be undone. Then: type **DELETE** and confirm it
+is them **on this phone or computer** (security review L1, 2026-11-27): someone with an authenticator app enters a code
+from it (checked in this session, the same 5-wrong-codes limit as the two-step page); someone with a password enters it
+(this session signs in again with it; wrong passwords count toward the sign-in page's per-login limit, security review
+L2); someone who signs in without a password (QR code, face or fingerprint) signs out, signs in again and deletes within
+5 minutes. A confirmation from the last 5 minutes in this same session is enough without typing it again. The database
+checks this session's own sign-in methods in its token (`private.account_session_fresh`: the token's `amr` within 5
+minutes; for an account with a password only the password or the authenticator counts, never a QR code, email link or
+passkey alone), never `auth.users.last_sign_in_at`, which any sign-in anywhere refreshes (for example someone with
+sign-in management scanning the person's sign-in QR code). Two-step by text message only (where allowed): sign in
+again. The button stays off until the word is typed.
 
 **Refused, with the next step shown instead of the form** (and refused again by the server action and the database):
 
 | Who | What they see |
 | --- | --- |
 | A real company's only owner | "You are the only owner of <company>" and how to make someone else an owner (People → Sign-ins & roles), with a button there. A second active owner who has not deleted their own account is required. A demo never counts here. |
-| Someone working inside a demo company (a demo sign-in, the presenter, any role preview) | "Not available in a demo" (DEMO_TENANTS §2); someone who also works for a real company is told to switch to it first. A demo membership alone does not refuse (owner decision 14). |
+| Someone working inside a demo company who also has a real company (active access to a real, active company) | "Not available in a demo": switch to the own company first, then delete from there (DEMO_TENANTS §2). A demo membership alone does not refuse (owner decision 14), and **a sign-in whose only companies are demos can delete itself** (owner decision 15; Apple's reviewer tests deletion with a demo login): see below. |
+| Someone viewing a demo as another role (role preview, Change view) | "Not available while you view the demo as another role": go back to their own view first (Change view → Myself). A preview is a cookie on the app server, never database state, so the page and the server action refuse it; the database cannot see it. |
 | The Taviron team (active `private.platform_admins`) | "Ask another Taviron Admin to remove your Taviron access first." So this never becomes a way around the team rules. |
 | A Taviron support visit | "Only the person can delete their own account. A Taviron support visit cannot." (also the membership triggers). |
 | A sign-in that is also a customer portal account | Ask the company that invited them to the portal to remove the portal access first (see open questions). |
@@ -312,30 +320,57 @@ a delete would remove or anonymise company records.
 | --- | --- |
 | Phone, the name they chose to be shown by, profile photo, email on the profile (placeholder) | Name on record (`profiles.full_name`), so records still say who did the work |
 | Sign-in: email in Auth (placeholder), password (random), Auth metadata, authenticator factors, passkeys (face or fingerprint), recovery codes and attempts, open sign-in QR codes (closed), sessions (signed out, banned) | Tickets, inspections, hours, time off, work orders, messages they sent, conversation history, customer activities, field reports, alert acknowledgments, announcement receipts |
-| Settings: preferences, accessibility, notification settings and quiet hours, presence status, their own in-app notifications, push devices (when `push_devices` is installed, migration 20261120024800) | Audit history: every event stays; one new event per real company: "<name> deleted their account" (with whether a driver record was made inactive) |
-| History values (owner decision 13): in the person's own profile events (`audit_events` with entity user = that person, in every company), each earlier phone and email value becomes "erased" (an empty value stays empty); other values in those events, other people's events and every other history stay as they are. `audit_events` stays append-only: the one exception (`private.account_history_erasure_ok`, used by `private.prevent_modification`) accepts only exactly that change, for a deleted account, during its deletion. No other history table keeps profile values: the profile is audited only into `audit_events`; security, platform, alert, conversation and ticket histories do not record the phone or email | The person's driver record in each real company, **marked inactive** (owner decision 10): the same change as Fleet's "Mark inactive" (the driver's history shows it; the People record follows only as with any deactivation, i.e. for a driver without a login; on leave and terminated stay). Earlier and planned assignments are **not** canceled, exactly as with any deactivation: they stay on the board under the inactive driver for dispatch to reassign. An owner can turn the record back on in Fleet, as today |
-| Pending company invitations (declined) | Employee directory record (the company's HR record) and the driver record itself (marked inactive, below), username reservation |
-| Company access: every membership ends, demo memberships too (owner decision 14) | Security log of the account (`private.security_events`, plus "account.deleted") and the record `private.account_deletions`. In a demo company nothing but the membership changes: sample data, the demo's drivers, history and notices stay; a demo left without an owner is noted in the Taviron team's activity log for staff to give it one |
+| Settings: accessibility, push devices (when `push_devices` is installed, migration 20261120024800); in real companies: preferences, notification settings and quiet hours, presence status, their own in-app notifications (a demo's stay with the demo, below) | Audit history: every event stays; one new event per real company: "<name> deleted their account" (with whether a driver record was made inactive) |
+| History values (owner decision 13): in the person's own profile events (`audit_events` with entity user = that person, in every real company; a demo's history stays as it is), each earlier phone and email value becomes "erased" (an empty value stays empty); other values in those events, other people's events and every other history stay as they are. `audit_events` stays append-only: the one exception (`private.account_history_erasure_ok`, used by `private.prevent_modification`) accepts only exactly that change, for a deleted account, during its deletion. No other history table keeps profile values: the profile is audited only into `audit_events`; security, platform, alert, conversation and ticket histories do not record the phone or email | The person's driver record in each real company, **marked inactive** (owner decision 10): the same change as Fleet's "Mark inactive" (the driver's history shows it; the People record follows only as with any deactivation, i.e. for a driver without a login; on leave and terminated stay). Earlier and planned assignments are **not** canceled, exactly as with any deactivation: they stay on the board under the inactive driver for dispatch to reassign. An owner can turn the record back on in Fleet, as today |
+| Pending invitations to real companies (declined; a demo's stays pending, the sign-in is closed anyway) | Employee directory record (the company's HR record) and the driver record itself (marked inactive, below), username reservation |
+| Company access: every membership ends, demo memberships too (owner decisions 14 and 15) | Security log of the account (`private.security_events`, plus "account.deleted") and the record `private.account_deletions`. In a demo company nothing but the membership changes: sample data, the demo's drivers, history and notices stay, the person's own notices, settings, presence, profile history and pending invitation there included; a demo left without an owner is noted in the Taviron team's activity log for staff to give it one |
 
 **Owners are told** in the app (notification "<name> deleted their Taviron account. Their work records stay with the
 company.", or, where their driver record was made inactive, "<name> deleted their Taviron account. Their driver record
 is now inactive. Their work records stay with the company.", linking to People → Sign-ins & roles), in every real
-company where the person had active access or a driver record. **No email is sent:** there is no existing email path
-for this kind of notice, so it is in-app only. A demo's owners are not told (nothing changes in a demo).
+company where the person had active access or a driver record. **Loads to reassign (owner decision 16):** where the
+driver record was made inactive and upcoming loads are still assigned to it in that company, the notice adds "N upcoming
+loads are still assigned to them: reassign them on the Dispatch board." ("1 upcoming load is still assigned to them:
+reassign it on the Dispatch board.") and links to the Dispatch board on the first of those days
+(`/dispatch?date=<day>`) instead of People. Upcoming means: an active assignment of that company's driver record linked
+to the person, the load's date today or later on the company's business day, the load not canceled, not released (a
+truck-day slot) and not delivered on a live ticket (a set-number-of-loads order), its order not completed or canceled.
+Only that company's own loads count; with none the sentence is left out. Nothing is reassigned. A notice holds 200
+characters, so the loads sentence always fits: "Their work records stay with the company." is left out when it does not
+fit, then the name is shortened. **No email is sent and no phone notification:** there is no existing email path for
+this kind of notice, and the "membership" notices are never pushed, so it is in-app only. A demo's owners are not told
+(nothing changes in a demo).
+
+**A sign-in with only demos (owner decision 15):** a prospect demo login (or any sign-in whose only active companies
+are demos) deletes itself exactly as a real account, from inside the demo: the sign-in is closed the same way, its
+own details erased, every demo membership ends, and it can never be given access again. The demo company and its
+sample data stay as they are (no deletion event and no notice in the demo beyond the membership's own history line;
+the Taviron team's activity log records it, as for any demo membership); a demo left without an owner is fine, for
+staff to give it one. The page says "Your access to the demo <name> ends. The demo and its sample data stay as they
+are."
 
 **Never again:** a deleted account cannot be given access again (membership turned back on or added, portal account,
 invitation: database triggers), and a company cannot lift its ban (`account_unblock_allowed`). The address is free:
 the person can get a new account with the same email.
 
 **Tests:** `tests/db/delete-account.test.ts` (own only; others untouched; DELETE, fresh sign-in and two-step; only
-owner refused, second owner allowed and told; support visit, working inside a demo, Taviron team and portal refused;
+owner refused, second owner allowed and told; this session's own proof only (a fresh sign-in elsewhere, a QR code,
+link or passkey alone for an account with a password, a token without methods or with a future time are refused; the
+password or authenticator code in this session allowed); support visit, working inside a demo while also having a real company,
+Taviron team and portal refused; a demo-only sign-in deletes itself, demo data untouched, never given access again; an
+ended real membership does not hold back a person inside a demo; the owners' notice counts only that company's upcoming
+loads still assigned (yesterday's, delivered, canceled and another driver's not counted), none leaves the sentence out,
+a long name is shortened to keep it, no phone notification;
 erased vs kept; earlier phone and email values in the history become "erased", the events stay, a colleague's history
 untouched, nobody can blank history by hand; driver record inactive with its history line, assignments kept, owners
 told, an owner turns it back on; a demo membership does not block, ends, leaves the demo untouched and without an owner
-noted for staff, the console still opens it; several companies; never given access again; closure confirmed only from
+noted for staff, the console still opens it; the person's own notices, settings, presence, history and invitation in
+a demo stay while the real company's are erased; several companies; never given access again; closure confirmed only from
 Auth),
 `tests/unit/account-deletion.test.ts`, `tests/e2e/delete-account.spec.ts` (a fresh person deletes their account and can
-no longer sign in; the only owner sees the refusal). Rollback: `supabase/rollbacks/20261120024900_delete_my_account.down.sql`
+no longer sign in; the only owner sees the refusal; a demo-only owner login is refused in a role preview, then deletes
+itself and can no longer sign in, the demo's sample data untouched; wrong passwords reach the sign-in limit and then
+even the right one is refused; an owner with an authenticator confirms with a code, a wrong code deletes nothing). Rollback: `supabase/rollbacks/20261120024900_delete_my_account.down.sql`
 (keeps `private.account_deletions`; deleted accounts stay deleted).
 
 **Open product questions (not decided, not built):** see master plan APP1.

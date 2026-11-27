@@ -31,12 +31,17 @@ describe("delete my account wording", () => {
     expect(only.body).toContain("People → Sign-ins & roles");
     expect(refusalText("platform_team").body).toBe("Ask another Taviron Admin to remove your Taviron access first.");
     expect(refusalText("demo").title).toBe("Not available in a demo");
-    // Working inside a demo with a real company too (owner decision 14): switch to the own company first.
-    expect(refusalText("demo", [{ name: "Prairie Lantern", role: "owner", only_owner: false, demo: true }]).body).toBe("Demo sign-ins belong to Taviron. Nothing in a demo can be deleted.");
+    // Working inside a demo with a real company too (owner decisions 14 and 15): switch to the own company first. The
+    // database never sends this code for a sign-in that has only demos (it may delete itself).
     expect(refusalText("demo", [{ name: "Prairie Lantern", role: "owner", only_owner: false, demo: true }, { name: "Prairie Haul", role: "driver", only_owner: false }]).body)
       .toBe("You are working in a demo right now. Switch to your own company first (tap your picture at the top, then the company), then open Delete my account again.");
+    // A role preview (app server only): back to the person's own view first.
+    expect(refusalText("preview")).toEqual({
+      title: "Not available while you view the demo as another role",
+      body: "Go back to your own view first (tap your picture at the top, Change view, Myself), then open Delete my account again.",
+    });
     expect(refusalText("support_visit").body).toContain("Only the person can delete their own account");
-    for (const code of ["support_visit", "platform_team", "demo", "portal", "only_owner"] as const) {
+    for (const code of ["support_visit", "platform_team", "preview", "demo", "portal", "only_owner"] as const) {
       const r = refusalText(code);
       expect(`${r.title} ${r.body}`).not.toMatch(/—|42501|auth\.|uuid/);
     }
@@ -50,11 +55,18 @@ describe("delete my account wording", () => {
     expect(s.access).toBe("Your access to Prairie Haul ends.");
     // A demo membership (owner decision 14): its access ends; the demo is not named as keeping records or telling owners.
     const withDemo = deletionSummary([{ name: "Prairie Haul", role: "driver", only_owner: false }, { name: "Prairie Lantern (demo)", role: "owner", only_owner: false, demo: true }], "");
-    expect(withDemo.access).toBe("Your access to Prairie Haul ends. Your access to the demo Prairie Lantern (demo) ends too; nothing in a demo changes.");
+    expect(withDemo.access).toBe("Your access to Prairie Haul ends. Your access to the demo Prairie Lantern (demo) ends too. Nothing in a demo changes, including your notifications, settings and history there.");
     expect(withDemo.kept).not.toContain("Prairie Lantern");
     expect(withDemo.told).toBe("The owners of Prairie Haul are told in Taviron that you deleted your account.");
+    // A sign-in with only a demo (owner decision 15): its demo access ends; the demo and its sample data stay.
+    const demoOnly = deletionSummary([{ name: "Prairie Lantern Freight", role: "owner", only_owner: false, demo: true }], "Dana Demo");
+    expect(demoOnly.access).toBe("Your access to the demo Prairie Lantern Freight ends. The demo stays as it is: its sample data, and your notifications, settings and history there.");
+    // Only what really goes: nothing company-scoped in a demo is claimed as erased.
+    expect(demoOnly.erased).toBe("Your own details are erased: your phone number, the name you chose to be shown by, your photo, your accessibility settings and your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications).");
+    expect(demoOnly.kept).toBe("");
+    expect(demoOnly.told).toBe("");
     expect(deletionSummary([{ name: "A", role: "owner", only_owner: false, demo: true }, { name: "B", role: "office", only_owner: false, demo: true }], "").access)
-      .toBe("Your access to the demos A and B ends too; nothing in a demo changes.");
+      .toBe("Your access to the demos A and B ends. The demos stay as they are: their sample data, and your notifications, settings and history there.");
     const none = deletionSummary([], "");
     expect(none.kept).toBe("");
     expect(none.told).toBe("");

@@ -19,7 +19,29 @@ const MISSING = new Set(["PGRST202", "42883"]);
 export type DeletionState =
   | { state: "unavailable" }
   | { state: "deleted"; signInClosed: boolean }
-  | { state: "active"; refusal: DeletionRefusal | null; signedInRecently: boolean; needsTwoStep: boolean; companies: DeletionCompany[] };
+  | {
+      state: "active";
+      refusal: DeletionRefusal | null;
+      /** THIS session proved who it is in the last 5 minutes (private.account_session_fresh), not any sign-in anywhere. */
+      signedInRecently: boolean;
+      needsTwoStep: boolean;
+      hasPassword: boolean;
+      /** A verified authenticator app (totp): its code confirms it is the person. */
+      hasAuthenticator: boolean;
+      /** Any verified two-step method (an authenticator app, or text messages where the server allows them). */
+      hasTwoStep: boolean;
+      companies: DeletionCompany[];
+    };
+
+/** How the page asks the person to confirm it is them: an authenticator code, the password, or signing in again. */
+export type DeletionConfirm = "code" | "password" | "signin";
+
+export function deletionConfirm(state: { hasAuthenticator: boolean; hasTwoStep: boolean; hasPassword: boolean }): DeletionConfirm {
+  if (state.hasAuthenticator) return "code";
+  // Two-step by text message only: a password sign-in here would lose it, so the person signs in again instead.
+  if (state.hasTwoStep) return "signin";
+  return state.hasPassword ? "password" : "signin";
+}
 
 /** The caller's own state, from the database (never from the request). */
 export async function myDeletionState(supabase: Db): Promise<DeletionState> {
@@ -28,9 +50,15 @@ export async function myDeletionState(supabase: Db): Promise<DeletionState> {
     if (!MISSING.has(error.code ?? "")) console.error("Account deletion state failed", { code: error.code });
     return { state: "unavailable" };
   }
-  const r = data as { state: string; sign_in_closed?: boolean; refusal?: DeletionRefusal | null; signed_in_recently?: boolean; needs_two_step?: boolean; companies?: DeletionCompany[] };
+  const r = data as {
+    state: string; sign_in_closed?: boolean; refusal?: DeletionRefusal | null; signed_in_recently?: boolean; needs_two_step?: boolean;
+    has_password?: boolean; has_authenticator?: boolean; has_two_step?: boolean; companies?: DeletionCompany[];
+  };
   if (r.state === "deleted") return { state: "deleted", signInClosed: Boolean(r.sign_in_closed) };
-  return { state: "active", refusal: r.refusal ?? null, signedInRecently: Boolean(r.signed_in_recently), needsTwoStep: Boolean(r.needs_two_step), companies: r.companies ?? [] };
+  return {
+    state: "active", refusal: r.refusal ?? null, signedInRecently: Boolean(r.signed_in_recently), needsTwoStep: Boolean(r.needs_two_step),
+    hasPassword: Boolean(r.has_password), hasAuthenticator: Boolean(r.has_authenticator), hasTwoStep: Boolean(r.has_two_step), companies: r.companies ?? [],
+  };
 }
 
 /**

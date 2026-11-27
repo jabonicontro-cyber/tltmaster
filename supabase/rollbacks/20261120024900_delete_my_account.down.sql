@@ -1,5 +1,6 @@
 -- Rollback of 20261120024900_delete_my_account (APP1 "Delete my account"). Run with psql -v ON_ERROR_STOP=1 -1 -f.
---   * The functions go; the app then answers "Delete my account is not available yet" and deletes nothing.
+--   * The functions go (owner decisions 15 and 16, the demo-only deletion and the loads in the owners' notice, live in
+--     their bodies and go with them); the app then answers "Delete my account is not available yet" and deletes nothing.
 --   * The guards against giving a deleted account access again go, and the profile audit trigger and
 --     account_unblock_allowed are restored exactly as before.
 --   * private.prevent_modification is restored exactly as 20261120013000 left it (history fully append-only again).
@@ -70,6 +71,7 @@ drop function if exists public.my_account_deletion_finish();
 drop function if exists public.delete_my_account(text);
 drop function if exists public.my_account_deletion();
 drop function if exists private.account_deletion_refusal(uuid);
+drop function if exists private.account_session_fresh(uuid);
 drop function if exists private.account_only_owner_of(uuid);
 drop function if exists private.deleted_account_email(uuid);
 drop function if exists private.account_history_erasure_ok(jsonb, jsonb);

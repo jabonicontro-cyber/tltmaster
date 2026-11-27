@@ -18,17 +18,26 @@
 --   * public.my_account_deletion(): what the page shows. The caller's own account only (auth.uid()).
 --   * public.delete_my_account(p_confirm): the data part, in one transaction, own account only. Refused during a
 --     Taviron support visit, for the Taviron team (an active private.platform_admins row), while working inside a demo
---     company (which is also where every role preview happens), for a sign-in that is also a customer portal account,
---     for a real company's only owner, without the typed word DELETE, without a sign-in in the last 5 minutes (the app
---     asks for the password again) and below two-step verification for anyone who has an authenticator. Erases the
---     person's own details (phone, display name, photo, email on the profile, preferences, accessibility,
---     notification settings, presence, their own notifications, recovery codes, open sign-in QR codes, pending
---     invitations, push devices when that table exists), ends every membership (demo memberships too), marks the
+--     company for a person who also has a real company (they switch to it first; owner decision 15: a sign-in that has
+--     only demos can delete itself; role previews are refused by the app server, which is the only place they exist),
+--     for a sign-in that is also a customer portal account,
+--     for a real company's only owner, without the typed word DELETE, unless THIS session proved who it is in the
+--     last 5 minutes (private.account_session_fresh: the session's own sign-in methods in its token, never
+--     auth.users.last_sign_in_at, which any sign-in anywhere refreshes; an account with a password needs its password
+--     or its own authenticator code, not a QR code, link or passkey alone; the app asks for one of them again on the
+--     page) and below two-step verification for anyone who has an authenticator. Erases the person's own details
+--     (phone, display name, photo, email on the profile, accessibility, recovery codes, open sign-in QR codes, push
+--     devices when that table exists; in real companies their preferences, notification settings, presence, own
+--     notifications and pending invitations), ends every membership (demo memberships too), marks the
 --     person's driver records inactive in each real company (owner decision 10: the same change as Fleet's "Mark
 --     inactive"; history kept; an owner can turn it back on), blanks the person's earlier phone and email values in
---     the change history (owner decision 13: "erased"; the events stay), writes one audit event per real company
---     ("<name> deleted their account") and tells each real company's owners in the app. Demo companies (owner
---     decision 14): only the membership ends; their sample data, history and owners are not touched, and a demo left
+--     the change history of real companies (owner decision 13: "erased"; the events stay), writes one audit event per
+--     real company
+--     ("<name> deleted their account") and tells each real company's owners in the app (owner decision 16: where the
+--     driver record became inactive, the notice also says how many upcoming loads are still assigned to it and links
+--     to the Dispatch board on the first of those days; nothing is reassigned). Demo companies (owner decisions 14
+--     and 15): only the membership ends (the person's own notifications, settings, invitations and history there stay
+--     too; the sign-in is closed anyway); their sample data, history and owners are not touched, and a demo left
 --     without an owner is noted in the Taviron team's log for staff to give it a new owner. Idempotent: a repeat
 --     returns the earlier result.
 --   * private.account_erase_contact(details): the change-history details with the person's phone and email values
@@ -117,6 +126,8 @@ begin
     return false;
   end if;
   if not exists (select 1 from private.account_deletions d where d.user_id::text = v_user) then return false; end if;
+  -- Never a demo company's history (owner decisions 14 and 15).
+  if exists (select 1 from public.companies c where c.id::text = p_old ->> 'company_id' and c.is_demo) then return false; end if;
   return (p_new - 'details') = (p_old - 'details')
      and (p_new -> 'details') = private.account_erase_contact(p_old -> 'details');
 end;
@@ -163,8 +174,10 @@ $$;
 /**
  * Why the caller may not delete their account, or null when they may. Codes: support_visit, platform_team, demo,
  * portal, only_owner. Internal; the public functions below call it for auth.uid() only. "demo": the person is working
- * inside a demo company right now (role previews exist only there); a demo membership alone does not refuse (owner
- * decision 14), the person switches to their own company first.
+ * inside a demo company right now and also has a real company (owner decisions 14 and 15): they switch to their own
+ * company first. A sign-in whose only companies are demos may delete itself (owner decision 15; Apple's reviewer tests
+ * with a demo login); a demo membership alone never refuses. Role previews are cookies on the app server, not
+ * database state: the app refuses them before calling here.
  */
 create or replace function private.account_deletion_refusal(p_user uuid)
 returns text
@@ -176,7 +189,11 @@ as $$
 begin
   if private.support_company() is not null then return 'support_visit'; end if;
   if exists (select 1 from private.platform_admins a where a.user_id = p_user and a.revoked_at is null) then return 'platform_team'; end if;
-  if exists (select 1 from public.companies c where c.id = private.current_company_id() and c.is_demo) then return 'demo'; end if;
+  if exists (select 1 from public.companies c where c.id = private.current_company_id() and c.is_demo)
+     and exists (select 1 from public.company_memberships m join public.companies r on r.id = m.company_id
+                 where m.user_id = p_user and m.active and r.active and not r.is_demo) then
+    return 'demo';
+  end if;
   if exists (select 1 from public.portal_accounts a where a.user_id = p_user and a.status in ('invited', 'active')) then return 'portal'; end if;
   if exists (select 1 from private.account_only_owner_of(p_user)) then return 'only_owner'; end if;
   return null;
@@ -208,6 +225,31 @@ $$;
 revoke all on function private.account_only_owner_of(uuid) from public, anon, authenticated;
 revoke all on function private.account_deletion_refusal(uuid) from public, anon, authenticated;
 
+/**
+ * Whether THIS session proved who it is in the last 5 minutes (security review L1). Reads only the caller's own token
+ * (auth.jwt() -> 'amr': each sign-in method of this session with its time), never auth.users.last_sign_in_at, which
+ * any sign-in by the person anywhere refreshes (someone with users.manage scanning the person's sign-in QR code, for
+ * example). For an account with a password, only the password or the account's own authenticator code (totp) counts;
+ * a fresh QR code, email link or passkey sign-in alone does not. An account without a password (QR, passkey) counts
+ * any method of this session. Not security definer: called only from the definer functions below (it reads
+ * auth.users with their rights); not granted to anyone.
+ */
+create or replace function private.account_session_fresh(p_user uuid)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from jsonb_array_elements(case when jsonb_typeof(auth.jwt() -> 'amr') = 'array' then auth.jwt() -> 'amr' else '[]'::jsonb end) e
+    where jsonb_typeof(e -> 'timestamp') = 'number'
+      and to_timestamp((e ->> 'timestamp')::double precision) between now() - interval '5 minutes' and now() + interval '1 minute'
+      and (e ->> 'method' in ('password', 'totp')
+           or not exists (select 1 from auth.users u where u.id = p_user and coalesce(u.encrypted_password, '') <> '')))
+$$;
+revoke all on function private.account_session_fresh(uuid) from public, anon, authenticated;
+
 /** What "Delete my account" shows: the caller's own state only. */
 create or replace function public.my_account_deletion()
 returns jsonb
@@ -219,18 +261,20 @@ as $$
 declare
   v_user uuid := auth.uid();
   v_deleted private.account_deletions%rowtype;
-  v_signed timestamptz;
 begin
   if v_user is null then raise exception 'Sign in first.' using errcode = '42501'; end if;
   select * into v_deleted from private.account_deletions where user_id = v_user;
   if found then
     return jsonb_build_object('state', 'deleted', 'sign_in_closed', v_deleted.sign_in_closed_at is not null);
   end if;
-  select u.last_sign_in_at into v_signed from auth.users u where u.id = v_user;
   return jsonb_build_object(
     'state', 'active',
     'refusal', private.account_deletion_refusal(v_user),
-    'signed_in_recently', coalesce(v_signed >= now() - interval '5 minutes', false),
+    -- This session proved who it is in the last 5 minutes (private.account_session_fresh).
+    'signed_in_recently', private.account_session_fresh(v_user),
+    'has_password', exists (select 1 from auth.users u where u.id = v_user and coalesce(u.encrypted_password, '') <> ''),
+    'has_authenticator', exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified' and f.factor_type = 'totp'),
+    'has_two_step', exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified'),
     'needs_two_step', exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified') and not private.aal2(),
     'companies', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -255,7 +299,6 @@ as $$
 declare
   v_user uuid := auth.uid();
   v_refusal text;
-  v_signed timestamptz;
   v_name text;
   v_active uuid[];
   v_all uuid[];
@@ -265,6 +308,12 @@ declare
   v_owner uuid;
   v_notified integer := 0;
   v_erased integer := 0;
+  v_upcoming integer;
+  v_upcoming_all integer := 0;
+  v_first date;
+  v_loads text;
+  v_rest text;
+  v_notice text;
 begin
   if v_user is null then raise exception 'Sign in first.' using errcode = '42501'; end if;
   if exists (select 1 from private.account_deletions where user_id = v_user) then
@@ -299,9 +348,15 @@ begin
   if exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified') and not private.aal2() then
     raise exception 'Verify with your authenticator app first.' using errcode = '42501';
   end if;
-  select u.last_sign_in_at into v_signed from auth.users u where u.id = v_user;
-  if v_signed is null or v_signed < now() - interval '5 minutes' then
-    raise exception 'Enter your password again to delete your account.' using errcode = '42501';
+  -- This session, not any sign-in anywhere (security review L1).
+  if not private.account_session_fresh(v_user) then
+    raise exception '%', case
+      when exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified' and f.factor_type = 'totp')
+        then 'Enter a code from your authenticator app again to delete your account.'
+      when exists (select 1 from auth.users u where u.id = v_user and coalesce(u.encrypted_password, '') <> '')
+        then 'Enter your password again to delete your account.'
+      else 'Sign in again, then delete your account within 5 minutes.' end
+      using errcode = '42501';
   end if;
 
   select coalesce(nullif(trim(p.full_name), ''), nullif(trim(p.display_name), ''), 'A person') into v_name
@@ -332,7 +387,10 @@ begin
   select coalesce(array_agg(distinct off.company_id), '{}') into v_drivers_off from off;
   v_all := array(select distinct x from unnest(v_all || v_drivers_off) x);
   v_active := array(select distinct x from unnest(v_active || v_drivers_off) x);
-  update public.membership_invitations set status = 'declined', decided_at = now() where user_id = v_user and status = 'pending';
+  -- In real companies only: in a demo nothing changes but the membership (owner decisions 14 and 15).
+  update public.membership_invitations i set status = 'declined', decided_at = now()
+   where i.user_id = v_user and i.status = 'pending'
+     and not exists (select 1 from public.companies c where c.id = i.company_id and c.is_demo);
   update private.signin_qr_codes set closed_at = now(), outcome = 'cancelled' where user_id = v_user and closed_at is null;
 
   -- The person's own details. The profile audit trigger is skipped for this one update, so the audit history keeps
@@ -343,11 +401,16 @@ begin
    where id = v_user;
   perform set_config('tlt.account_deletion', '', true);
   delete from private.profile_photos where user_id = v_user;
-  delete from public.user_preferences where user_id = v_user;
+  -- Company-scoped settings and notices: real companies only; a demo's stay as they are (owner decisions 14 and 15).
+  delete from public.user_preferences x where x.user_id = v_user
+     and not exists (select 1 from public.companies c where c.id = x.company_id and c.is_demo);
   delete from public.user_accessibility where user_id = v_user;
-  delete from public.comm_preferences where user_id = v_user;
-  delete from public.user_presence where user_id = v_user;
-  delete from public.comm_notifications where user_id = v_user;
+  delete from public.comm_preferences x where x.user_id = v_user
+     and not exists (select 1 from public.companies c where c.id = x.company_id and c.is_demo);
+  delete from public.user_presence x where x.user_id = v_user
+     and not exists (select 1 from public.companies c where c.id = x.company_id and c.is_demo);
+  delete from public.comm_notifications x where x.user_id = v_user
+     and not exists (select 1 from public.companies c where c.id = x.company_id and c.is_demo);
   delete from private.mfa_recovery_codes where user_id = v_user;
   delete from private.mfa_recovery_confirmations where user_id = v_user;
   delete from private.mfa_attempts where user_id = v_user;
@@ -362,11 +425,13 @@ begin
   values (v_user, 'account.deleted', jsonb_build_object('companies', cardinality(v_all), 'demos', cardinality(v_demos)));
 
   -- Earlier phone and email values in the person's own profile events become "erased" (owner decision 13), in every
-  -- company; the events stay. Only events about this person's profile (entity user = this person), never anyone else's.
+  -- real company; the events stay. Only events about this person's profile (entity user = this person), never anyone
+  -- else's. A demo's history stays as it is (owner decisions 14 and 15).
   perform set_config('tlt.account_erasure', v_user::text, true);
   update public.audit_events e set details = private.account_erase_contact(e.details)
    where e.entity_type = 'user' and e.entity_id = v_user and (e.details ? 'phone' or e.details ? 'email')
-     and e.details is distinct from private.account_erase_contact(e.details);
+     and e.details is distinct from private.account_erase_contact(e.details)
+     and not exists (select 1 from public.companies c where c.id = e.company_id and c.is_demo);
   get diagnostics v_erased = row_count;
   perform set_config('tlt.account_erasure', '', true);
 
@@ -377,20 +442,54 @@ begin
   end loop;
 
   foreach v_company in array v_active loop
+    -- Owner decision 16: where the driver record became inactive, the upcoming loads still assigned to it in this
+    -- company (today onward on the company's business day; the load not canceled, not released, not delivered on a
+    -- live ticket, its order not completed or canceled). Counted only; nothing is reassigned.
+    v_upcoming := 0;
+    v_first := null;
+    if v_company = any (v_drivers_off) then
+      select count(distinct l.id)::int, min(l.load_date) into v_upcoming, v_first
+      from public.drivers d
+      join public.dispatch_assignments a on a.company_id = d.company_id and a.driver_id = d.id and a.status = 'active'
+      join public.order_loads l on l.id = a.load_id and l.company_id = a.company_id
+      join public.orders o on o.id = l.order_id and o.company_id = l.company_id
+      where d.company_id = v_company and d.user_id = v_user
+        and l.status = 'planned' and l.released_at is null
+        and l.load_date >= private.business_today(v_company)
+        and o.status not in ('completed', 'canceled')
+        and not (o.job_type = 'loads' and exists (
+          select 1 from public.delivery_tickets t
+          where t.company_id = l.company_id and t.load_id = l.id and t.status in ('submitted', 'needs_review', 'accepted')));
+    end if;
+    v_upcoming_all := v_upcoming_all + coalesce(v_upcoming, 0);
+    v_loads := case when v_upcoming = 1 then '1 upcoming load is still assigned to them: reassign it on the Dispatch board. '
+                    when v_upcoming > 1 then v_upcoming || ' upcoming loads are still assigned to them: reassign them on the Dispatch board. '
+                    else '' end;
+    -- A notice title holds 200 characters (private.comm_notify). The loads sentence is what the owner must act on, so
+    -- it always fits: "Their work records stay with the company." is left out when it does not fit, then the name is
+    -- shortened.
+    v_rest := ' deleted their Taviron account. '
+      || case when v_company = any (v_drivers_off) then 'Their driver record is now inactive. ' else '' end
+      || v_loads;
+    v_notice := v_name || v_rest || 'Their work records stay with the company.';
+    if length(v_notice) > 200 then
+      v_rest := rtrim(v_rest);
+      v_notice := case when length(v_name || v_rest) <= 200 then v_name || v_rest
+                       else rtrim(left(v_name, 199 - length(v_rest))) || '…' || v_rest end;
+    end if;
     for v_owner in
       select m.user_id from public.company_memberships m
       where m.company_id = v_company and m.active and m.role = 'owner' and m.user_id <> v_user
         and not exists (select 1 from private.account_deletions d where d.user_id = m.user_id)
     loop
-      perform private.comm_notify(v_company, v_owner, 'membership',
-        v_name || ' deleted their Taviron account. '
-          || case when v_company = any (v_drivers_off) then 'Their driver record is now inactive. ' else '' end
-          || 'Their work records stay with the company.', '/employees?view=access');
+      perform private.comm_notify(v_company, v_owner, 'membership', v_notice,
+        case when v_upcoming > 0 then '/dispatch?date=' || v_first::text else '/employees?view=access' end);
       v_notified := v_notified + 1;
     end loop;
   end loop;
 
-  -- Demo companies: nothing in the demo changes (no event, no notice). The Taviron team's log says the membership
+  -- Demo companies (owner decisions 14 and 15, a demo-only sign-in included): nothing in the demo changes (no event,
+  -- no notice). The Taviron team's log says the membership
   -- ended, and when the demo has no owner left, that staff give it a new one.
   foreach v_company in array v_demos loop
     perform private.platform_log('demo_member_deleted_account', 'company', v_company::text,
@@ -403,7 +502,7 @@ begin
 
   return jsonb_build_object('already', false, 'companies', cardinality(v_all), 'demos', cardinality(v_demos),
                             'owners_notified', v_notified, 'drivers_inactive', cardinality(v_drivers_off),
-                            'history_erased', v_erased);
+                            'history_erased', v_erased, 'upcoming_loads', v_upcoming_all);
 end;
 $$;
 revoke all on function public.delete_my_account(text) from public, anon;

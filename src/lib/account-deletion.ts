@@ -19,7 +19,11 @@ export function confirmWordOk(value: unknown): boolean {
   return typeof value === "string" && value.trim().toUpperCase() === "DELETE";
 }
 
-export type DeletionRefusal = "support_visit" | "platform_team" | "demo" | "portal" | "only_owner";
+/**
+ * "preview" is decided by the app server only (a role preview is a cookie there, never database state); the others
+ * come from the database (private.account_deletion_refusal).
+ */
+export type DeletionRefusal = "support_visit" | "platform_team" | "preview" | "demo" | "portal" | "only_owner";
 
 export interface DeletionCompany {
   name: string;
@@ -42,12 +46,16 @@ export function refusalText(code: DeletionRefusal, companies: DeletionCompany[] 
       return { title: "Not available during a support visit", body: "Only the person can delete their own account. A Taviron support visit cannot." };
     case "platform_team":
       return { title: "You are on the Taviron team", body: "Ask another Taviron Admin to remove your Taviron access first." };
+    case "preview":
+      // A role preview (demo companies only) shows the demo as another role; it is not the person's own view.
+      return {
+        title: "Not available while you view the demo as another role",
+        body: "Go back to your own view first (tap your picture at the top, Change view, Myself), then open Delete my account again.",
+      };
     case "demo":
-      // Working inside a demo (or a role preview, which exists only there). Someone who also works for a real company
-      // switches to it first (owner decision 14); a sign-in that only has demos belongs to Taviron.
-      return companies.some((c) => !c.demo)
-        ? { title: "Not available in a demo", body: "You are working in a demo right now. Switch to your own company first (tap your picture at the top, then the company), then open Delete my account again." }
-        : { title: "Not available in a demo", body: "Demo sign-ins belong to Taviron. Nothing in a demo can be deleted." };
+      // Working inside a demo while also working for a real company (owner decisions 14 and 15): switch to it first. A
+      // sign-in that has only demos can delete itself, so the database never refuses it with this code.
+      return { title: "Not available in a demo", body: "You are working in a demo right now. Switch to your own company first (tap your picture at the top, then the company), then open Delete my account again." };
     case "portal":
       return {
         title: "This sign-in is also a customer portal account",
@@ -67,12 +75,20 @@ export function refusalText(code: DeletionRefusal, companies: DeletionCompany[] 
 export function deletionSummary(companies: DeletionCompany[], fullName: string) {
   const names = nameList(companies.filter((c) => !c.demo).map((c) => c.name));
   const demoList = companies.filter((c) => c.demo).map((c) => c.name);
-  const demos = demoList.length ? `Your access to the ${demoList.length === 1 ? "demo" : "demos"} ${nameList(demoList)} ends too; nothing in a demo changes.` : "";
+  const demoWord = demoList.length === 1 ? "demo" : "demos";
+  // Nothing in a demo changes but the access (owner decisions 14 and 15): the person's own notifications, settings and
+  // history there stay with the demo too.
+  const demos = !demoList.length
+    ? ""
+    : names
+      ? `Your access to the ${demoWord} ${nameList(demoList)} ends too. Nothing in a demo changes, including your notifications, settings and history there.`
+      : `Your access to the ${demoWord} ${nameList(demoList)} ends. The ${demoWord} ${demoList.length === 1 ? "stays" : "stay"} as ${demoList.length === 1 ? "it is" : "they are"}: ${demoList.length === 1 ? "its" : "their"} sample data, and your notifications, settings and history there.`;
   const access = [names ? `Your access to ${names} ends.` : "", demos];
   return {
     closed: "Your sign-in is closed. It stops working on every phone and computer, and you are signed out everywhere.",
-    erased:
-      "Your own details are erased: your phone number, the name you chose to be shown by, your photo, your settings, your notifications, your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications), and your earlier phone numbers and email addresses in the history of changes.",
+    erased: names
+      ? "Your own details are erased: your phone number, the name you chose to be shown by, your photo, your settings, your notifications, your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications), and your earlier phone numbers and email addresses in the history of changes."
+      : "Your own details are erased: your phone number, the name you chose to be shown by, your photo, your accessibility settings and your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications).",
     access: access.filter(Boolean).join(" "),
     kept: names
       ? `Your work records stay with ${names} because they are business records: tickets, inspections, hours, messages you sent and the history of changes. They stay under your name${fullName ? ` (${fullName})` : ""}. If you drive, your driver record is marked inactive.`
