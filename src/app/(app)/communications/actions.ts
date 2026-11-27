@@ -9,6 +9,7 @@ import {
 import { requireAccess } from "@/server/auth";
 import { dbErrorMessage, guard } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
+import { pushSoon } from "@/server/push";
 
 // Every rule (membership, history, edit windows, permissions, safety minimums,
 // tenancy) is enforced by the database functions; these actions validate input
@@ -44,6 +45,7 @@ export async function sendMessage(input: z.input<typeof messageSchema>): Promise
       p_conversation: p.data.conversationId, p_body: p.data.body, p_reply_to: p.data.replyTo, p_client_key: p.data.clientKey, p_attachments: p.data.attachments,
     });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon(); // a message from dispatch reaches the person's phone (kind only, never the text)
     refresh(p.data.conversationId);
     return ok({ id: data.id });
   });
@@ -354,6 +356,7 @@ export async function setAlertPriority(input: { id: string; priority: string; re
     if (!p.success) return fail(first(p.error));
     const { error } = await rpc("comm_alert_set_priority", { p_alert: p.data.id, p_priority: p.data.priority, p_reason: p.data.reason });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon();
     refresh();
     return ok(undefined, "Priority changed.");
   });
@@ -365,6 +368,7 @@ export async function reassignAlert(input: { id: string; from: string; to: strin
     if (!p.success) return fail(first(p.error));
     const { error } = await rpc("comm_alert_reassign", { p_alert: p.data.id, p_from: p.data.from, p_to: p.data.to, p_reason: p.data.reason });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon();
     refresh();
     return ok(undefined, "Responsibility reassigned.");
   });

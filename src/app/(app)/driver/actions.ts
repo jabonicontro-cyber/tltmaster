@@ -1,5 +1,6 @@
 "use server";
 
+import { pushSoon } from "@/server/push";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
@@ -63,6 +64,7 @@ export async function submitDriverTicket(input: z.input<typeof ticketInput>): Pr
       return fail(dbErrorMessage(error));
     }
     const r = data as { ticket_id: string; ticket_number: string; status: string; created: boolean };
+    pushSoon(); // a ticket ends the delivery: anything held while driving goes out as one catch-up
     revalidatePath("/driver");
     return ok({ ticketId: r.ticket_id, ticketNumber: r.ticket_number, status: r.status, created: r.created }, `Ticket ${r.ticket_number} sent to the office.`);
   }) as Promise<Outcome>;
@@ -111,6 +113,7 @@ export async function submitFieldReport(input: z.input<typeof reportInput>): Pro
       p_payload: { assignment_id: r.assignmentId, kind: r.kind, equipment: r.equipment, description: r.description, submission_key: r.submissionKey },
     });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon(); // a breakdown is a critical alert for the office
     revalidatePath("/driver");
     revalidatePath("/field-reports");
     const d = data as { created: boolean; report_id: string };

@@ -1,5 +1,6 @@
 "use server";
 
+import { pushSoon } from "@/server/push";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
@@ -76,6 +77,7 @@ export async function approvePlanAssignments(input: z.input<typeof approveInput>
         ? { loadId: item.loadId, assigned: false, message: `Not assigned: ${dbErrorMessage(error)}`, warnings: [] }
         : { loadId: item.loadId, assigned: true, message: "Assigned.", warnings: ((data as { warnings?: string[] } | null)?.warnings ?? []) });
     }
+    if (outcomes.some((o) => o.assigned)) pushSoon();
     revalidatePath("/dispatch");
     revalidatePath("/dispatch/plan");
     revalidatePath("/command-center");

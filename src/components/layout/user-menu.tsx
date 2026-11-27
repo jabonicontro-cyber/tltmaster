@@ -16,6 +16,8 @@ import { OPEN_DEMO_WELCOME } from "./demo-welcome";
 import { useState, useTransition } from "react";
 import { signOut } from "@/app/(auth)/actions";
 import { clearOffline, readOutbox } from "@/lib/offline/store";
+import { stopNativePush } from "@/lib/native-push";
+import { unregisterPushDevice } from "@/app/(app)/push-actions";
 import { switchCompany } from "@/app/account/actions";
 
 type CompanyItem = { id: string; name: string; current: boolean; role: string };
@@ -171,7 +173,8 @@ export function UserMenu({ name, email, photo = "", fallbackPhoto = "", roleLabe
                 const waiting = readOutbox().length;
                 if (waiting && !window.confirm(`${waiting} item${waiting === 1 ? " is" : "s are"} saved on this phone and not sent yet. Signing out deletes ${waiting === 1 ? "it" : "them"}. Sign out anyway?`)) { e.preventDefault(); return; }
                 clearOffline();
-                startSignOut(() => signOut());
+                // Store app (APP1): this phone stops getting this person's notifications before the sign-in ends.
+                startSignOut(async () => { await stopNativePush(unregisterPushDevice); await signOut(); });
               }}
               className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-2 text-sm text-ink outline-none hover:bg-surface focus:bg-surface data-[disabled]:opacity-60"
             >

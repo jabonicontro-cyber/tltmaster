@@ -70,6 +70,8 @@ const ALLOWED = new Set([
   // End-of-day summary (B97): demos never send it; Settings shows the figures without the switch.
   "src/app/(app)/settings/page.tsx",
   "src/app/portal/actions.ts", // PR1: a demo portal sends no password reset email
+  // Lock-screen notifications (APP1): a demo never registers a phone or sends a push (the database never queues one).
+  "src/lib/push.ts",
 ]);
 
 function files(dir: string): string[] {

@@ -1,5 +1,6 @@
 "use server";
 
+import { pushSoon } from "@/server/push";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
@@ -52,6 +53,7 @@ export async function saveOrderStops(orderId: string, stops: StopInput[], opts: 
     const supabase = await createClient();
     const { data, error } = await supabase.rpc("save_order_stops", { p_order: orderId, p_stops: parsed.data });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon(); // a stop added to an assigned load tells its driver
     revalidatePath(`/orders/${orderId}`);
     const count = Number(data ?? 0);
     if (count === 0) return ok({ count, warnings: [], placesSaved: 0 }, "Stops removed.");

@@ -5,12 +5,15 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { PhotoUploader } from "@/components/people/photo-uploader";
 import { ProfileForm } from "@/components/people/profile-form";
-import { ROLE_LABELS } from "@/lib/permissions";
+import { can, ROLE_LABELS } from "@/lib/permissions";
 import { requireAccess } from "@/server/auth";
 import { getMyProfile, photoUrl } from "@/server/data/profile";
 import { SecuritySection } from "@/components/security/security-section";
 import { AccessibilityForm } from "@/components/accessibility/accessibility-form";
 import { getMyAccessibility } from "@/server/data/accessibility";
+import { PushOffer } from "@/components/companion/native-push";
+import { pushAllowed } from "@/lib/push";
+import { pushPlatforms } from "@/server/push";
 
 export const metadata = { title: "My profile" };
 
@@ -52,6 +55,8 @@ export default async function ProfilePage() {
           <AccessibilityForm initial={accessibility} />
         </Card>
       </section>
+      {/* Lock-screen notifications (APP1): only inside the store app, while they are not allowed yet. */}
+      <div className="mt-5 empty:hidden"><PushOffer userId={access.userId} allowed={pushAllowed(access)} platforms={pushPlatforms()} audience={can(access, "driver.portal") ? "driver" : can(access, "maintenance.view") && !can(access, "dispatch.view") ? "mechanic" : "general"} always /></div>
       <SecuritySection />
       <Card className="mt-5">
         <CardHeader title="Managed by your company" description="Ask your company administrator to change these." />

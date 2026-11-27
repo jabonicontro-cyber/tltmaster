@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authorizedCron, housekeepingFailed } from "@/server/cron";
 import { createAdminClient } from "@/server/supabase/admin";
 import { runDailySummaries } from "@/server/daily-summary";
+import { drainPush } from "@/server/push/drain";
 
 // Scheduled Communications housekeeping (Vercel Cron, vercel.json): escalations, document alerts, workspace
 // archiving and the 14-day message retention for every company (public.comm_housekeeping_all), then removal of
@@ -57,11 +58,16 @@ export async function GET(request: Request) {
     summaries = { error: "Daily summaries failed; they are retried on the next run." };
   }
 
+  // Lock-screen notifications (APP1): the same drain as /api/cron/push, which cannot have its own daily job on this plan.
+  // A failure here is logged and retried by the next action or run; it does not fail the housekeeping run.
+  const push = await drainPush(admin).catch(() => ({ status: "error" as const }));
+  if (push.status === "error") console.error("comm-housekeeping: push drain failed");
+
   // Partial failures must be visible: Vercel marks a non-2xx cron run as failed, and the log names what failed
   // (company ids and counts only — never message content or secrets). The next run retries everything.
   if (housekeepingFailed(run.data as { failed?: unknown[] } | null, fileErrors)) {
     console.error("comm-housekeeping: partial failure", JSON.stringify({ failedCompanies: (run.data as { failed?: unknown[] }).failed ?? [], fileErrors }));
-    return json({ ok: false, housekeeping: run.data, filesRemoved: removed, fileErrors, summaries }, 500);
+    return json({ ok: false, housekeeping: run.data, filesRemoved: removed, fileErrors, summaries, push }, 500);
   }
-  return json({ ok: true, housekeeping: run.data, filesRemoved: removed, fileErrors, summaries });
+  return json({ ok: true, housekeeping: run.data, filesRemoved: removed, fileErrors, summaries, push });
 }

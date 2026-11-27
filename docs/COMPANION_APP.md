@@ -114,7 +114,7 @@ phone yet; the status bar and safe-area look need that check.
 | Inspection photos and dump body (UX9, 2026-11-04) | Working once `20261120006700` is applied: a defect can carry up to 8 photos (sent after the inspection is saved, to the work order it opened; not kept offline, the driver is told). Dump trucks also check air lines, hoist and body, PTO, tarp and tailgate (not safety items) |
 | Inspections (DVIR) | Working (B132, 2026-11-02): pre-trip and post-trip on My Day; defects open work orders, safety defects take the truck out of service; a missing pre-trip is flagged, never blocking |
 | Offline day and queued sends | Working (B133, owner 2026-11-02): see section 4 |
-| Push notifications to the lock screen | **Native side prepared** in the store app (§2a: plugin, iOS entitlement and background mode, Android permission). Server side (device registration, sending) built separately (APP1); switched on only with the owner's Firebase project and Apple notification key (§7a). The home-screen install has no lock-screen notifications |
+| Push notifications to the lock screen | **Server and web side written and tested locally, not pushed; migration `20261120024800` not applied hosted** (APP1, 2026-11-27). In the Taviron store app only: the dispatch updates My Day shows (new load, changed date or time, truck changed, stop added), critical alerts and messages from dispatch reach the lock screen as the kind and the time only ("Load changed: Tue Dec 2, 6:00 AM", "New message from dispatch"); a tap opens My Day, the message or the alert after unlock and sign-in. Held during an active delivery or quiet hours, then ONE catch-up ("3 updates waiting"). iPhones directly through Apple (APNs), Android through Firebase. Sends nothing until the owner adds the keys (section 7a); the card "Turn on notifications" appears only for a phone type whose keys are set. The home-screen web app has none. Not tested on a real phone |
 | Native iOS / Android store apps | **Shell written and tested locally, not pushed** (APP1, 2026-11-27; §2a): Capacitor projects, icons, splash, native camera, build workflow. Android and iOS builds not run yet (CI after the push). Not published: needs the owner's accounts and store listings (§7a) |
 
 ## 4. Safety, connectivity and stale data
@@ -174,6 +174,27 @@ phone yet; the status bar and safe-area look need that check.
   other sites open in the phone's browser. Signing keys, the App Store Connect key and the Firebase files are GitHub
   secrets the owner creates, never files in the repository.
 
+- **Lock-screen notifications (APP1, 2026-11-27):**
+  - *What the lock screen shows.* Only the kind of update and the time, from a fixed list of words; never a customer
+    name, an address, message text or an id. The database's outbox can store only a kind, a time label of the form
+    "Tue Dec 2, 6:00 AM", a count and a path from a fixed list (check constraints), so nothing else can be sent.
+  - *One source.* A push is a delivery channel for an in-app notice that already exists (`comm_notifications`); who is
+    told what is decided by Communications and the dispatch notice triggers, as before. Each notice reaches a phone at
+    most once (a lost result is not retried).
+  - *Driving.* Non-critical pushes wait while the driver is on an active delivery (and in quiet hours), then one
+    catch-up; critical alerts are never held, as in Communications. Notices already read in the app are not counted.
+  - *Phones.* Registered per sign-in through `push_register_device` (the person's own; the token format is checked; an
+    iPhone gives Apple's device token); people see only their own phones and never a token. A token that moves to
+    another sign-in (a shared phone) takes nothing of the earlier person with it. Sign-out turns this phone off. A dead
+    token reported by Apple or Firebase turns the phone off.
+  - *Never from a demo* (DEMO_TENANTS §2) and never during a Taviron support visit (no registration; support is not a
+    membership, so it receives no company notice).
+  - *Keys.* Apple's `.p8` key and the Firebase service account are server-only environment variables in Vercel, never
+    in the app, the repository or a log. Sending runs with the service role through three functions only
+    (`push_claim`, `push_report`, `push_housekeeping`). A tap opens only an allowlisted same-site path.
+  - *Not covered.* A phone whose sign-in expired without signing out keeps getting the kind-and-time pushes until the
+    person signs in as someone else or signs out, or the token dies.
+
 ## 6. Tests (2026-10-15)
 
 - Unit: `tests/unit/companion.test.ts` (who gets the tab bar, tabs per permission, freshness states) and
@@ -195,12 +216,21 @@ phone yet; the status bar and safe-area look need that check.
   Playwright's offline mode let the service worker's own page request through while blocking the page's CSS. The
   result was an unstyled live page, which can't happen on a real phone with no signal.
 - Gate spec: the companion files are reachable with the gate on and carry no company data.
-- **Not tested on a real iPhone or Android device**, and not on iOS Safari (Playwright runs Chromium here).
+- Lock-screen notifications (APP1): `tests/db/push-devices.test.ts` (own phones only, token checks, support visits
+  refused, the four dispatch updates, critical alerts and messages from dispatch queued with the kind and time only while
+  the in-app notices name the customer and stops, demo companies never queue, held during a delivery with one catch-up
+  that skips what was read, at most once per phone, dead tokens, per phone type, rollback), `tests/unit/push-sender.test.ts`
+  (keys parsing, Firebase OAuth assertion and APNs ES256 provider token, request shapes, error handling, drain routing,
+  no-op without keys; mocked HTTP, never Apple or Firebase), `tests/unit/native-push.test.ts` (nothing on the web, the
+  phone asks only on a tap, Android never calls `register()` on its own, tap allowlist, sign-out),
+  `tests/e2e/push.spec.ts` (no card and no permission request on the web; the cron sender refuses without the secret).
 - Store app (2026-11-27): `tests/unit/native.test.ts` (Capacitor mocked: app detection on the server, in a browser and
   in the app; the camera module never loaded outside the app; a photo comes back as a File and is never saved to the
   phone's photos; cancel, refused camera, no camera and unreadable photo in plain words). `npx cap sync` runs cleanly;
   `MainActivity.java` was compiled against the Android 14 framework classes with stand-ins for Capacitor. The Android
   APK and the iOS Simulator app are built by `.github/workflows/mobile.yml`, not yet run.
+- **Not tested on a real iPhone or Android device**, and not on iOS Safari (Playwright runs Chromium here). Real
+  delivery through Apple and Firebase is unverified until the owner's keys exist.
 
 ## 7. Owner decisions and dependencies
 
@@ -212,10 +242,8 @@ Store-published apps are a separate, optional step (item 3 below).
 
 1. **Install it on your phone (no setup):** open the Taviron site in Safari on iPhone → Share → Add to Home Screen,
    or Chrome on Android → menu → Install app. Sign in as a driver to check My Day.
-2. **Lock-screen push notifications (optional, needs approval):** Web Push needs a VAPID key pair as server-only
-   environment variables, a table for device subscriptions (one migration), and a sender in the Communications
-   delivery path. iOS shows push only for apps added to the home screen (iOS 16.4+). Lock-screen text would show no
-   load or customer details ("New update in Taviron"). Say if you want it built; then you set the keys in Vercel.
+2. **Lock-screen push notifications:** decided 2026-11-27 for the store app (APP1), not for the home-screen install.
+   Steps in section 7a, "Lock-screen notifications".
 3. **Store-published native apps (optional, paid accounts):** the proportional route is a thin native shell
    (Capacitor) around this same app. It needs an Apple Developer account ($99/year), a Google Play developer account
    (one-time $25), app signing keys, store listings and privacy labels. These are your decision and your accounts.
@@ -292,3 +320,30 @@ notifications, the phone's own camera for tickets, proof of delivery and defects
 signal, and Delete my account in the app. What still risks a rejection: a reviewer meeting marketing pages or desktop
 screens inside the app, or not getting past the early access code and sign-in (both go in the review notes). A
 rejection is answered by changing the app and resubmitting; nothing is published without the owner.
+
+#### Lock-screen notifications: owner steps (APP1, owner decisions 2026-11-27)
+
+Nothing is sent until these exist; each phone type switches on by itself when its keys are set. All keys go into
+**Vercel → Settings → Environment Variables** (Production, and Preview if wanted), never into the repository or the app.
+
+1. **iPhone (directly through Apple, not Firebase).** In the Apple Developer account: Certificates, Identifiers &
+   Profiles → Keys → +, tick **Apple Push Notifications service (APNs)**, download the `.p8` file once (Apple does not
+   show it again) and note its **Key ID** and your **Team ID** (top right of the account). In Vercel set:
+   `APNS_KEY_P8` (the file's whole text, including the BEGIN/END lines), `APNS_KEY_ID`, `APNS_TEAM_ID`,
+   `APNS_TOPIC=com.mytaviron.app` and `APNS_ENV=production` (`sandbox` only for builds run from Xcode). The app ID
+   `com.mytaviron.app` needs Push Notifications switched on.
+2. **Android (through Firebase).** A free Firebase project with an Android app `com.mytaviron.app`: its
+   `google-services.json` goes into the Android build (GitHub secret, see the build steps above). The app only calls
+   Android's notification registration after a tap and only when the server has the Firebase key, because an Android
+   build without that file would crash: add the build file and the server key **together**. Server key: Firebase
+   console → Project settings → Service accounts → Generate new private key; put the whole JSON in Vercel as
+   `FIREBASE_SERVICE_ACCOUNT_JSON`.
+3. **Database.** Migration `20261120024800_push_devices` is applied by the production migration workflow when the
+   release is promoted (DEPLOYMENT §2c; rollback script in `supabase/rollbacks/`).
+4. **Sending schedule.** Pushes go out right after the action that created them. The scheduled safety net
+   `/api/cron/push` (needs `CRON_SECRET`) is not in `vercel.json`: the current plan allows two daily jobs and both are in
+   use, so the evening Communications run calls the same sender once a day. **On Vercel Pro:** add
+   `{"path": "/api/cron/push", "schedule": "* * * * *"}` to `vercel.json` so catch-ups after a delivery go out within a
+   minute even when nobody acts in Taviron.
+5. **Check.** On a phone with the store app: My Day → Turn on notifications → allow; assign that driver a load from
+   another account; the lock screen shows "New load: <day>, <time>" and a tap opens My Day.
