@@ -12,6 +12,7 @@ import { loadOutlook } from "@/server/data/live";
 import { businessToday } from "@/server/data/settings";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
 import { getModulesOff } from "@/server/modules";
+import { itemsForModules } from "@/lib/command-center/modules";
 
 /**
  * The app's Today screen (APP1, owner 2026-11-27, decisions 6–8): the Command Center's own figures on a phone, read with
@@ -139,8 +140,13 @@ export const TODAY_LIST_LIMIT = 50;
 export async function loadTodayQueue(access: Access, which: "urgent" | "tickets"): Promise<Shown<{ total: number; items: ExceptionItem[] }>> {
   const { ops } = await scope(access);
   if (!ops) return null;
-  const q = await loadQueue(which === "urgent" ? { page: 1, limit: TODAY_LIST_LIMIT } : { kind: "ticket_review", page: 1, limit: TODAY_LIST_LIMIT });
-  if (!q.ok) return q;
+  const [loaded, off] = await Promise.all([
+    loadQueue(which === "urgent" ? { page: 1, limit: TODAY_LIST_LIMIT } : { kind: "ticket_review", page: 1, limit: TODAY_LIST_LIMIT }),
+    getModulesOff(),
+  ]);
+  if (!loaded.ok) return loaded;
+  // Items of switched-off workflow modules are left out, as on the Command Center (MOD1).
+  const q = off.length ? { ok: true as const, data: itemsForModules(loaded.data, off) } : loaded;
   if (which === "tickets") return { ok: true, data: { total: q.data.total, items: q.data.items } };
   const urgent = q.data.items.filter((i) => i.priority === 1);
   return { ok: true, data: { total: urgent.length, items: urgent } };
@@ -148,7 +154,8 @@ export async function loadTodayQueue(access: Access, which: "urgent" | "tickets"
 
 /** Driver reports not resolved (open or acknowledged), the same reports as the Command Center's figure. */
 export async function loadTodayReports(access: Access): Promise<Shown<FieldReportRow[]>> {
-  if (!can(access, "field_reports.view") && !can(access, "dispatch.view")) return null;
+  // Reports are readable with field_reports.view (row-level security); without it the list would look falsely empty.
+  if (!can(access, "field_reports.view")) return null;
   return settle(listFieldReports("unresolved").then((r) => r.rows));
 }
 

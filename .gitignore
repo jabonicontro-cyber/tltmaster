@@ -50,3 +50,11 @@ next-env.d.ts
 
 # Agent worktrees (copies of the repository with their own node_modules): never scanned by builds or Tailwind.
 .claude/worktrees/
+
+# App signing and notification keys never go in the repository (APP1; GitHub secrets and Vercel settings only).
+*.jks
+*.keystore
+*.p8
+AuthKey_*.p8
+google-services.json
+GoogleService-Info.plist

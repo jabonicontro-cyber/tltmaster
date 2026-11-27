@@ -178,6 +178,11 @@ begin
   update private.push_deliveries x set status = 'canceled', finished_at = clock_timestamp()
     from public.push_devices d
    where d.id = x.device_id and d.user_id = v_user and d.disabled_at is not null and x.status in ('pending', 'retry');
+  -- Retired phones are not kept for ever: at most 10 turned-off rows per person (their deliveries go with them).
+  delete from public.push_devices d
+   where d.user_id = v_user and d.disabled_at is not null
+     and d.id not in (select k.id from public.push_devices k where k.user_id = v_user and k.disabled_at is not null
+                       order by k.disabled_at desc limit 10);
 
   return jsonb_build_object('device', v_id);
 end;
@@ -269,7 +274,8 @@ begin
   if exists (select 1 from public.companies c where c.id = new.company_id and (c.is_demo or not c.active)) then
     return null;
   end if;
-  if not exists (select 1 from public.company_memberships m where m.company_id = new.company_id and m.user_id = new.user_id and m.active) then
+  if not exists (select 1 from public.company_memberships m where m.company_id = new.company_id and m.user_id = new.user_id and m.active
+                 and (m.access_ends_at is null or m.access_ends_at > now())) then
     return null;
   end if;
 
@@ -420,6 +426,8 @@ begin
    where o.id = x.outbox_id and x.status in ('pending', 'retry') and o.created_at < clock_timestamp() - interval '6 hours';
   get diagnostics v_stale = row_count;
   delete from private.push_outbox where created_at < clock_timestamp() - interval '30 days';
+  -- Phones turned off more than 30 days ago (signed out, replaced, token dead) are removed with their deliveries.
+  delete from public.push_devices where disabled_at < clock_timestamp() - interval '30 days';
   get diagnostics v_old = row_count;
   return jsonb_build_object('lost', v_lost, 'expired', v_stale, 'removed', v_old);
 end;
@@ -448,7 +456,8 @@ begin
     from private.push_outbox o, public.push_devices d
    where o.id = x.outbox_id and d.id = x.device_id and x.status in ('pending', 'retry')
      and (d.disabled_at is not null or d.user_id <> o.user_id
-          or not exists (select 1 from public.company_memberships m where m.company_id = o.company_id and m.user_id = o.user_id and m.active)
+          or not exists (select 1 from public.company_memberships m where m.company_id = o.company_id and m.user_id = o.user_id and m.active
+                         and (m.access_ends_at is null or m.access_ends_at > now()))
           or exists (select 1 from public.companies c where c.id = o.company_id and (c.is_demo or not c.active)));
   return query
   with due as (

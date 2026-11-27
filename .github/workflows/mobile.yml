@@ -36,7 +36,8 @@ permissions:
 env:
   # Read by capacitor.config.ts; empty means the live site.
   TAVIRON_APP_URL: ${{ inputs.app_url }}
-  # Test builds can be inspected from a computer (Chrome / Safari developer tools).
+  # Test builds can be inspected from a computer (Chrome / Safari developer tools). These are debug and simulator
+  # builds only: a release (signed) job must set TAVIRON_APP_DEBUG: "0" in its own env, never inherit "1".
   TAVIRON_APP_DEBUG: "1"
 
 jobs:
