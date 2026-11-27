@@ -730,6 +730,32 @@ accounts), `settings` jsonb with `textSize` (100, 115, 130), `highContrast`, `re
 only by its owner; written only through `set_my_accessibility(settings)`, which keeps the four known keys and validates
 them.
 
+## Delete my account (20261120024900, APP1)
+
+Personal account deletion (owner 2026-11-27; full rules, erased vs kept: COMPANION_APP §5a). The Auth user is never
+deleted (24 foreign keys to `auth.users` cascade into company records, 247 set "by whom" to null); the app server closes
+the sign-in with the Auth admin API instead.
+
+- `private.account_deletions` (no API access): `user_id` (pk, references `auth.users`), `name` (the name kept on
+  records), `companies uuid[]` (every membership at deletion), `deleted_at`, `sign_in_closed_at` (set only once
+  `auth.users` shows the ban, the placeholder email and no authenticator).
+- `public.my_account_deletion()` (state for the page), `public.delete_my_account(p_confirm)` (the data part, one
+  transaction, `auth.uid()` only), `public.my_account_deletion_finish()` (confirms the closed sign-in). Internal:
+  `private.account_deletion_refusal(user)` (support_visit, platform_team, demo, portal, only_owner),
+  `private.account_only_owner_of(user)`, `private.deleted_account_email(user)` = `deleted-<id>@deleted.invalid`.
+- Erased by `delete_my_account`: `profiles.email` (placeholder), `display_name`, `phone`, `photo_updated_at`,
+  `active_company_id`; rows in `private.profile_photos`, `user_preferences`, `user_accessibility`, `comm_preferences`,
+  `user_presence`, `comm_notifications` (own), `private.mfa_recovery_codes`, `mfa_recovery_confirmations`,
+  `mfa_attempts`, `push_devices` (when installed); open `private.signin_qr_codes` closed (`cancelled`), pending
+  `membership_invitations` declined, every `company_memberships` row inactive. `profiles.full_name` and every business
+  record stay. One `audit_events` row per company (`account.deleted`, entity `account`), one `security_events` row, an
+  in-app notice (`comm_notifications`, category `membership`) to each active owner of each company where the person had
+  active access.
+- Triggers `z_no_deleted_account` on `company_memberships` (active), `portal_accounts` (invited/active) and
+  `membership_invitations` (pending) refuse a deleted account; `account_unblock_allowed` answers false for it.
+  `profiles_audit` gained `when (current_setting('tlt.account_deletion', true) is distinct from 'on')`, set only inside
+  `delete_my_account`, so the erased values are not copied into the audit history.
+
 ## Industry profile (20261120007600)
 
 `company_settings.industry`: `aggregate` (default), `freight` or `both`. Changes words in the app (delivery tickets or

@@ -72,6 +72,8 @@ const ALLOWED = new Set([
   "src/app/portal/actions.ts", // PR1: a demo portal sends no password reset email
   // Lock-screen notifications (APP1): a demo never registers a phone or sends a push (the database never queues one).
   "src/lib/push.ts",
+  // APP1 Delete my account: demo sign-ins (and role previews) belong to Taviron; refused here and in the database.
+  "src/app/account/delete/actions.ts",
 ]);
 
 function files(dir: string): string[] {

@@ -5,6 +5,8 @@
 // username. The mapping is deterministic, so signing in needs no lookup and
 // never reveals which usernames exist.
 
+import { isDeletedAccountEmail } from "@/lib/account-deletion";
+
 export const USERNAME_DOMAIN = "users.mytaviron.com";
 
 /** 3–32 characters: lowercase letters, digits, dots and hyphens; starts and ends with a letter or digit; no "..". */
@@ -31,6 +33,8 @@ export function isUsernameEmail(email: string | null | undefined): boolean {
 /** How an account's sign-in is shown: the username for username accounts, otherwise the email. */
 export function displayLogin(email: string | null | undefined): string {
   if (!email) return "";
+  // A deleted account (APP1, 20261120024900) carries a placeholder address; it is never shown as an email.
+  if (isDeletedAccountEmail(email)) return "Deleted account";
   return isUsernameEmail(email) ? email.trim().toLowerCase().slice(0, -(USERNAME_DOMAIN.length + 1)) : email;
 }
 

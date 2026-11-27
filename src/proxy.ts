@@ -12,7 +12,9 @@ import { OFFLINE_GRACE_SECONDS, accessCookieName, isGateExempt, publicSiteEnable
 // authenticates with the company's feed key (B101), never a session.
 // The companion app's manifest, service worker and offline page hold no company data; browsers fetch the first two
 // without cookies (docs/COMPANION_APP.md). Customer portals and tracking links have their own sign-in and checks (B66).
-const PUBLIC_PATHS = ["/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company"];
+const PUBLIC_PATHS = ["/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company",
+  // After "Delete my account" (APP1): static text, the person is already signed out.
+  "/account/deleted"];
 
 const isHttps = (request: NextRequest) =>
   request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
