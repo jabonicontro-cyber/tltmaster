@@ -273,6 +273,14 @@ test.describe("hired trucks", () => {
         await expect(smart.getByRole("button", { name: "Show fewer" })).toBeVisible({ timeout: 1_000 });
       }).toPass({ timeout: 20_000 });
     }
-    await expect(smart.getByRole("listitem", { name: `${f.a.orderNumber} load 1` })).toContainText("A hired truck accepted this load.");
+    try {
+      await expect(smart.getByRole("listitem", { name: `${f.a.orderNumber} load 1` })).toContainText("A hired truck accepted this load.");
+    } catch (e) {
+      // Seen once on CI only (2026-11-27): say what Smart Dispatch listed, so the cause is in the log (the check is unchanged).
+      const open = await smart.evaluate((d) => (d as HTMLDetailsElement).open);
+      const labels = await smart.locator("li[aria-label]").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+      console.log(`D1 diagnostics: details open=${open}; looking for "${f.a.orderNumber} load 1" on ${f.day}; summary="${await smart.locator("summary").first().innerText()}"; items=${JSON.stringify(labels)}`);
+      throw e;
+    }
   });
 });
