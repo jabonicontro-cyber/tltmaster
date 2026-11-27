@@ -322,6 +322,47 @@ describe("what is pushed, and what the lock screen may show", () => {
   });
 });
 
+describe("access that has ended (security review L3) and retired phones (L4)", () => {
+  it("no push once a membership's access has ended, even if the row is still active", async () => {
+    await withSession(async (s) => {
+      const driverUser = await s.createUser("driver");
+      await register(s, driverUser);
+      await s.asAdmin();
+      await s.query("update public.company_memberships set access_ends_at = now() - interval '1 minute' where user_id = $1 and company_id = $2", [driverUser, TOP_LINE]);
+      await s.query("select private.comm_raise_alert($1, 'dispatch.assignment_new', $2, 'load', null, 'New load: sample', '', '/driver', array[$3]::uuid[])", [TOP_LINE, `d-${randomUUID()}`, driverUser]);
+      expect(await outbox(s, driverUser)).toEqual([]);
+    });
+  });
+
+  it("a queued push is canceled at claim time once access has ended", async () => {
+    await withSession(async (s) => {
+      const driverUser = await s.createUser("driver");
+      await register(s, driverUser);
+      await s.asAdmin();
+      await s.query("select private.comm_raise_alert($1, 'dispatch.assignment_new', $2, 'load', null, 'New load: sample', '', '/driver', array[$3]::uuid[])", [TOP_LINE, `d-${randomUUID()}`, driverUser]);
+      expect(await outbox(s, driverUser)).toHaveLength(1);
+      await s.query("update public.company_memberships set access_ends_at = now() - interval '1 minute' where user_id = $1 and company_id = $2", [driverUser, TOP_LINE]);
+      expect((await claim(s)).filter((c) => c.path === "/driver" && c.kind === "new_load")).toEqual([]);
+    });
+  });
+
+  it("keeps at most 10 turned-off phones per person; housekeeping removes phones turned off over 30 days ago", async () => {
+    await withSession(async (s) => {
+      const user = await s.createUser("driver");
+      for (let i = 0; i < 25; i++) await register(s, user);
+      await s.asAdmin();
+      const counts = async () => (await s.query<{ active: number; retired: number }>(
+        "select count(*) filter (where disabled_at is null)::int active, count(*) filter (where disabled_at is not null)::int retired from public.push_devices where user_id = $1", [user])).rows[0];
+      expect(await counts()).toEqual({ active: 10, retired: 10 });
+      await s.query("update public.push_devices set disabled_at = now() - interval '31 days' where user_id = $1 and disabled_at is not null", [user]);
+      await s.query("set local role service_role");
+      await s.query("select public.push_housekeeping()");
+      await s.asAdmin();
+      expect(await counts()).toEqual({ active: 10, retired: 0 });
+    });
+  });
+});
+
 describe("safety and delivery", () => {
   it("held while the driver is on a delivery; ONE catch-up afterwards, not counting what was read; critical never waits", async () => {
     await withSession(async (s) => {
