@@ -1,6 +1,7 @@
 # Taviron companion app
 
-Tracked separately from the main platform (master plan §12 row B49). Last updated 2026-10-15 (site directions status added).
+Tracked separately from the main platform (master plan §12 rows B49 and APP1). Last updated 2026-11-27 (store app shell,
+§2a and §7a).
 
 ## 1. What existed before
 
@@ -28,6 +29,71 @@ Files: `src/app/manifest.ts` (manifest), `public/app-icons/` (icons from the Tav
 (service worker), `src/app/offline/page.tsx`, `src/lib/companion.ts`, `src/components/companion/*`, the driver tab
 bar in `src/components/layout/app-shell.tsx`, and the My Day additions in `src/app/(app)/driver/page.tsx`.
 
+### 2a. Store app shell (APP1, 2026-11-27)
+
+The App Store and Google Play app is a **thin native shell (Capacitor 8) that opens the same website**. Nothing about a
+company is inside the app; sign-in, the early access code (entered once per phone, as with the home-screen install),
+permissions, company isolation and every server check are the website's own. Status: code written and tested locally,
+on branch `app1-shell`, not pushed; the native builds run in GitHub Actions (master plan APP1). The focused app screens
+(My Day, My jobs, Today, owner decisions 6 to 8) and the server side of notifications are built separately.
+
+| File | What it does |
+| --- | --- |
+| `capacitor.config.ts` | ID `com.mytaviron.app`, name Taviron. Opens `https://www.mytaviron.com` (the site root; the site sends each person to their app home). `TAVIRON_APP_URL` (build time, https only) opens another deployment for a test build, e.g. a Preview URL. Taviron's hosts (`www.mytaviron.com`, `mytaviron.com`, plus a test build's own host) stay in the app; any other site opens in the phone's browser. Adds `TavironApp/1 (com.mytaviron.app)` to the user agent |
+| `mobile/www/index.html` | The bundled "could not open" page: shown by the shell when a page cannot be loaded (no signal before the site's offline page was ever saved, or the page failed). Taviron emblem, plain words, **Try again**; no company data, reads and sends nothing. On Android the shell also shows it for a page that answers with an error (for example a 404), so its wording covers both |
+| `scripts/mobile/write-start-url.mjs` | Runs after `npx cap sync` (`capacitor:copy:after`): tells that page where Try again goes, from the config |
+| `android/` | The Android project as Capacitor generates it, plus `MainActivity.java` (new-window links open the phone's browser), the manifest (permissions below), icons and splash |
+| `ios/` | The iOS project as Capacitor generates it, with Swift Package Manager (`ios/App/CapApp-SPM`; no CocoaPods, no Mac needed to generate it). `Info.plist` (usage strings, App-Bound Domains, background notifications), `App.entitlements` (notifications), `AppDelegate.swift` (passes the notification device token to the plugin) |
+| `mobile/assets/`, `scripts/mobile/make-assets.mjs` | Icon and splash sources drawn from the Taviron emblem (navy, white, electric blue) and every size cut by `@capacitor/assets` (`npm run mobile:assets`) |
+| `src/lib/native.ts` | `isNativeApp()`, `useNativeApp()` and `takePhoto()` (below) |
+| `.github/workflows/mobile.yml` | Builds an Android debug APK (Linux) and an unsigned iOS Simulator app (macOS) as downloadable artifacts; no secrets. Runs by hand (Actions, Mobile app builds, optionally with a Preview URL) and on pushes that change the native side; the macOS job only when the iOS side changed or on request |
+
+**Leaving the app for the full website (how the web side marks links).** A link that opens a **new window** opens in the
+phone's browser, Taviron's own pages included: `<a href="https://www.mytaviron.com/..." target="_blank" rel="noopener">`
+or `window.open(url)` from a tap. iOS does this through Capacitor; Android through `MainActivity.java`. A link without
+`target="_blank"` to a Taviron page stays in the app; a link to any other site always opens the browser. Pop-ups a page
+opens without a tap are dropped on Android. The phone's browser does not share the app's sign-in: the person signs in
+there (and, while early access is on, enters the code in that browser too).
+
+**Recognising the app on the server.** The user agent ends with `TavironApp/1 (com.mytaviron.app)`. It may only narrow
+what is shown (the focused app screens); it is never a reason to grant access or skip the early access code, because any
+browser can send the same text. In the page, `isNativeApp()` (the shell's `window.Capacitor`) does the same job.
+
+**Camera.** In the app, **Take a photo** (ticket photos), **Add proof of delivery** and the shared photo picker
+(inspection defects, work orders) open the phone's own camera through `@capacitor/camera` (`takePhoto()`, loaded with a
+dynamic import, so nothing from Capacitor reaches browsers). The photo becomes a normal file and goes through the same
+shrinking, format and 4 MB checks and the same upload as before; nothing is saved to the phone's photos. The file input
+stays as **Choose a photo instead**, and as the fallback when the camera cannot be used (the reason is shown where the
+person is looking: camera access refused, no camera, or the photo could not be taken). Browsers and the home-screen
+install are unchanged.
+
+**Service worker, cookies and App-Bound Domains (iOS).** WKWebView runs a site's service worker only for app-bound
+domains, so `Info.plist` lists Taviron's hosts in `WKAppBoundDomains` and the config sets
+`limitsNavigationsToAppBoundDomains`. That keeps the offline page and saved day (section 4) working in the iPhone app.
+Cookies (the sign-in and early access cookies) work in WKWebView either way and persist like Safari's; the app's
+cookies are separate from Safari's. A test build for another host adds that host to the list in the workflow. Android's
+web view runs the service worker without any setting.
+
+**Lock-screen notifications (prepared, not switched on).** Both projects include `@capacitor/push-notifications`. iOS:
+the notifications entitlement (`aps-environment`), background mode `remote-notification`, and the device token handed
+to the plugin. Android: `POST_NOTIFICATIONS`; the build succeeds without `google-services.json` and notifications
+switch on once the owner's Firebase file is added at build time (section 7a). With this plugin an iPhone gives an Apple
+(APNs) device token and an Android phone a Firebase token, so the server sends iPhone notices with the Apple
+notification key and Android notices through Firebase. Asking the person and registering the device are the web
+side's job; on Android it must not call `register()` until Firebase is configured in that build.
+
+**Android permissions:** `INTERNET` and `POST_NOTIFICATIONS` only. No `CAMERA` permission: photos are taken through the
+phone's camera app, which needs none (declaring it would make Android ask for camera access first). No location,
+storage or contacts. The workflow fails if the merged manifest asks for camera, location, contacts or microphone.
+`allowBackup` is off, so the sign-in and the saved day are not copied to a cloud backup. Web debugging is on only in
+test builds (`TAVIRON_APP_DEBUG=1`, set by the workflow), never in a release build.
+
+**Known limits of the shell (2026-11-27):** sign-in links from emails and the office's sign-in QR code (DS1) open in the
+phone's browser, not the app, and face or fingerprint sign-in (passkeys) is not available inside the app yet. Both need
+the app linked to mytaviron.com (Apple associated domains and Android app links: files on the site that name the Apple
+team ID and the Android signing key), which waits for the developer accounts. Not tested on a real iPhone or Android
+phone yet; the status bar and safe-area look need that check.
+
 ## 3. Scope: agreed items and their state
 
 | Agreed item | State in the companion app |
@@ -48,8 +114,8 @@ bar in `src/components/layout/app-shell.tsx`, and the My Day additions in `src/a
 | Inspection photos and dump body (UX9, 2026-11-04) | Working once `20261120006700` is applied: a defect can carry up to 8 photos (sent after the inspection is saved, to the work order it opened; not kept offline, the driver is told). Dump trucks also check air lines, hoist and body, PTO, tarp and tailgate (not safety items) |
 | Inspections (DVIR) | Working (B132, 2026-11-02): pre-trip and post-trip on My Day; defects open work orders, safety defects take the truck out of service; a missing pre-trip is flagged, never blocking |
 | Offline day and queued sends | Working (B133, owner 2026-11-02): see section 4 |
-| Push notifications to the lock screen | **Not built.** Needs owner approval and keys (section 7) |
-| Native iOS / Android store apps | **Not built.** Needs owner decision and accounts (section 7) |
+| Push notifications to the lock screen | **Native side prepared** in the store app (§2a: plugin, iOS entitlement and background mode, Android permission). Server side (device registration, sending) built separately (APP1); switched on only with the owner's Firebase project and Apple notification key (§7a). The home-screen install has no lock-screen notifications |
+| Native iOS / Android store apps | **Shell written and tested locally, not pushed** (APP1, 2026-11-27; §2a): Capacitor projects, icons, splash, native camera, build workflow. Android and iOS builds not run yet (CI after the push). Not published: needs the owner's accounts and store listings (§7a) |
 
 ## 4. Safety, connectivity and stale data
 
@@ -102,6 +168,11 @@ bar in `src/components/layout/app-shell.tsx`, and the My Day additions in `src/a
   company data (checked in `tests/e2e/gate.spec.ts`).
 - Everything else keeps the gate and sign-in. Driver logins get the tab bar only; administrative pages still refuse
   them on the server.
+- **Store app (§2a):** the app holds no keys, no company data and no way around the early access code or sign-in; it is
+  the website in a native frame. Its user agent marker and `isNativeApp()` only change which screens and camera button
+  are shown and never grant anything. Only `https` Taviron hosts load inside the app (no plain http, no mixed content);
+  other sites open in the phone's browser. Signing keys, the App Store Connect key and the Firebase files are GitHub
+  secrets the owner creates, never files in the repository.
 
 ## 6. Tests (2026-10-15)
 
@@ -125,6 +196,11 @@ bar in `src/components/layout/app-shell.tsx`, and the My Day additions in `src/a
   result was an unstyled live page, which can't happen on a real phone with no signal.
 - Gate spec: the companion files are reachable with the gate on and carry no company data.
 - **Not tested on a real iPhone or Android device**, and not on iOS Safari (Playwright runs Chromium here).
+- Store app (2026-11-27): `tests/unit/native.test.ts` (Capacitor mocked: app detection on the server, in a browser and
+  in the app; the camera module never loaded outside the app; a photo comes back as a File and is never saved to the
+  phone's photos; cancel, refused camera, no camera and unreadable photo in plain words). `npx cap sync` runs cleanly;
+  `MainActivity.java` was compiled against the Android 14 framework classes with stand-ins for Capacitor. The Android
+  APK and the iOS Simulator app are built by `.github/workflows/mobile.yml`, not yet run.
 
 ## 7. Owner decisions and dependencies
 
@@ -160,15 +236,48 @@ the app (sign-in closed, personal details erased, company work records kept, own
 isolation. Builds run in GitHub Actions (a macOS runner for iOS), so no Mac is needed. Signing keys are stored as GitHub
 secrets by the owner, never in the repository.
 
-**Owner steps (accounts are yours; neither exists yet, 2026-10-25):**
+**Owner steps (accounts are yours; none exists yet, 2026-11-27).** One at a time; tell Claude when each is done.
 1. **D-U-N-S number** (free, a few days): needed to enrol as a company so the stores show the company name, not a
-   person's. Request it through Apple's D-U-N-S lookup page (developer.apple.com/enroll/duns-lookup).
-2. **Apple Developer Program** ($99/year): developer.apple.com/programs/enroll, as an organization, with the D-U-N-S
-   number and a company website (mytaviron.com).
-3. **Google Play Console** ($25 once): play.google.com/console/signup, as an organization; Google asks for identity
-   and organization verification, and new personal accounts must run a closed test with testers before release.
-4. Tell Claude when both are approved; Claude then lists the exact keys to create (App Store Connect API key, Android
-   upload key) and where to save them as GitHub secrets.
+   person's. Request it through Apple's D-U-N-S lookup page (developer.apple.com/enroll/duns-lookup), with the company's
+   legal name and address exactly as registered.
+2. **Apple Developer Program** ($99/year): developer.apple.com/programs/enroll, **as an organization**, with the D-U-N-S
+   number, a company email and website (mytaviron.com), and the authority to bind the company. Then register the
+   identifier `com.mytaviron.app` (Certificates, Identifiers & Profiles, with Push Notifications on) and create the app
+   Taviron in App Store Connect.
+3. **Google Play Console** ($25 once): play.google.com/console/signup, **as an organization** (with the D-U-N-S number);
+   Google verifies identity and the organization. Create the app Taviron with package `com.mytaviron.app`. Keep Play App
+   Signing on (Google holds the app signing key; you keep only an upload key).
+4. **Firebase project** (free) for Android notifications: console.firebase.google.com, add a project (Analytics not
+   needed), add an Android app with package `com.mytaviron.app`, download `google-services.json`. It belongs at
+   `android/app/google-services.json` at build time. An iOS app in Firebase (`GoogleService-Info.plist`, which would go
+   at `ios/App/App/GoogleService-Info.plist`) is only needed if iPhone notices are also sent through Firebase; with the
+   current plugin the iPhone uses the Apple key directly (step 5). These files are not secret-grade (the same values
+   ship inside every copy of the app and are limited to it), but keep them out of the repository anyway: save each as a
+   GitHub secret (base64), and the build writes it in place. The server also needs a Firebase service account key to
+   send notices: that one **is** secret and goes only into Vercel as a server-only environment variable.
+5. **Apple notification key**: developer.apple.com, Certificates, Identifiers & Profiles, Keys, a new key with Apple
+   Push Notifications service (APNs). Download the `.p8` file once (Apple does not show it again) and note its Key ID
+   and your Team ID. It is a secret: it goes only into Vercel as a server-only environment variable (the server sends
+   iPhone notices), never into the app or the repository.
+6. **Signing keys as GitHub secrets** (repository, Settings, Secrets and variables, Actions), with the names the TODO
+   steps in `.github/workflows/mobile.yml` use:
+   - iOS: an App Store Connect API key (Users and Access, Integrations, App Store Connect API, role App Manager):
+     `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_P8_BASE64`, and `APPLE_TEAM_ID`.
+     Xcode then creates the signing certificate and profile itself.
+   - Android: an upload keystore (Claude gives the one command to create it on your own computer):
+     `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`,
+     `ANDROID_UPLOAD_KEY_PASSWORD`. Keep a copy of the keystore and its passwords somewhere safe outside GitHub.
+   - Firebase: `GOOGLE_SERVICES_JSON_BASE64` (and `GOOGLE_SERVICE_INFO_PLIST_BASE64` only if step 4 adds iOS).
+7. **Store listings** (both stores):
+   - Privacy policy URL: the published privacy page (https://www.mytaviron.com/privacy); Apple's App Privacy labels and
+     Google's Data safety form, answered from what the app really collects.
+   - Support contact: a support email and a support web page.
+   - Screenshots: iPhone (6.9-inch and 6.5-inch) and **iPad** (13-inch; the app runs on iPad, owner 2026-10-25), and an
+     Android phone; taken from the demo company (docs/SCREENSHOTS.md).
+   - Description, category (Business), Apple's age rating questions, Google's content rating.
+   - **For the reviewers:** the early access code (Apple's App Review notes; Google's "App access" section) and a
+     reviewer demo login in a demo company that shows the driver and Today screens with sample data, plus where Delete
+     my account is. Reviewers must reach everything without waiting for a person.
 
 **What Claude builds meanwhile (no accounts needed):** the Capacitor project, app icons and splash screens, the build
 workflows (Android test build first), and the native features that make the app more than a website in a frame
@@ -176,3 +285,10 @@ workflows (Android test build first), and the native features that make the app 
 are only a wrapped website (App Review guideline 4.2); native notifications and camera use reduce that risk, but approval
 is Apple's decision. Store listings need a privacy policy URL (the published privacy page), screenshots and a support
 contact, and Apple requires a way to request account deletion from inside the app.
+
+**Apple 4.2 (minimum functionality) risk, stated plainly:** the app loads the website, which Apple reviews closely.
+What argues for it: a focused set of phone screens rather than the whole site (owner decisions 6 to 8), lock-screen
+notifications, the phone's own camera for tickets, proof of delivery and defects, the saved day and queued sends without
+signal, and Delete my account in the app. What still risks a rejection: a reviewer meeting marketing pages or desktop
+screens inside the app, or not getting past the early access code and sign-in (both go in the review notes). A
+rejection is answered by changing the app and resubmitting; nothing is published without the owner.

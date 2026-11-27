@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taviron</title>
+<!--
+  The store app's own fallback page (docs/COMPANION_APP.md §2): bundled inside the app and shown by the native shell
+  when Taviron cannot be opened (no signal before the site's offline page was saved on the phone, or the page failed
+  to load). It holds no company data, reads nothing and sends nothing. "Try again" opens Taviron again; start.js
+  (written by scripts/mobile/write-start-url.mjs during `npx cap sync`) says where, from capacitor.config.ts.
+-->
+<style>
+  :root { color-scheme: light dark; --bg: #f7f9fc; --ink: #0c1a2b; --muted: #4a5a6e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0c1a2b; --ink: #f7f9fc; --muted: #c7d1de; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+    min-height: 100dvh; padding: 24px; text-align: center; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  h1 { margin: 0; font-size: 24px; line-height: 1.25; }
+  p { margin: 0; max-width: 22rem; color: var(--muted); }
+  button {
+    min-height: 48px; padding: 0 28px; border: 0; border-radius: 12px; background: #0f6fd6; color: #fff;
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: 0.7; }
+  button:focus-visible { outline: 3px solid #168bff; outline-offset: 3px; }
+</style>
+</head>
+<body>
+  <svg width="56" height="56" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#10233a"/><path d="M7 8h12.5v5H18.5v12h-5V13H7z" fill="#f7f9fc"/><path d="M20.5 8H25v5h-4.5z" fill="#168bff"/></svg>
+  <h1 id="title">Taviron could not open</h1>
+  <p id="detail">Check that the phone has signal or Wi-Fi, then try again.</p>
+  <button id="retry" type="button">Try again</button>
+  <script src="start.js"></script>
+  <script>
+    (function () {
+      var start = typeof window.TAVIRON_START_URL === "string" ? window.TAVIRON_START_URL : "https://www.mytaviron.com/";
+      var title = document.getElementById("title");
+      var detail = document.getElementById("detail");
+      var retry = document.getElementById("retry");
+      function describe() {
+        if (navigator.onLine === false) {
+          title.textContent = "No connection";
+          detail.textContent = "This phone has no signal or Wi-Fi right now. Taviron opens again as soon as it is back.";
+        } else {
+          title.textContent = "Taviron could not open";
+          detail.textContent = "The page did not load. Check the signal, then try again.";
+        }
+      }
+      function open() {
+        retry.disabled = true;
+        retry.textContent = "Opening…";
+        window.location.replace(start);
+      }
+      describe();
+      retry.addEventListener("click", open);
+      window.addEventListener("offline", describe);
+      // Signal back: open Taviron by itself.
+      window.addEventListener("online", function () { describe(); open(); });
+    })();
+  </script>
+</body>
+</html>

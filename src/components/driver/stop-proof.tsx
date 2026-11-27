@@ -9,6 +9,7 @@ import { FormError } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import { UPLOAD_MAX_BYTES } from "@/lib/files/images";
 import { toJpeg } from "@/lib/files/to-jpeg";
+import { isNativeApp, takePhoto } from "@/lib/native";
 
 // Proof of delivery from the phone at a delivery stop (MK2, 20261120020800): a photo of the signed paperwork, or a PDF,
 // for the driver's own load. Photos need signal (docs/COMPANION_APP.md §4): without it nothing is sent, the driver is
@@ -106,6 +107,16 @@ export function StopProof({ assignmentId, stopId, stopName, sent, timeZone }: { 
     await send({ key: crypto.randomUUID(), blob, name, reason: "" });
   }
 
+  // Store app: the phone's own camera (docs/COMPANION_APP.md §2). Elsewhere, or if it cannot open, the camera input.
+  async function openCamera() {
+    if (!isNativeApp()) return camera.current?.click();
+    setError(null);
+    const r = await takePhoto();
+    if (r.status === "photo") await add(r.file);
+    else if (r.status === "failed") setError(r.message);
+    else if (r.status === "unavailable") camera.current?.click();
+  }
+
   const label = `proof of delivery for ${stopName}`;
   return (
     <div className="mt-2 space-y-2" aria-label={`Proof of delivery, ${stopName}`}>
@@ -132,7 +143,7 @@ export function StopProof({ assignmentId, stopId, stopName, sent, timeZone }: { 
           <input ref={picker} type="file" accept={POD_ACCEPT} className="sr-only" tabIndex={-1} aria-label={`Choose a file as ${label}`}
             onChange={(e) => { void add(e.target.files?.[0]); e.target.value = ""; }} disabled={busy} />
           {/* Glove-size target (UX6): at least 48 px tall. */}
-          <button type="button" onClick={() => camera.current?.click()} disabled={busy} className={buttonClasses(sent.length ? "secondary" : "primary", "md", cn("min-h-12 flex-1 justify-center text-base sm:flex-none", busy && "opacity-70"))}>
+          <button type="button" onClick={() => void openCamera()} disabled={busy} className={buttonClasses(sent.length ? "secondary" : "primary", "md", cn("min-h-12 flex-1 justify-center text-base sm:flex-none", busy && "opacity-70"))}>
             {busy ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Camera className="size-5" aria-hidden />}
             {busy ? "Sending…" : sent.length ? "Add another photo" : "Add proof of delivery"}<span className="sr-only"> for {stopName}</span>
           </button>

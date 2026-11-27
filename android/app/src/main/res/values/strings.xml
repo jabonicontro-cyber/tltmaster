@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Taviron</string>
+    <string name="title_activity_main">Taviron</string>
+    <string name="package_name">com.mytaviron.app</string>
+    <string name="custom_url_scheme">com.mytaviron.app</string>
+</resources>

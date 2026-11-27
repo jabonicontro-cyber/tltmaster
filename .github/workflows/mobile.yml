@@ -1,0 +1,176 @@
+name: Mobile app builds
+
+# The Taviron store app (docs/COMPANION_APP.md §2 and §7a): test builds of the native shell around the website.
+# - Android: a debug APK (installable on a test phone; not for Google Play).
+# - iOS: an unsigned build for the iOS Simulator (no Apple account needed).
+# Nothing here needs a secret, signs anything, or uploads to a store. Signed release builds are the TODO steps at the
+# end of each job; they wait for the owner's accounts and keys (GitHub secrets, never files in the repository).
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Taviron address the test build opens (https, for example a Preview URL). Empty = https://www.mytaviron.com"
+        type: string
+        default: ""
+      ios:
+        description: "Also build for iOS (macOS runner, slower)"
+        type: boolean
+        default: true
+  push:
+    paths:
+      - "android/**"
+      - "ios/**"
+      - "capacitor.config.ts"
+      - "mobile/**"
+      - "scripts/mobile/**"
+      - ".github/workflows/mobile.yml"
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Read by capacitor.config.ts; empty means the live site.
+  TAVIRON_APP_URL: ${{ inputs.app_url }}
+  # Test builds can be inspected from a computer (Chrome / Safari developer tools).
+  TAVIRON_APP_DEBUG: "1"
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: filter
+        name: Did the iOS side change?
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          WANT_IOS: ${{ inputs.ios }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "ios=$WANT_IOS" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null || true
+          if git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null | grep -qE '^(ios/|capacitor\.config\.ts|mobile/|scripts/mobile/|\.github/workflows/mobile\.yml)'; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+          elif git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "ios=false" >> "$GITHUB_OUTPUT"
+          else
+            # New branch or unknown base: build it to be safe.
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      # The Ubuntu runner image ships the Android SDK (ANDROID_HOME) with its licenses already accepted; the setup action
+      # re-ran the license prompt and failed (2026-11-27), so the preinstalled SDK is used as is.
+      - name: Android SDK on the runner
+        run: echo "sdk.dir=$ANDROID_HOME" > android/local.properties && ls "$ANDROID_HOME/platforms"
+      - run: npm ci
+      - name: Copy the app settings and plugins into the Android project
+        run: npx cap sync android
+      - name: Build the debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Permissions the app asks for (only these are expected)
+        run: |
+          manifest=$(find android/app/build/intermediates -path '*debug*' -name AndroidManifest.xml | grep merged_manifest | head -1)
+          echo "Merged manifest: $manifest"
+          grep -o 'android.permission[.A-Z_]*' "$manifest" | sort -u | tee permissions.txt
+          # The camera is used through the phone's camera app, which needs no permission (docs/COMPANION_APP.md §5).
+          if grep -qE 'permission\.(CAMERA|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|READ_CONTACTS|RECORD_AUDIO)$' permissions.txt; then
+            echo "::error::A permission the app should not ask for is in the merged manifest"; exit 1
+          fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: taviron-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+      # TODO (owner accounts first, docs/COMPANION_APP.md §7a): signed release build for Google Play.
+      # Uses GitHub secrets the owner creates: ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_UPLOAD_KEYSTORE_PASSWORD,
+      # ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD, and GOOGLE_SERVICES_JSON_BASE64 (Firebase, for
+      # lock-screen notifications). The keystore never goes into the repository.
+      # - name: Firebase settings (push)
+      #   env: { GOOGLE_SERVICES_JSON_BASE64: "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" }
+      #   run: echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+      # - name: Upload key
+      #   env: { ANDROID_UPLOAD_KEYSTORE_BASE64: "${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}" }
+      #   run: echo "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+      # - name: Signed App Bundle for Google Play
+      #   working-directory: android
+      #   run: ./gradlew bundleRelease (with signing values passed as -P properties read in app/build.gradle)
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Copy the app settings and plugins into the iOS project
+        run: npx cap sync ios
+      - name: Test build for another Taviron address - add it to the app-bound domains
+        if: env.TAVIRON_APP_URL != ''
+        run: |
+          host=$(node -e 'console.log(new URL(process.env.TAVIRON_APP_URL).host)')
+          plist=ios/App/App/Info.plist
+          if ! /usr/libexec/PlistBuddy -c "Print :WKAppBoundDomains" "$plist" | grep -qx "    $host"; then
+            n=$(/usr/libexec/PlistBuddy -c "Print :WKAppBoundDomains" "$plist" | grep -c '^    ')
+            /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:$n string $host" "$plist"
+          fi
+          /usr/libexec/PlistBuddy -c "Print :WKAppBoundDomains" "$plist"
+      - uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/App/CapApp-SPM/Package.swift', 'package-lock.json') }}
+      - name: Build for the iOS Simulator (unsigned)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Zip the app
+        run: cd build/Build/Products/Debug-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/taviron-ios-simulator.zip" App.app
+      - uses: actions/upload-artifact@v5
+        with:
+          name: taviron-ios-simulator-app
+          path: taviron-ios-simulator.zip
+          retention-days: 14
+          if-no-files-found: error
+      # TODO (owner accounts first, docs/COMPANION_APP.md §7a): signed build for TestFlight / the App Store.
+      # Uses GitHub secrets the owner creates: APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
+      # APP_STORE_CONNECT_KEY_P8_BASE64 (App Store Connect API key, "App Manager" role), APPLE_TEAM_ID, and
+      # GOOGLE_SERVICE_INFO_PLIST_BASE64 (Firebase, if Firebase also sends iOS notifications). Xcode's automatic
+      # signing then creates the certificate and profile with the API key; no key file is ever committed.
+      # - name: Firebase settings (push)
+      #   run: echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 -d > ios/App/App/GoogleService-Info.plist
+      # - name: Archive and upload to TestFlight
+      #   run: |
+      #     xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -archivePath build/App.xcarchive \
+      #       -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+      #       -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
+      #       DEVELOPMENT_TEAM="$APPLE_TEAM_ID" archive
+      #     xcodebuild -exportArchive ... (destination upload)
