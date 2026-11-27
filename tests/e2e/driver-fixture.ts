@@ -30,9 +30,10 @@ export const office = <T,>(fn: (q: Q) => Promise<T>) => asUser(USERS.office.emai
  * are unlinked and kept), and gives it yesterday's load and a load late today.
  * Another driver gets a load on the same order.
  */
-export async function driverFixture() {
+export async function driverFixture(forUser?: string) {
   const id = unique();
-  const userId = await driverUserId();
+  // Another login than the e2e driver (a person who drives and has office work, app-mode.spec.ts).
+  const userId = forUser ?? (await driverUserId());
   return office(async (q) => {
     const ins = async (table: string, row: Record<string, unknown>) => {
       const cols = Object.keys(row);

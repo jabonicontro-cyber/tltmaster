@@ -202,6 +202,73 @@ describe("what is pushed, and what the lock screen may show", () => {
     });
   });
 
+  it("a canceled assignment pushes \"Assignment canceled: <day>, <time>\" once, opens My Day; a truck-only swap does not", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const other = await s.createUser("driver");
+      await s.asAdmin();
+      await s.query("update public.drivers set user_id = $1 where id = $2", [other, w.f.d2]);
+      await s.as(w.office);
+      const first = await assign(s, w.load.load_id, w.f.t1, null, w.f.d1);
+      // Only the truck changes (same driver, load and times): "Truck changed", never a cancel.
+      await s.query("set constraints all deferred");
+      await s.as(w.office);
+      const swapped = await assign(s, w.load.load_id, w.f.t2, null, w.f.d1, first);
+      let rows = await outbox(s, w.driverUser);
+      expect(rows.map((r) => r.kind)).toEqual(["load_new", "truck_changed"]);
+      // Another driver takes the load: the first driver's assignment is canceled.
+      await s.query("set constraints all deferred");
+      await s.as(w.office);
+      await assign(s, w.load.load_id, w.f.t2, null, w.f.d2, swapped);
+      rows = await outbox(s, w.driverUser);
+      const canceled = rows.filter((r) => r.kind === "load_canceled");
+      expect(canceled).toEqual([{ kind: "load_canceled", time_label: expect.stringMatching(/, 6:00 AM$/), item_count: 1, path: "/driver", state: "queued", hold_reason: null }]);
+      expect(canceled[0].time_label).toMatch(LABEL);
+      // The in-app notice names the order; the push does not.
+      await s.asAdmin();
+      const inApp = (await s.query<{ title: string }>(
+        "select a.title from public.alerts a join public.alert_recipients r on r.alert_id = a.id where r.user_id = $1 and a.event_type = 'dispatch.assignment_canceled'", [w.driverUser])).rows;
+      expect(inApp).toEqual([{ title: expect.stringMatching(new RegExp(`^Your assignment on ${w.order.number} load \\d+ was canceled$`)) }]);
+      expect(JSON.stringify((await s.query("select * from private.push_outbox where user_id = $1 and kind = 'load_canceled'", [w.driverUser])).rows)).not.toContain(w.order.number);
+      const claimed = (await claim(s)).filter((c) => c.kind === "load_canceled");
+      expect(claimed).toHaveLength(1);
+      expect(claimed[0]).toMatchObject({ token: w.phone, path: "/driver", item_count: 1 });
+
+      // Canceled from the board (cancel_assignment) while the driver is on a delivery: held, then the ONE catch-up.
+      await s.as(w.office);
+      const second = await planLoad(s, w.order.id, w.day, "10:00", "11:00");
+      const asg2 = await assign(s, second.load_id, w.f.t1, null, w.f.d1);
+      const now = await planLoad(s, w.order.id, w.today, "00:00", "23:59");
+      await assign(s, now.load_id, w.f.t1, null, w.f.d1);
+      await s.asAdmin();
+      await s.query("update public.dispatch_assignments set starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' where load_id = $1", [now.load_id]);
+      await s.query("delete from private.push_outbox where user_id = $1", [w.driverUser]);
+      await s.as(w.office);
+      await s.query("select public.cancel_assignment($1, 'Plans changed')", [asg2]);
+      rows = await outbox(s, w.driverUser);
+      expect(rows).toEqual([{ kind: "load_canceled", time_label: expect.stringMatching(/, 10:00 AM$/), item_count: 1, path: "/driver", state: "held", hold_reason: "active_delivery" }]);
+      expect((await claim(s)).filter((c) => c.token === w.phone)).toEqual([]); // nothing while driving
+      await s.asAdmin();
+      await s.query("update public.dispatch_assignments set ends_at = now() - interval '1 minute', starts_at = now() - interval '2 hours' where load_id = $1", [now.load_id]);
+      const caught = (await claim(s)).filter((c) => c.token === w.phone);
+      expect(caught.map((c) => [c.kind, c.item_count, c.path])).toEqual([["catch_up", 1, "/driver"]]);
+    });
+  });
+
+  it("a demo company's canceled assignment never pushes", async () => {
+    await withSession(async (s) => {
+      const demo = await s.createCompany(`Demo Cancel ${randomUUID().slice(0, 6)} (test)`);
+      await s.asAdmin();
+      await s.query("update public.companies set is_demo = true, demo_kind = 'prospect' where id = $1", [demo]);
+      const driverUser = await s.createUser("driver", { companyId: demo });
+      await register(s, driverUser);
+      await s.asAdmin();
+      await s.query("select private.comm_raise_alert($1, 'dispatch.assignment_canceled', $2, 'load', null, 'Your assignment on a load was canceled', '', '/driver', array[$3]::uuid[])", [demo, `d-${randomUUID()}`, driverUser]);
+      expect((await s.query<{ n: number }>("select count(*)::int n from public.comm_notifications where user_id = $1", [driverUser])).rows[0].n).toBe(1);
+      expect(await outbox(s, driverUser)).toEqual([]);
+    });
+  });
+
   it("messages: from dispatch they push (no text, opens the conversation); from another driver they do not", async () => {
     await withSession(async (s) => {
       const dispatcher = await s.createUser("dispatcher");

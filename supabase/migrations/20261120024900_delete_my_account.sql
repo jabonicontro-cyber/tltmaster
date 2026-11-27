@@ -17,21 +17,31 @@
 --     confirmed closed). No grants: read by these functions and by operators only.
 --   * public.my_account_deletion(): what the page shows. The caller's own account only (auth.uid()).
 --   * public.delete_my_account(p_confirm): the data part, in one transaction, own account only. Refused during a
---     Taviron support visit, for the Taviron team (an active private.platform_admins row), for any membership of a
---     demo company, for a sign-in that is also a customer portal account, for a company's only owner, without the
---     typed word DELETE, without a sign-in in the last 5 minutes (the app asks for the password again) and below
---     two-step verification for anyone who has an authenticator. Erases the person's own details (phone, display
---     name, photo, email on the profile, preferences, accessibility, notification settings, presence, their own
---     notifications, recovery codes, open sign-in QR codes, pending invitations, push devices when that table
---     exists), ends every membership, writes one audit event per company ("<name> deleted their account") and tells
---     each company's owners in the app. Idempotent: a repeat returns the earlier result.
+--     Taviron support visit, for the Taviron team (an active private.platform_admins row), while working inside a demo
+--     company (which is also where every role preview happens), for a sign-in that is also a customer portal account,
+--     for a real company's only owner, without the typed word DELETE, without a sign-in in the last 5 minutes (the app
+--     asks for the password again) and below two-step verification for anyone who has an authenticator. Erases the
+--     person's own details (phone, display name, photo, email on the profile, preferences, accessibility,
+--     notification settings, presence, their own notifications, recovery codes, open sign-in QR codes, pending
+--     invitations, push devices when that table exists), ends every membership (demo memberships too), marks the
+--     person's driver records inactive in each real company (owner decision 10: the same change as Fleet's "Mark
+--     inactive"; history kept; an owner can turn it back on), blanks the person's earlier phone and email values in
+--     the change history (owner decision 13: "erased"; the events stay), writes one audit event per real company
+--     ("<name> deleted their account") and tells each real company's owners in the app. Demo companies (owner
+--     decision 14): only the membership ends; their sample data, history and owners are not touched, and a demo left
+--     without an owner is noted in the Taviron team's log for staff to give it a new owner. Idempotent: a repeat
+--     returns the earlier result.
+--   * private.account_erase_contact(details): the change-history details with the person's phone and email values
+--     replaced by "erased". private.account_history_erasure_ok(old, new) lets public.audit_events (append-only) take
+--     exactly that one change, for a deleted account's own profile events, during its deletion; nothing else.
 --   * public.my_account_deletion_finish(): stamps sign_in_closed_at once auth.users shows the ban, the placeholder
 --     email and no authenticator factors.
 --   * private.forbid_deleted_account_access(): a deleted account can never be given access again (membership turned
 --     back on or added, portal account activated, invitation sent); account_unblock_allowed answers false for it.
 --   * The profile audit trigger skips the erasure itself, so the audit history does not keep a copy of the erased
 --     phone and email; the deletion is audited explicitly instead.
--- Additive (a table, functions, triggers; one trigger gains a WHEN condition; account_unblock_allowed gains one check).
+-- Additive (a table, functions, triggers; one trigger gains a WHEN condition; account_unblock_allowed gains one check;
+-- private.prevent_modification gains one narrow exception for the history erasure above).
 -- Works with the code before and after it. Reversible: supabase/rollbacks/20261120024900_delete_my_account.down.sql
 -- =============================================================================
 
@@ -52,8 +62,109 @@ $$;
 revoke all on function private.deleted_account_email(uuid) from public, anon, authenticated;
 
 /**
+ * Change-history details with the person's phone and email values replaced by "erased" (owner decision 13). A profile
+ * change records {"phone": {"from": …, "to": …}}; a value that is present (not empty) becomes "erased", an empty one
+ * stays empty, every other key is kept as it is. Idempotent.
+ */
+create or replace function private.account_erase_contact(p_details jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_out jsonb := p_details;
+  v_key text;
+  v_val jsonb;
+  v_side text;
+begin
+  if p_details is null or jsonb_typeof(p_details) <> 'object' then return p_details; end if;
+  foreach v_key in array array['phone', 'email'] loop
+    v_val := v_out -> v_key;
+    continue when v_val is null;
+    if jsonb_typeof(v_val) = 'object' then
+      foreach v_side in array array['from', 'to'] loop
+        if jsonb_typeof(v_val -> v_side) = 'string' and (v_val ->> v_side) <> '' then
+          v_val := jsonb_set(v_val, array[v_side], '"erased"'::jsonb);
+        end if;
+      end loop;
+      v_out := jsonb_set(v_out, array[v_key], v_val);
+    elsif jsonb_typeof(v_val) = 'string' and (v_out ->> v_key) <> '' then
+      v_out := jsonb_set(v_out, array[v_key], '"erased"'::jsonb);
+    end if;
+  end loop;
+  return v_out;
+end;
+$$;
+revoke all on function private.account_erase_contact(jsonb) from public, anon, authenticated;
+
+/**
+ * The one change public.audit_events (append-only) accepts: during a deletion (tlt.account_erasure names the person),
+ * a profile event of that deleted account (entity user = that person) whose details become exactly
+ * private.account_erase_contact of the old ones, every other column unchanged.
+ */
+create or replace function private.account_history_erasure_ok(p_old jsonb, p_new jsonb)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_user text := nullif(current_setting('tlt.account_erasure', true), '');
+begin
+  if v_user is null or p_old ->> 'entity_type' is distinct from 'user' or p_old ->> 'entity_id' is distinct from v_user then
+    return false;
+  end if;
+  if not exists (select 1 from private.account_deletions d where d.user_id::text = v_user) then return false; end if;
+  return (p_new - 'details') = (p_old - 'details')
+     and (p_new -> 'details') = private.account_erase_contact(p_old -> 'details');
+end;
+$$;
+revoke all on function private.account_history_erasure_ok(jsonb, jsonb) from public, anon, authenticated;
+
+-- History stays append-only (unchanged from 20261120013000) apart from that one erasure.
+create or replace function private.prevent_modification()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE'
+     and current_setting('tlt.sample_purge', true) = 'on'
+     and tg_table_name in ('quote_status_events', 'email_deliveries', 'documents', 'order_status_events',
+                           'delivery_ticket_events', 'billing_reviews', 'portal_messages') then
+    return old;
+  end if;
+  -- Demo timings: a history entry's time alone may move, in a demo, inside public.demo_speed_history() or
+  -- public.demo_sample_timeline().
+  if tg_op = 'UPDATE' and tg_table_name in ('delivery_ticket_events', 'order_status_events', 'quote_status_events')
+     and private.demo_timing_allowed((to_jsonb(old) ->> 'company_id')::uuid)
+     and (to_jsonb(new) - 'occurred_at') = (to_jsonb(old) - 'occurred_at') then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' and tg_table_name = 'email_deliveries'
+     and private.demo_timing_allowed((to_jsonb(old) ->> 'company_id')::uuid)
+     and (to_jsonb(new) - 'created_at') = (to_jsonb(old) - 'created_at') then
+    return new;
+  end if;
+  -- Delete my account (owner decision 13): a deleted person's earlier phone and email in their profile events become
+  -- "erased"; the events stay.
+  if tg_op = 'UPDATE' and tg_table_name = 'audit_events' then
+    if private.account_history_erasure_ok(to_jsonb(old), to_jsonb(new)) then
+      return new;
+    end if;
+  end if;
+  raise exception '% rows are append-only and cannot be changed or deleted.', tg_table_name
+    using errcode = '42501';
+end;
+$$;
+
+/**
  * Why the caller may not delete their account, or null when they may. Codes: support_visit, platform_team, demo,
- * portal, only_owner. Internal; the public functions below call it for auth.uid() only.
+ * portal, only_owner. Internal; the public functions below call it for auth.uid() only. "demo": the person is working
+ * inside a demo company right now (role previews exist only there); a demo membership alone does not refuse (owner
+ * decision 14), the person switches to their own company first.
  */
 create or replace function private.account_deletion_refusal(p_user uuid)
 returns text
@@ -65,15 +176,17 @@ as $$
 begin
   if private.support_company() is not null then return 'support_visit'; end if;
   if exists (select 1 from private.platform_admins a where a.user_id = p_user and a.revoked_at is null) then return 'platform_team'; end if;
-  if exists (select 1 from public.company_memberships m join public.companies c on c.id = m.company_id
-             where m.user_id = p_user and m.active and c.is_demo) then return 'demo'; end if;
+  if exists (select 1 from public.companies c where c.id = private.current_company_id() and c.is_demo) then return 'demo'; end if;
   if exists (select 1 from public.portal_accounts a where a.user_id = p_user and a.status in ('invited', 'active')) then return 'portal'; end if;
   if exists (select 1 from private.account_only_owner_of(p_user)) then return 'only_owner'; end if;
   return null;
 end;
 $$;
 
-/** Active companies where p_user is the only active owner (no other active owner who has not deleted their account). */
+/**
+ * Active real companies where p_user is the only active owner (no other active owner who has not deleted their
+ * account). A demo company never counts: Taviron staff give a demo left without an owner a new one (decision 14).
+ */
 create or replace function private.account_only_owner_of(p_user uuid)
 returns setof uuid
 language sql
@@ -83,7 +196,7 @@ set search_path = ''
 as $$
   select m.company_id
   from public.company_memberships m
-  join public.companies c on c.id = m.company_id and c.active
+  join public.companies c on c.id = m.company_id and c.active and not c.is_demo
   where m.user_id = p_user and m.active and m.role = 'owner'
     and (m.access_ends_at is null or m.access_ends_at > now())
     and not exists (
@@ -121,9 +234,9 @@ begin
     'needs_two_step', exists (select 1 from auth.mfa_factors f where f.user_id = v_user and f.status = 'verified') and not private.aal2(),
     'companies', coalesce((
       select jsonb_agg(jsonb_build_object(
-               'name', c.name, 'role', m.role,
+               'name', c.name, 'role', m.role, 'demo', c.is_demo,
                'only_owner', m.company_id in (select private.account_only_owner_of(v_user)))
-             order by c.name)
+             order by c.is_demo, c.name)
       from public.company_memberships m join public.companies c on c.id = m.company_id
       where m.user_id = v_user and m.active and c.active), '[]'::jsonb));
 end;
@@ -146,9 +259,12 @@ declare
   v_name text;
   v_active uuid[];
   v_all uuid[];
+  v_demos uuid[];
+  v_drivers_off uuid[];
   v_company uuid;
   v_owner uuid;
   v_notified integer := 0;
+  v_erased integer := 0;
 begin
   if v_user is null then raise exception 'Sign in first.' using errcode = '42501'; end if;
   if exists (select 1 from private.account_deletions where user_id = v_user) then
@@ -191,12 +307,31 @@ begin
   select coalesce(nullif(trim(p.full_name), ''), nullif(trim(p.display_name), ''), 'A person') into v_name
   from public.profiles p where p.id = v_user;
   v_name := coalesce(v_name, 'A person');
-  select coalesce(array_agg(distinct m.company_id) filter (where m.active), '{}'), coalesce(array_agg(distinct m.company_id), '{}')
-    into v_active, v_all
-  from public.company_memberships m where m.user_id = v_user;
+  -- Real companies (v_active: access now, v_all: ever) and demo companies (v_demos: access now) apart: in a demo only the
+  -- membership ends (owner decision 14).
+  select coalesce(array_agg(distinct m.company_id) filter (where m.active and not c.is_demo), '{}'),
+         coalesce(array_agg(distinct m.company_id) filter (where not c.is_demo), '{}'),
+         coalesce(array_agg(distinct m.company_id) filter (where m.active and c.is_demo), '{}')
+    into v_active, v_all, v_demos
+  from public.company_memberships m join public.companies c on c.id = m.company_id
+  where m.user_id = v_user;
 
-  -- Every company access ends (the records keep pointing at this person, so they stay under their name).
+  -- Every company access ends, demo memberships included (the records keep pointing at this person, so they stay under
+  -- their name).
   update public.company_memberships set active = false where user_id = v_user and active;
+
+  -- The person's driver records in real companies become inactive (owner decision 10), exactly as Fleet's "Mark
+  -- inactive" does it (the same update, so the same triggers: the driver's change history, People kept in step as
+  -- for any deactivation). Nothing else about the record changes; earlier and planned assignments stay as they are,
+  -- as with any deactivation, and an owner can turn the record back on in Fleet. Demo drivers are sample data and stay.
+  with off as (
+    update public.drivers d set active = false
+      from public.companies c
+     where c.id = d.company_id and not c.is_demo and d.user_id = v_user and d.active
+    returning d.company_id)
+  select coalesce(array_agg(distinct off.company_id), '{}') into v_drivers_off from off;
+  v_all := array(select distinct x from unnest(v_all || v_drivers_off) x);
+  v_active := array(select distinct x from unnest(v_active || v_drivers_off) x);
   update public.membership_invitations set status = 'declined', decided_at = now() where user_id = v_user and status = 'pending';
   update private.signin_qr_codes set closed_at = now(), outcome = 'cancelled' where user_id = v_user and closed_at is null;
 
@@ -222,13 +357,23 @@ begin
     execute 'delete from public.push_devices where user_id = $1' using v_user;
   end if;
 
-  insert into private.account_deletions (user_id, name, companies) values (v_user, v_name, v_all);
-  insert into private.security_events (user_id, event, detail) values (v_user, 'account.deleted', jsonb_build_object('companies', cardinality(v_all)));
+  insert into private.account_deletions (user_id, name, companies) values (v_user, v_name, v_all || v_demos);
+  insert into private.security_events (user_id, event, detail)
+  values (v_user, 'account.deleted', jsonb_build_object('companies', cardinality(v_all), 'demos', cardinality(v_demos)));
+
+  -- Earlier phone and email values in the person's own profile events become "erased" (owner decision 13), in every
+  -- company; the events stay. Only events about this person's profile (entity user = this person), never anyone else's.
+  perform set_config('tlt.account_erasure', v_user::text, true);
+  update public.audit_events e set details = private.account_erase_contact(e.details)
+   where e.entity_type = 'user' and e.entity_id = v_user and (e.details ? 'phone' or e.details ? 'email')
+     and e.details is distinct from private.account_erase_contact(e.details);
+  get diagnostics v_erased = row_count;
+  perform set_config('tlt.account_erasure', '', true);
 
   foreach v_company in array v_all loop
     insert into public.audit_events (company_id, actor_id, action, entity_type, entity_id, summary, details)
     values (v_company, v_user, 'account.deleted', 'account', v_user, v_name || ' deleted their account',
-            jsonb_build_object('records_kept', true));
+            jsonb_build_object('records_kept', true, 'driver_inactive', v_company = any (v_drivers_off)));
   end loop;
 
   foreach v_company in array v_active loop
@@ -238,12 +383,27 @@ begin
         and not exists (select 1 from private.account_deletions d where d.user_id = m.user_id)
     loop
       perform private.comm_notify(v_company, v_owner, 'membership',
-        v_name || ' deleted their Taviron account. Their work records stay with the company.', '/employees?view=access');
+        v_name || ' deleted their Taviron account. '
+          || case when v_company = any (v_drivers_off) then 'Their driver record is now inactive. ' else '' end
+          || 'Their work records stay with the company.', '/employees?view=access');
       v_notified := v_notified + 1;
     end loop;
   end loop;
 
-  return jsonb_build_object('already', false, 'companies', cardinality(v_all), 'owners_notified', v_notified);
+  -- Demo companies: nothing in the demo changes (no event, no notice). The Taviron team's log says the membership
+  -- ended, and when the demo has no owner left, that staff give it a new one.
+  foreach v_company in array v_demos loop
+    perform private.platform_log('demo_member_deleted_account', 'company', v_company::text,
+      case when exists (select 1 from public.company_memberships m where m.company_id = v_company and m.active and m.role = 'owner')
+           then 'A member deleted their Taviron account; their demo access ended.'
+           else 'The demo''s only owner deleted their Taviron account: the demo has no owner now. Give it a new owner.' end,
+      jsonb_build_object('no_owner', not exists (select 1 from public.company_memberships m
+                                                 where m.company_id = v_company and m.active and m.role = 'owner')));
+  end loop;
+
+  return jsonb_build_object('already', false, 'companies', cardinality(v_all), 'demos', cardinality(v_demos),
+                            'owners_notified', v_notified, 'drivers_inactive', cardinality(v_drivers_off),
+                            'history_erased', v_erased);
 end;
 $$;
 revoke all on function public.delete_my_account(text) from public, anon;

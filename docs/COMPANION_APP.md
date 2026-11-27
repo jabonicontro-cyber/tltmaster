@@ -107,15 +107,21 @@ normal website and the home-screen install) nothing changes.
 - **Who gets what (from permissions, never role names; `appKind`, `appTabs`, `appModeHome`):**
   - a driver-only login: My Day with the driver tabs (My Day, Messages, Time off, Profile);
   - a shop-only login: My jobs with the mechanic tabs (My jobs, All jobs, Messages, Time off, Profile);
-  - a login that also drives and has office or dispatch work (a dispatcher who also drives; in demos the Owner mode,
-    whose persona drives): **My Day, Today, Messages, Profile**, landing on Today;
+  - a login that also drives and has office or dispatch work (a dispatcher who also drives, an owner with a driver
+    record; in demos the Owner mode, whose persona drives): **My Day, Today, Messages, Profile**, landing on **My Day
+    when they have a load today, otherwise Today** (owner decision 12, 2026-11-27). "A load today" is read from the
+    person's own My Day (`driver_portal_home`, the same rows and business day in the company's time zone, under their
+    own access; `appModeLanding` in `src/server/app-mode.ts`, `hasLoadOn` in `src/lib/app-mode.ts`); if My Day cannot
+    be read, Today. Only landing addresses ask (`/`, `/dashboard`, `/command-center`, the header's home link); the tabs
+    never move;
   - everyone else (owners, office staff, dispatchers, an outside accountant): **Today, Messages, Time off, Profile**
     (Messages with `comms.message`; Time off only with an employee record, i.e. someone who can ask for it).
   The tab bar shows at every width in the app (tablets too); the website's menus, search and Ask Taviron are hidden.
   After signing in (and from the app's start address `/` or `/dashboard`, and from `/command-center`) each person
   lands on their app home.
 - **Pages the app shows itself** (`isAppModePath`): Today and its lists, My Day and its pages, My jobs and work orders,
-  Communications, Time off, Profile, sign-in and sign-out, two-step verification, invitations, early access, offline,
+  Communications, Time off, Profile, Delete my account and the page after it (`/account`, Apple requires deleting inside
+  the app), sign-in and sign-out, two-step verification, invitations, early access, offline,
   and the files those pages open (photos, documents, the company logo). **Any other page** (including the public
   website) shows "This is on the full website" (`src/app/full-website/page.tsx`; the proxy rewrites, the address stays):
   **Open the full website** is a full https link with `target="_blank" rel="noopener"`, which the shell opens in the
@@ -142,11 +148,14 @@ normal website and the home-screen install) nothing changes.
 - **Demo:** the same pages in every demo company and role preview, from the existing sample data (loads, driver
   reports, invoices); no new samples were needed. `tests/e2e/demo-parity.spec.ts` checks Today and its lists in the
   Owner, Office, Dispatcher and Dispatcher-who-drives modes (money owed only in Owner and Office).
-- **Tests:** `tests/unit/app-mode.test.ts` (marker, tabs per permission set, allowlist, load coverage),
+- **Tests:** `tests/unit/app-mode.test.ts` (marker, tabs per permission set, landing with and without a load today,
+  allowlist including `/account`, load coverage),
   `tests/e2e/app-mode.spec.ts` (phone with the marker: driver lands on My Day with app tabs; office lands on Today with
   the Command Center's numbers and money owed; the website without the marker unchanged; dispatcher's loads list and no
   money owed; "This is on the full website" with the full address and Back; Mark as seen, Acknowledge, Approve with the
-  deny reason required; no decision offered without time_off.approve). The database refusals of those actions are in
+  deny reason required; no decision offered without time_off.approve; an owner who drives opens on My Day with a load
+  today and on Today once it is canceled; Profile → Account → Delete my account opens inside the app, not the "full
+  website" screen, with no notification card in a browser). The database refusals of those actions are in
   `tests/db/driver-portal.test.ts`, `tests/db/order-management.test.ts` and `tests/db/time-off.test.ts` (42501 without the permission).
 - **Coordination with the shell:** links that leave the app are full https addresses with `target="_blank"`; the shell
   opens them in the system browser. The shell must keep the marker exactly `TavironApp/1` (a later version can be
@@ -172,7 +181,7 @@ normal website and the home-screen install) nothing changes.
 | Inspection photos and dump body (UX9, 2026-11-04) | Working once `20261120006700` is applied: a defect can carry up to 8 photos (sent after the inspection is saved, to the work order it opened; not kept offline, the driver is told). Dump trucks also check air lines, hoist and body, PTO, tarp and tailgate (not safety items) |
 | Inspections (DVIR) | Working (B132, 2026-11-02): pre-trip and post-trip on My Day; defects open work orders, safety defects take the truck out of service; a missing pre-trip is flagged, never blocking |
 | Offline day and queued sends | Working (B133, owner 2026-11-02): see section 4 |
-| Push notifications to the lock screen | **Server and web side written and tested locally, not pushed; migration `20261120024800` not applied hosted** (APP1, 2026-11-27). In the Taviron store app only: the dispatch updates My Day shows (new load, changed date or time, truck changed, stop added), critical alerts and messages from dispatch reach the lock screen as the kind and the time only ("Load changed: Tue Dec 2, 6:00 AM", "New message from dispatch"); a tap opens My Day, the message or the alert after unlock and sign-in. Held during an active delivery or quiet hours, then ONE catch-up ("3 updates waiting"). iPhones directly through Apple (APNs), Android through Firebase. Sends nothing until the owner adds the keys (section 7a); the card "Turn on notifications" appears only for a phone type whose keys are set. The home-screen web app has none. Not tested on a real phone |
+| Push notifications to the lock screen | **Server and web side written and tested locally, not pushed; migration `20261120024800` not applied hosted** (APP1, 2026-11-27). In the Taviron store app only: the dispatch updates My Day shows (new load, changed date or time, truck changed, stop added, an assignment canceled: "Assignment canceled: Tue Dec 2, 6:00 AM", owner decision 11), critical alerts and messages from dispatch reach the lock screen as the kind and the time only ("Load changed: Tue Dec 2, 6:00 AM", "New message from dispatch"); a tap opens My Day, the message or the alert after unlock and sign-in. Held during an active delivery or quiet hours, then ONE catch-up ("3 updates waiting"). iPhones directly through Apple (APNs), Android through Firebase. Sends nothing until the owner adds the keys (section 7a); the card "Turn on notifications" appears only for a phone type whose keys are set. The home-screen web app has none. Not tested on a real phone |
 | Native iOS / Android store apps | **Shell written and tested locally, not pushed** (APP1, 2026-11-27; §2a): Capacitor projects, icons, splash, native camera, build workflow. Android and iOS builds not run yet (CI after the push). Not published: needs the owner's accounts and store listings (§7a) |
 | Today for owners, office and dispatchers (APP1) | Written and tested locally, not pushed (section 2a) |
 
@@ -240,6 +249,12 @@ normal website and the home-screen install) nothing changes.
   - *One source.* A push is a delivery channel for an in-app notice that already exists (`comm_notifications`); who is
     told what is decided by Communications and the dispatch notice triggers, as before. Each notice reaches a phone at
     most once (a lost result is not retried).
+  - *What is pushed.* The dispatch updates My Day shows (new load, changed date or time, truck changed, stop added) and,
+    since owner decision 11 (2026-11-27), a canceled assignment: the in-app notice "Your assignment on <order> load <n>
+    was canceled" (`dispatch.assignment_canceled`, raised when the change is saved, silent for a truck-only swap) pushes
+    as **"Assignment canceled: Tue Dec 2, 6:00 AM"** (kind `load_canceled`, the load's day and start time only), opens
+    My Day, is held during an active delivery like the others and counted in the one catch-up, at most once per phone,
+    never from a demo. Plus critical alerts and messages from dispatch.
   - *Driving.* Non-critical pushes wait while the driver is on an active delivery (and in quiet hours), then one
     catch-up; critical alerts are never held, as in Communications. Notices already read in the app are not counted.
   - *Phones.* Registered per sign-in through `push_register_device` (the person's own; the token format is checked; an
@@ -256,8 +271,9 @@ normal website and the home-screen install) nothing changes.
 
 ### 5a. Delete my account (APP1, owner decision 2026-11-27; Apple 5.1.1(v))
 
-**Status: code written, tested locally, committed on `app1-delete-account`; not pushed; migration
-`20261120024900_delete_my_account` not applied to any hosted database.** Wording is plain on purpose and goes to the
+**Status: code written, tested locally, committed on `app1-integrated` (owner decisions 10, 13 and 14 added
+2026-11-27); not pushed; migration `20261120024900_delete_my_account` applied to the local dev database only, not to
+any hosted database.** Wording is plain on purpose and goes to the
 lawyer in January.
 
 **Where:** My profile → **Account** (folded, at the bottom) → **Delete My Account** → `/account/delete`. Someone
@@ -275,8 +291,8 @@ word is typed.
 
 | Who | What they see |
 | --- | --- |
-| A company's only owner | "You are the only owner of <company>" and how to make someone else an owner (People → Sign-ins & roles), with a button there. A second active owner who has not deleted their own account is required. |
-| A demo sign-in or role preview | "Not available in a demo" (DEMO_TENANTS §2). |
+| A real company's only owner | "You are the only owner of <company>" and how to make someone else an owner (People → Sign-ins & roles), with a button there. A second active owner who has not deleted their own account is required. A demo never counts here. |
+| Someone working inside a demo company (a demo sign-in, the presenter, any role preview) | "Not available in a demo" (DEMO_TENANTS §2); someone who also works for a real company is told to switch to it first. A demo membership alone does not refuse (owner decision 14). |
 | The Taviron team (active `private.platform_admins`) | "Ask another Taviron Admin to remove your Taviron access first." So this never becomes a way around the team rules. |
 | A Taviron support visit | "Only the person can delete their own account. A Taviron support visit cannot." (also the membership triggers). |
 | A sign-in that is also a customer portal account | Ask the company that invited them to the portal to remove the portal access first (see open questions). |
@@ -296,21 +312,28 @@ a delete would remove or anonymise company records.
 | --- | --- |
 | Phone, the name they chose to be shown by, profile photo, email on the profile (placeholder) | Name on record (`profiles.full_name`), so records still say who did the work |
 | Sign-in: email in Auth (placeholder), password (random), Auth metadata, authenticator factors, passkeys (face or fingerprint), recovery codes and attempts, open sign-in QR codes (closed), sessions (signed out, banned) | Tickets, inspections, hours, time off, work orders, messages they sent, conversation history, customer activities, field reports, alert acknowledgments, announcement receipts |
-| Settings: preferences, accessibility, notification settings and quiet hours, presence status, their own in-app notifications, push devices (when `push_devices` is installed, migration 20261120024800) | Audit history (including earlier audited profile edits, see open questions); one new event per company: "<name> deleted their account" |
-| Pending company invitations (declined) | Employee directory record and driver record (the company's HR and dispatch records), username reservation |
-| Company access: every membership ends | Security log of the account (`private.security_events`, plus "account.deleted") and the record `private.account_deletions` |
+| Settings: preferences, accessibility, notification settings and quiet hours, presence status, their own in-app notifications, push devices (when `push_devices` is installed, migration 20261120024800) | Audit history: every event stays; one new event per real company: "<name> deleted their account" (with whether a driver record was made inactive) |
+| History values (owner decision 13): in the person's own profile events (`audit_events` with entity user = that person, in every company), each earlier phone and email value becomes "erased" (an empty value stays empty); other values in those events, other people's events and every other history stay as they are. `audit_events` stays append-only: the one exception (`private.account_history_erasure_ok`, used by `private.prevent_modification`) accepts only exactly that change, for a deleted account, during its deletion. No other history table keeps profile values: the profile is audited only into `audit_events`; security, platform, alert, conversation and ticket histories do not record the phone or email | The person's driver record in each real company, **marked inactive** (owner decision 10): the same change as Fleet's "Mark inactive" (the driver's history shows it; the People record follows only as with any deactivation, i.e. for a driver without a login; on leave and terminated stay). Earlier and planned assignments are **not** canceled, exactly as with any deactivation: they stay on the board under the inactive driver for dispatch to reassign. An owner can turn the record back on in Fleet, as today |
+| Pending company invitations (declined) | Employee directory record (the company's HR record) and the driver record itself (marked inactive, below), username reservation |
+| Company access: every membership ends, demo memberships too (owner decision 14) | Security log of the account (`private.security_events`, plus "account.deleted") and the record `private.account_deletions`. In a demo company nothing but the membership changes: sample data, the demo's drivers, history and notices stay; a demo left without an owner is noted in the Taviron team's activity log for staff to give it one |
 
 **Owners are told** in the app (notification "<name> deleted their Taviron account. Their work records stay with the
-company.", linking to People → Sign-ins & roles), in every company where the person had active access. **No email is
-sent:** there is no existing email path for this kind of notice, so it is in-app only; demos are refused anyway.
+company.", or, where their driver record was made inactive, "<name> deleted their Taviron account. Their driver record
+is now inactive. Their work records stay with the company.", linking to People → Sign-ins & roles), in every real
+company where the person had active access or a driver record. **No email is sent:** there is no existing email path
+for this kind of notice, so it is in-app only. A demo's owners are not told (nothing changes in a demo).
 
 **Never again:** a deleted account cannot be given access again (membership turned back on or added, portal account,
 invitation: database triggers), and a company cannot lift its ban (`account_unblock_allowed`). The address is free:
 the person can get a new account with the same email.
 
 **Tests:** `tests/db/delete-account.test.ts` (own only; others untouched; DELETE, fresh sign-in and two-step; only
-owner refused, second owner allowed and told; support visit, demo, Taviron team and portal refused; erased vs kept;
-audit without copies of erased values; several companies; never given access again; closure confirmed only from Auth),
+owner refused, second owner allowed and told; support visit, working inside a demo, Taviron team and portal refused;
+erased vs kept; earlier phone and email values in the history become "erased", the events stay, a colleague's history
+untouched, nobody can blank history by hand; driver record inactive with its history line, assignments kept, owners
+told, an owner turns it back on; a demo membership does not block, ends, leaves the demo untouched and without an owner
+noted for staff, the console still opens it; several companies; never given access again; closure confirmed only from
+Auth),
 `tests/unit/account-deletion.test.ts`, `tests/e2e/delete-account.spec.ts` (a fresh person deletes their account and can
 no longer sign in; the only owner sees the refusal). Rollback: `supabase/rollbacks/20261120024900_delete_my_account.down.sql`
 (keeps `private.account_deletions`; deleted accounts stay deleted).
@@ -339,7 +362,8 @@ no longer sign in; the only owner sees the refusal). Rollback: `supabase/rollbac
   result was an unstyled live page, which can't happen on a real phone with no signal.
 - Gate spec: the companion files are reachable with the gate on and carry no company data.
 - Lock-screen notifications (APP1): `tests/db/push-devices.test.ts` (own phones only, token checks, support visits
-  refused, the four dispatch updates, critical alerts and messages from dispatch queued with the kind and time only while
+  refused, the four dispatch updates and a canceled assignment (none for a truck-only swap; held while driving, then the
+  catch-up; never from a demo), critical alerts and messages from dispatch queued with the kind and time only while
   the in-app notices name the customer and stops, demo companies never queue, held during a delivery with one catch-up
   that skips what was read, at most once per phone, dead tokens, per phone type, rollback), `tests/unit/push-sender.test.ts`
   (keys parsing, Firebase OAuth assertion and APNs ES256 provider token, request shapes, error handling, drain routing,

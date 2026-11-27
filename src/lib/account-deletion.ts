@@ -25,6 +25,8 @@ export interface DeletionCompany {
   name: string;
   role: string;
   only_owner: boolean;
+  /** A demo company (owner decision 14): only the access ends there; nothing in the demo changes. */
+  demo?: boolean;
 }
 
 /** Plain list of names: "A", "A and B", "A, B and C". */
@@ -41,7 +43,11 @@ export function refusalText(code: DeletionRefusal, companies: DeletionCompany[] 
     case "platform_team":
       return { title: "You are on the Taviron team", body: "Ask another Taviron Admin to remove your Taviron access first." };
     case "demo":
-      return { title: "Not available in a demo", body: "Demo sign-ins belong to Taviron. Nothing in a demo can be deleted." };
+      // Working inside a demo (or a role preview, which exists only there). Someone who also works for a real company
+      // switches to it first (owner decision 14); a sign-in that only has demos belongs to Taviron.
+      return companies.some((c) => !c.demo)
+        ? { title: "Not available in a demo", body: "You are working in a demo right now. Switch to your own company first (tap your picture at the top, then the company), then open Delete my account again." }
+        : { title: "Not available in a demo", body: "Demo sign-ins belong to Taviron. Nothing in a demo can be deleted." };
     case "portal":
       return {
         title: "This sign-in is also a customer portal account",
@@ -59,14 +65,17 @@ export function refusalText(code: DeletionRefusal, companies: DeletionCompany[] 
 
 /** What happens, in the order the page shows it. */
 export function deletionSummary(companies: DeletionCompany[], fullName: string) {
-  const names = nameList(companies.map((c) => c.name));
+  const names = nameList(companies.filter((c) => !c.demo).map((c) => c.name));
+  const demoList = companies.filter((c) => c.demo).map((c) => c.name);
+  const demos = demoList.length ? `Your access to the ${demoList.length === 1 ? "demo" : "demos"} ${nameList(demoList)} ends too; nothing in a demo changes.` : "";
+  const access = [names ? `Your access to ${names} ends.` : "", demos];
   return {
     closed: "Your sign-in is closed. It stops working on every phone and computer, and you are signed out everywhere.",
     erased:
-      "Your own details are erased: your phone number, the name you chose to be shown by, your photo, your settings, your notifications, and your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications).",
-    access: names ? `Your access to ${names} ends.` : "",
+      "Your own details are erased: your phone number, the name you chose to be shown by, your photo, your settings, your notifications, your saved ways to sign in (authenticator app, face or fingerprint, sign-in QR codes, this phone's notifications), and your earlier phone numbers and email addresses in the history of changes.",
+    access: access.filter(Boolean).join(" "),
     kept: names
-      ? `Your work records stay with ${names} because they are business records: tickets, inspections, hours, messages you sent and the history of changes. They stay under your name${fullName ? ` (${fullName})` : ""}.`
+      ? `Your work records stay with ${names} because they are business records: tickets, inspections, hours, messages you sent and the history of changes. They stay under your name${fullName ? ` (${fullName})` : ""}. If you drive, your driver record is marked inactive.`
       : "",
     told: names ? `The owners of ${names} are told in Taviron that you deleted your account.` : "",
     final: "This cannot be undone. To use Taviron again later, you would need a new account.",

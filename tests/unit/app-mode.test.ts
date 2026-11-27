@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_MARKER, appKind, appModeHome, appTabs, isAppModePath, isAppUserAgent } from "@/lib/app-mode";
+import { APP_MARKER, appKind, appModeHome, appTabs, hasLoadOn, isAppModePath, isAppUserAgent } from "@/lib/app-mode";
 import { buildOutlook } from "@/lib/live/outlook";
 
 // The Taviron store app (APP1, docs/COMPANION_APP.md §2a): the native shell adds "TavironApp/1" to the user agent.
@@ -66,10 +66,24 @@ describe("who gets which app (from permissions, never role names)", () => {
   it("a dispatcher who also drives gets My Day and Today", () => {
     const multi = [...DISPATCHER, "driver.portal"];
     expect(appKind(multi)).toBe("drives-and-today");
+    // Owner decision 12: My Day when they have a load today, otherwise Today.
     expect(appModeHome(multi)).toBe("/today");
+    expect(appModeHome(multi, { loadToday: false })).toBe("/today");
+    expect(appModeHome(multi, { loadToday: true })).toBe("/driver");
     expect(labels(multi)).toEqual(["My Day", "Today", "Messages", "Profile"]);
+    // A load today means nothing for the others: office people stay on Today, drivers on My Day.
+    expect(appModeHome(OFFICE, { loadToday: true })).toBe("/today");
+    expect(appModeHome(DRIVER, { loadToday: false })).toBe("/driver");
+    expect(appModeHome(MECHANIC, { loadToday: true })).toBe("/maintenance/my-jobs");
     // An owner who is also a driver (a driver record) the same.
     expect(appKind(OWNER)).toBe("drives-and-today");
+  });
+
+  it("a load today is a load on the business day itself, not yesterday's open load or tomorrow's", () => {
+    const day = (date: string) => ({ load: { date } });
+    expect(hasLoadOn([day("2026-12-01"), day("2026-12-02")], "2026-12-02")).toBe(true);
+    expect(hasLoadOn([day("2026-12-01"), day("2026-12-03")], "2026-12-02")).toBe(false);
+    expect(hasLoadOn([], "2026-12-02")).toBe(false);
   });
 
   it("a login with neither still has a home and no dead end", () => {
@@ -92,6 +106,12 @@ describe("pages the app shows itself", () => {
       "/brand/logo", "/site-photos/abc", "/order-documents/abc", "/tickets/photos/abc", "/tickets/abc/scans", "/field-reports/photos/abc",
       "/maintenance/photos/abc", "/api/health",
     ]) expect(isAppModePath(p), p).toBe(true);
+  });
+
+  it("opens Delete my account and the page after it inside the app (Apple requires it in the app)", () => {
+    for (const p of ["/account/delete", "/account/deleted", "/account"]) expect(isAppModePath(p), p).toBe(true);
+    // Only that prefix: a look-alike page is still the full website.
+    for (const p of ["/accounts", "/accounting", "/account-settings"]) expect(isAppModePath(p), p).toBe(false);
   });
 
   it("sends everything else to the full website", () => {

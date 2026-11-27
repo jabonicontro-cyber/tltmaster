@@ -363,13 +363,18 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // that quote's current revision, then set_quote_status.
   "public.quote_accept",
   // APP1 "Delete my account" (20261120024900): own account only (auth.uid(), no person or company argument). The refusal
-  // checks a support visit, an active platform_admins row, any demo membership, a portal account and only-owner
-  // companies; delete_my_account locks the owner memberships, re-checks, needs DELETE, a sign-in in the last 5 minutes
-  // and aal2 with an authenticator, and writes only the caller's rows plus one audit event and owner notices per
-  // company of the caller's memberships. finish only reads auth.users for the caller. The guard refuses access for a
-  // deleted account; account_unblock_allowed gains that refusal.
+  // checks a support visit, an active platform_admins row, working inside a demo company, a portal account and
+  // only-owner real companies; delete_my_account locks the owner memberships, re-checks, needs DELETE, a sign-in in the
+  // last 5 minutes and aal2 with an authenticator, and writes only the caller's rows (memberships, the caller's own
+  // driver records in real companies set inactive, the phone and email values of audit events about the caller's own
+  // profile set to "erased") plus one audit event and owner notices per real company of the caller's memberships and
+  // one platform log line per demo membership. finish only reads auth.users for the caller. The guard refuses access
+  // for a deleted account; account_unblock_allowed gains that refusal. account_history_erasure_ok (called by the
+  // append-only trigger) only answers whether an audit_events update is exactly that erasure of a deleted account's
+  // own profile events during its deletion (tlt.account_erasure); it changes nothing.
   "public.my_account_deletion", "public.delete_my_account", "public.my_account_deletion_finish",
   "private.account_deletion_refusal", "private.account_only_owner_of", "private.forbid_deleted_account_access",
+  "private.account_history_erasure_ok",
   // EX1 (20261120024500): the data download. Every function starts with private.data_export_company(): require_company(),
   // an active owner membership there, aal2, billing.view, never a support visit; rows only where company_id = that
   // company, tables only from the fixed list (private.data_export_tables); no company id argument.

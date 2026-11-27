@@ -118,6 +118,8 @@ describe("the message", () => {
     expect(pushText("load_new", "Tue Dec 2, 6:00 AM")).toEqual({ title: "New load: Tue Dec 2, 6:00 AM" });
     expect(pushText("truck_changed", "Wed Dec 3")).toEqual({ title: "Truck changed: Wed Dec 3" });
     expect(pushText("stop_added", "Fri Dec 12, 12:30 PM")).toEqual({ title: "Stop added: Fri Dec 12, 12:30 PM" });
+    expect(pushText("load_canceled", "Tue Dec 2, 6:00 AM")).toEqual({ title: "Assignment canceled: Tue Dec 2, 6:00 AM" });
+    expect(pushText("load_canceled", "Prairie View Landscaping")).toEqual({ title: "Assignment canceled" });
     expect(pushText("message", "")).toEqual({ title: "New message from dispatch" });
     expect(pushText("critical", "")).toEqual({ title: "Critical alert", body: "Open Taviron when it is safe." });
     expect(pushText("catch_up", "", 1)).toEqual({ title: "1 update waiting" });

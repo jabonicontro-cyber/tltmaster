@@ -3,7 +3,7 @@
 // fixed list, the time from a label the database already restricts to "Tue Dec 2, 6:00 AM". Never a customer name, an
 // address, message text or an id.
 
-export const PUSH_KINDS = ["load_new", "load_changed", "truck_changed", "stop_added", "message", "critical", "catch_up"] as const;
+export const PUSH_KINDS = ["load_new", "load_changed", "truck_changed", "stop_added", "load_canceled", "message", "critical", "catch_up"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
 /** "Tue Dec 2, 6:00 AM" or "Tue Dec 2": the same rule as the outbox's check constraint (20261120024800). */
@@ -18,6 +18,8 @@ const LOAD_WORDS: Partial<Record<PushKind, string>> = {
   load_changed: "Load changed",
   truck_changed: "Truck changed",
   stop_added: "Stop added",
+  // Owner decision 11 (2026-11-27): a canceled assignment is told too, the kind and the time only.
+  load_canceled: "Assignment canceled",
 };
 
 /** The lock-screen text for a push: a title and, for some kinds, a short fixed line. */

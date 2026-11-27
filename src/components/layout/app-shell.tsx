@@ -13,7 +13,7 @@ import { NativePush } from "@/components/companion/native-push";
 import { pushAllowed } from "@/lib/push";
 import { pushPlatforms } from "@/server/push";
 import { appHome, isDispatcherDriver, isDriverOnly, isMechanicOnly } from "@/lib/companion";
-import { appModeHome } from "@/lib/app-mode";
+import { appKind, appModeHome } from "@/lib/app-mode";
 import { UserMenu } from "./user-menu";
 import type { Presence } from "@/lib/communications";
 import { DemoWelcome } from "./demo-welcome";
@@ -53,7 +53,9 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
   const mechanicOnly = !driverOnly && isMechanicOnly(navPermissions);
   // A dispatcher who also drives keeps the full menu and gets phone tabs for My Day and Dispatch (UX8).
   const dispatcherDriver = !driverOnly && !mechanicOnly && isDispatcherDriver(navPermissions);
-  const homeHref = appMode ? appModeHome(navPermissions) : appHome(navPermissions);
+  // In the app, someone who drives and also has office or dispatch work goes home through /dashboard, which opens My Day
+  // when they have a load today and Today otherwise (owner decision 12).
+  const homeHref = appMode ? (appKind(navPermissions) === "drives-and-today" ? "/dashboard" : appModeHome(navPermissions)) : appHome(navPermissions);
   return (
     <div className={cn("app-root min-h-dvh", !appMode && "lg:pl-[5.25rem] lg:data-[sidebar=pinned]:pl-[16.75rem]")} data-sidebar={sidebarPinned ? "pinned" : "rail"} data-app-mode={appMode ? "" : undefined} style={style}>
       <Suspense fallback={null}><ListViewRecorder /></Suspense>

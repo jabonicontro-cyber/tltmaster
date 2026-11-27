@@ -6,7 +6,8 @@
 -- 20261120024600). It is never a second notification system: nothing here decides who is told about what.
 --
 -- What is pushed (v1, owner 2026-11-27):
---   * the dispatch updates My Day shows: a new load, its date or time changed, its truck changed, a stop added;
+--   * the dispatch updates My Day shows: a new load, its date or time changed, its truck changed, a stop added, and an
+--     assignment canceled (owner decision 11, 2026-11-27: "Assignment canceled: Tue Dec 2, 6:00 AM");
 --   * critical alerts addressed to the person;
 --   * messages to the person from dispatch (the author holds dispatch.view in that company).
 -- What the lock screen shows: only the kind of update and the time ("Load changed: Tue Dec 2, 6:00 AM",
@@ -69,7 +70,7 @@ create table private.push_outbox (
   user_id         uuid not null,
   notification_id uuid references public.comm_notifications (id) on delete cascade,
   dedupe_key      text not null check (dedupe_key ~ '^(alert|msg|catchup):[0-9a-f-]{36}$'),
-  kind            text not null check (kind in ('load_new', 'load_changed', 'truck_changed', 'stop_added', 'message', 'critical', 'catch_up')),
+  kind            text not null check (kind in ('load_new', 'load_changed', 'truck_changed', 'stop_added', 'load_canceled', 'message', 'critical', 'catch_up')),
   -- "Tue Dec 2, 6:00 AM" or "Tue Dec 2", or nothing. No other text can be stored.
   time_label      text not null default '' check (time_label = '' or time_label ~ '^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9]|[12][0-9]|3[01])(, ([1-9]|1[0-2]):[0-5][0-9] (AM|PM))?$'),
   item_count      integer not null default 1 check (item_count between 1 and 999),
@@ -285,7 +286,9 @@ begin
           when 'dispatch.assignment_new' then 'load_new'
           when 'dispatch.assignment_changed' then 'load_changed'
           when 'dispatch.assignment_truck' then 'truck_changed'
-          when 'dispatch.stop_added' then 'stop_added' end;
+          when 'dispatch.stop_added' then 'stop_added'
+          -- "Your assignment on … was canceled" (20261105000300, 20261120011400; silent for a truck-only swap).
+          when 'dispatch.assignment_canceled' then 'load_canceled' end;
         if v_kind is null then return null; end if;
         -- Only the notice that announces the update; a later priority change or resolution of it is not news on a lock screen.
         if exists (select 1 from public.alert_events e where e.alert_id = v_alert.id and e.company_id = new.company_id

@@ -53,7 +53,7 @@ function chooseLater(userId: string) {
 }
 
 const WHAT: Record<"driver" | "mechanic" | "general", string> = {
-  driver: "Your phone tells you when dispatch gives you a new load, changes its time or truck, adds a stop, or sends you a message.",
+  driver: "Your phone tells you when dispatch gives you a new load, changes its time or truck, adds a stop, cancels an assignment, or sends you a message.",
   mechanic: "Your phone tells you about a critical alert or a message from dispatch.",
   general: "Your phone tells you about a critical alert, a message from dispatch, and changes to your loads if you drive.",
 };

@@ -92,10 +92,21 @@ export function appKind(permissions: readonly string[]): AppKind {
   return "today";
 }
 
-/** Where a person lands in the app: My Day, My jobs, or Today. */
-export function appModeHome(permissions: readonly string[]): string {
+/**
+ * Where a person lands in the app: My Day, My jobs, or Today. Someone who drives and also has office or dispatch work
+ * lands on My Day when they have a load today, otherwise on Today (owner decision 12); `loadToday` says which (the
+ * server reads it from the person's own My Day, `appModeLanding` in src/server/app-mode.ts). Without it: Today.
+ */
+export function appModeHome(permissions: readonly string[], opts: { loadToday?: boolean } = {}): string {
   const kind = appKind(permissions);
-  return kind === "driver" ? "/driver" : kind === "mechanic" ? "/maintenance/my-jobs" : "/today";
+  if (kind === "driver") return "/driver";
+  if (kind === "mechanic") return "/maintenance/my-jobs";
+  return kind === "drives-and-today" && opts.loadToday ? "/driver" : "/today";
+}
+
+/** Whether My Day lists a load on the business day `today` (My Day also lists yesterday's open loads and tomorrow's). */
+export function hasLoadOn(assignments: ReadonlyArray<{ load: { date: string } }>, today: string): boolean {
+  return assignments.some((a) => a.load?.date === today);
 }
 
 const TODAY_TAB: DriverTab = { href: "/today", label: "Today", match: (p) => within(p.split("?")[0], "/today") };

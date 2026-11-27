@@ -110,6 +110,8 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   demo_plan_set: "Demo plan changed",
   prospect_demo_created: "Prospect demo created",
   prospect_demo_retired: "Prospect demo retired",
+  // Delete my account (APP1, owner decision 14): a member's demo access ended; the summary says when no owner is left.
+  demo_member_deleted_account: "A demo member deleted their account",
   "testing_lab.check": "Testing Lab result recorded",
   "testing_lab.portal_preview": "Customer portal preview opened",
   // Companies

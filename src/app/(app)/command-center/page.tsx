@@ -33,8 +33,7 @@ import { priceCheckRow } from "@/lib/orders/price-check";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
 import { requireAccess } from "@/server/auth";
-import { isAppMode } from "@/server/app-mode";
-import { appModeHome } from "@/lib/app-mode";
+import { appModeLanding, isAppMode } from "@/server/app-mode";
 import { getModulesOff } from "@/server/modules";
 import { permissionModuleOn } from "@/lib/modules";
 import { ACTIVITY_PAGE_SIZE, QUEUE_PAGE_SIZE, loadActivity, loadAssigneeOptions, loadLayout, loadOverview, type Loaded, type QueuePage } from "@/server/data/command-center";
@@ -91,7 +90,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const access = await requireAccess();
   const has = (p: Permission) => can(access, p);
   // The Taviron store app (APP1) has no Command Center: each person lands on their app home (My Day, My jobs or Today).
-  if (await isAppMode()) redirect(appModeHome(access.permissions));
+  if (await isAppMode()) redirect(await appModeLanding(access.permissions));
   // People whose only responsibility is driving start on their own day.
   if (has("driver.portal") && !OFFICE.some(has)) redirect("/driver");
   // An outside accountant (B134) starts on the accountant view.

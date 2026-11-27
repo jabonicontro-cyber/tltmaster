@@ -4,6 +4,8 @@
 // customer portal sign-ins; a deleted account can never be given access again.
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
+import { addDays } from "@/lib/dates";
+import { assign, businessToday, fleet, planLoad, scheduledOrder } from "./fixtures";
 import { TOP_LINE, pgError, pool, withSession, type Session } from "./helpers";
 
 afterAll(() => pool.end());
@@ -139,13 +141,15 @@ describe("delete my account: who may", () => {
       await s.asAdmin();
       expect((await s.query("select count(*)::int n from public.company_memberships where company_id = $1 and active", [live.id])).rows[0].n).toBe(2);
 
-      // A demo company member.
+      // A sign-in that only has a demo company (it works inside the demo: every role preview is there too).
       const demo = await s.createCompany(`Delete Demo ${randomUUID().slice(0, 6)} (test)`);
       await s.asAdmin();
       await s.query("update public.companies set is_demo = true, demo_kind = 'prospect' where id = $1", [demo]);
       const demoOwner = await s.createUser("owner", { companyId: demo });
       await s.createUser("owner", { companyId: demo });
       expect((await refusal(s, demoOwner)).message).toBe("Not available in a demo.");
+      await s.as(demoOwner);
+      expect((await s.query<{ r: { refusal: string } }>("select public.my_account_deletion() r")).rows[0].r.refusal).toBe("demo");
 
       // A sign-in that is also a customer portal account.
       const driver = await s.createUser("driver");
@@ -180,10 +184,10 @@ describe("delete my account: what is erased and what stays", () => {
       const activity = (await s.query<{ id: string }>("insert into public.customer_activities (company_id, customer_id, kind, subject, created_by) values ($1, $2, 'call', 'Called about the load', $3) returning id", [TOP_LINE, customer, driver])).rows[0].id;
       const owners = (await s.query<{ user_id: string }>("select user_id from public.company_memberships where company_id = $1 and role = 'owner' and active", [TOP_LINE])).rows.map((r) => r.user_id);
 
-      // Editing the phone earlier was audited with its value (open question for the owner: the deletion leaves past
-      // audit history as it is); the deletion itself adds no copy of the erased values.
+      // Editing the phone earlier was audited with its value; the deletion blanks it (owner decision 13) and adds no copy
+      // of the erased values.
       const leaks = async () => (await s.query("select 1 from public.audit_events where (entity_id = $1 or actor_id = $1) and (details::text like '%555-0142%' or details::text like '%deleted.invalid%')", [driver])).rowCount;
-      const before = await leaks();
+      expect(await leaks()).toBeGreaterThan(0);
       const r = await deleteAs(s, driver);
       expect(r.owners_notified).toBe(owners.length);
       await s.asAdmin();
@@ -198,8 +202,8 @@ describe("delete my account: what is erased and what stays", () => {
       expect((await s.query("select created_by from public.customer_activities where id = $1", [activity])).rows[0].created_by).toBe(driver);
       // Audited once in the company, by the person, without their erased details; the erasure itself is not copied.
       const audit = (await s.query<{ summary: string; details: unknown }>("select summary, details from public.audit_events where company_id = $1 and action = 'account.deleted' and entity_id = $2", [TOP_LINE, driver])).rows;
-      expect(audit).toEqual([{ summary: "Riley Roadrunner deleted their account", details: { records_kept: true } }]);
-      expect(await leaks()).toBe(before);
+      expect(audit).toEqual([{ summary: "Riley Roadrunner deleted their account", details: { records_kept: true, driver_inactive: false } }]);
+      expect(await leaks()).toBe(0);
       for (const o of owners) expect((await notices(s, o, TOP_LINE)).map((n) => n.title)).toContain("Riley Roadrunner deleted their Taviron account. Their work records stay with the company.");
       expect((await s.query("select 1 from private.security_events where user_id = $1 and event = 'account.deleted'", [driver])).rowCount).toBe(1);
 
@@ -269,6 +273,139 @@ describe("delete my account: what is erased and what stays", () => {
       }
       await s.as(null);
       expect((await pgError(s.query("select public.my_account_deletion()"))).code).toBe("42501");
+    });
+  });
+
+  it("the change history keeps its events, with the person's earlier phone and email values blanked; nobody else's", async () => {
+    await withSession(async (s) => {
+      const person = await s.createUser("driver");
+      const colleague = await s.createUser("driver");
+      await s.as(person);
+      await s.query("select public.update_my_profile('Riles', '(312) 555-0101')");
+      await s.query("select public.update_my_profile('Riles', '(312) 555-0102')");
+      await s.as(colleague);
+      await s.query("select public.update_my_profile('Col', '(312) 555-0199')");
+      await s.asAdmin();
+      await s.query("update public.profiles set email = 'riley.old@test.example' where id = $1", [person]);
+      const events = async (user: string) => (await s.query<{ id: string; action: string; details: Record<string, unknown> }>(
+        "select id, action, details from public.audit_events where entity_type = 'user' and entity_id = $1 order by occurred_at, id", [user])).rows;
+      const before = await events(person);
+      const colleagueBefore = await events(colleague);
+      expect(JSON.stringify(before)).toContain("555-0101");
+      expect(JSON.stringify(before)).toContain("riley.old@test.example");
+
+      // No one can blank history by hand: not for a live account, not with the setting, not another change.
+      await s.query("select set_config('tlt.account_erasure', $1, true)", [colleague]);
+      expect((await pgError(s.query("update public.audit_events set details = private.account_erase_contact(details) where entity_type = 'user' and entity_id = $1", [colleague]))).code).toBe("42501");
+      await s.query("select set_config('tlt.account_erasure', '', true)");
+
+      await deleteAs(s, person);
+      await s.asAdmin();
+      const after = await events(person);
+      expect(after.map((e) => [e.id, e.action])).toEqual(before.map((e) => [e.id, e.action])); // the events stay
+      const text = JSON.stringify(after);
+      for (const v of ["555-0101", "555-0102", "riley.old@test.example", "@test.example"]) expect(text).not.toContain(v);
+      const phones = after.filter((e) => e.details.phone).map((e) => e.details.phone as { from: string; to: string }).map((p) => `${p.from}→${p.to}`).sort();
+      expect(phones).toEqual(["erased→erased", "→erased"]);
+      expect(after.find((e) => e.details.email)!.details.email).toEqual({ from: "erased", to: "erased" });
+      // Other values in the same events are kept; the colleague's history is untouched.
+      expect(after.find((e) => e.details.display_name)!.details.display_name).toEqual({ from: "", to: "Riles" });
+      expect(await events(colleague)).toEqual(colleagueBefore);
+      expect(JSON.stringify(await events(colleague))).toContain("555-0199");
+
+      // After the deletion the history is append-only again, the deleted account included.
+      await s.query("select set_config('tlt.account_erasure', $1, true)", [person]);
+      expect((await pgError(s.query("update public.audit_events set summary = 'changed' where entity_type = 'user' and entity_id = $1", [person]))).code).toBe("42501");
+      expect((await pgError(s.query("delete from public.audit_events where entity_type = 'user' and entity_id = $1", [person]))).code).toBe("42501");
+    });
+  });
+
+  it("the person's driver record becomes inactive (history kept, owners told, an owner can turn it back on)", async () => {
+    await withSession(async (s) => {
+      const today = await businessToday(s);
+      const office = await s.createUser("office");
+      const person = await s.createUser("driver");
+      const f = await fleet(s, office, today);
+      await s.asAdmin();
+      await s.query("update public.drivers set user_id = $1 where id = $2", [person, f.d1]);
+      const order = await scheduledOrder(s, office, today, addDays(today, 6));
+      const past = await planLoad(s, order.id, today, "06:00", "07:00");
+      const future = await planLoad(s, order.id, addDays(today, 3), "06:00", "08:30");
+      await s.as(office);
+      const done = await assign(s, past.load_id, f.t1, null, f.d1);
+      const planned = await assign(s, future.load_id, f.t1, null, f.d1);
+      await s.asAdmin();
+      const owners = (await s.query<{ user_id: string }>("select user_id from public.company_memberships where company_id = $1 and role = 'owner' and active", [TOP_LINE])).rows.map((r) => r.user_id);
+
+      const r = await deleteAs(s, person);
+      expect(owners.length).toBeGreaterThan(0);
+      expect(r).toMatchObject({ already: false, drivers_inactive: 1 });
+      await s.asAdmin();
+      expect((await s.query("select active, user_id, name from public.drivers where id = $1", [f.d1])).rows[0]).toEqual({ active: false, user_id: person, name: "Driver A" });
+      // The same change Fleet's "Mark inactive" makes, in the driver's history.
+      const hist = (await s.query<{ details: { active: unknown } }>("select details from public.audit_events where entity_type = 'driver' and entity_id = $1 and action = 'driver.updated' and actor_id = $2 and details ? 'active'", [f.d1, person])).rows;
+      expect(hist.map((h) => h.details.active)).toEqual([{ from: true, to: false }]);
+      // Assignments are not canceled (as with any deactivation): earlier and planned ones stay for dispatch to see.
+      expect((await s.query<{ status: string }>("select status from public.dispatch_assignments where id = any($1) order by id", [[done, planned]])).rows.map((x) => x.status)).toEqual(["active", "active"]);
+      // Other drivers untouched.
+      expect((await s.query("select count(*)::int n from public.drivers where id = any($1) and active", [[f.d2, f.d3]])).rows[0].n).toBe(2);
+      // The owners are told the driver record is inactive; the audit event says so.
+      for (const o of owners) {
+        expect((await notices(s, o, TOP_LINE)).map((n) => n.title)).toContain("Test driver deleted their Taviron account. Their driver record is now inactive. Their work records stay with the company.");
+      }
+      expect((await s.query("select details from public.audit_events where company_id = $1 and action = 'account.deleted' and entity_id = $2", [TOP_LINE, person])).rows[0].details).toEqual({ records_kept: true, driver_inactive: true });
+      // An owner can turn it back on in Fleet (the same update under their own permissions).
+      await s.as(owners[0]);
+      expect((await s.query("update public.drivers set active = true where id = $1 returning id", [f.d1])).rowCount).toBe(1);
+    });
+  });
+
+  it("a demo membership does not block deleting a real account; only that membership ends, the demo is not touched", async () => {
+    await withSession(async (s) => {
+      const demo = await s.createCompany(`Delete Demo ${randomUUID().slice(0, 6)} (test)`);
+      await s.asAdmin();
+      await s.query("update public.companies set is_demo = true, demo_kind = 'prospect' where id = $1", [demo]);
+      // A real driver of Top Line who is also the demo's ONLY owner, linked to one of the demo's sample drivers.
+      const person = await s.createUser("driver");
+      await s.query("insert into public.company_memberships (company_id, user_id, role) values ($1, $2, 'owner')", [demo, person]);
+      const demoDriver = (await s.query<{ id: string }>("insert into public.drivers (company_id, name, user_id) values ($1, 'Daniel Mitchell', $2) returning id", [demo, person])).rows[0].id;
+      await s.query("insert into public.trucks (company_id, unit_number, truck_type) values ($1, 'D-1', 'tri_axle_dump')", [demo]);
+      const snapshot = async () => (await s.query<{ t: string }>(
+        `select (select count(*) from public.drivers where company_id = $1 and active)::text || '/' || (select count(*) from public.trucks where company_id = $1)::text
+           || '/' || (select count(*) from public.audit_events where company_id = $1 and entity_type <> 'membership')::text || '/' || (select count(*) from public.comm_notifications where company_id = $1)::text t`, [demo])).rows[0].t;
+      const before = await snapshot();
+
+      // Working inside the demo (or a role preview there): refused, and the page says to switch first.
+      await s.query("update public.profiles set active_company_id = $2 where id = $1", [person, demo]);
+      expect((await refusal(s, person)).message).toBe("Not available in a demo.");
+      // From the person's own company: allowed. The demo is listed as a demo, never as "only owner".
+      await s.asAdmin();
+      await s.query("update public.profiles set active_company_id = $2 where id = $1", [person, TOP_LINE]);
+      await s.as(person);
+      const st = (await s.query<{ r: { refusal: string | null; companies: Array<{ name: string; demo: boolean; only_owner: boolean }> } }>("select public.my_account_deletion() r")).rows[0].r;
+      expect(st.refusal).toBeNull();
+      expect(st.companies.find((c) => c.demo)).toMatchObject({ demo: true, only_owner: false });
+      expect(st.companies.filter((c) => !c.demo)).toHaveLength(1);
+      const r = await deleteAs(s, person);
+      expect(r).toMatchObject({ already: false, companies: 1, demos: 1 });
+
+      await s.asAdmin();
+      expect((await s.query("select count(*)::int n from public.company_memberships where user_id = $1 and active", [person])).rows[0].n).toBe(0);
+      // Nothing in the demo changed but the membership (its own history line): the sample driver stays active and
+      // linked, no deletion event, no notice.
+      expect(await snapshot()).toBe(before);
+      expect((await s.query("select active, user_id from public.drivers where id = $1", [demoDriver])).rows[0]).toEqual({ active: true, user_id: person });
+      // The demo has no owner now; the Taviron team's log says so, for staff to give it a new owner.
+      expect((await s.query("select 1 from public.company_memberships where company_id = $1 and active and role = 'owner'", [demo])).rowCount).toBe(0);
+      const log = (await s.query<{ summary: string; detail: unknown }>("select summary, detail from private.platform_audit where action = 'demo_member_deleted_account' and target_id = $1", [demo])).rows;
+      expect(log).toEqual([{ summary: "The demo's only owner deleted their Taviron account: the demo has no owner now. Give it a new owner.", detail: { no_owner: true } }]);
+      // Nothing errors on a demo without an owner: the console still lists and opens it.
+      const admin = await s.createUser(null, { membership: false });
+      const email = (await s.query<{ email: string }>("select email from auth.users where id = $1", [admin])).rows[0].email;
+      await s.query("set local role service_role");
+      await s.query("select public.platform_admin_grant($1, 'test')", [email]);
+      await s.as(admin);
+      expect((await s.query<{ r: { company?: { id: string } } }>("select public.platform_company($1) r", [demo])).rows[0].r).toBeTruthy();
     });
   });
 });
