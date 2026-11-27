@@ -76,6 +76,11 @@ const config: CapacitorConfig = {
       backgroundColor: "#10233a",
       showSpinner: false,
     },
+    // A notification that arrives while the app is open shows no system banner or sound; the page shows its own quiet
+    // banner instead (src/lib/native-push.ts).
+    PushNotifications: {
+      presentationOptions: [],
+    },
   },
 };
 
