@@ -50,6 +50,13 @@ it (same customer only). A request never schedules anything. Tables `booking_set
 `booking_requests` (staff read with `dispatch.view`; customers only through `portal_booking_*`). Tests:
 `tests/db/portal-booking.test.ts`, `tests/e2e/portal-booking.spec.ts`.
 
+**Deleting a portal sign-in (APP1, 2026-11-27): not built, a separate decision.** "Delete my account" (COMPANION_APP
+§5a, migration `20261120024900`) is for company people. The portal has no link to it, and any sign-in with an invited or active portal
+account (portal-only, or also a company member) is refused ("Ask the company that invited you to the
+customer portal to remove your portal access first"), and a deleted account can never be given portal access again
+(trigger `z_no_deleted_account` on `portal_accounts`). Whether portal customers get their own "Delete my portal
+account" (and what the trucking company keeps) is an open owner question in the master plan (APP1).
+
 ## 2. Testing Lab
 
 Admin → Testing Lab. Everything happens inside a **demo company**:

@@ -1,0 +1,274 @@
+// "Delete my account" (APP1, migration 20261120024900, owner decision 2026-11-27; Apple 5.1.1(v)): the person's own
+// account only, in one transaction; their own details erased, the company's work records kept under their name,
+// every company's owners told; refused for a company's only owner, support visits, demos, the Taviron team and
+// customer portal sign-ins; a deleted account can never be given access again.
+import { randomUUID } from "node:crypto";
+import { afterAll, describe, expect, it } from "vitest";
+import { TOP_LINE, pgError, pool, withSession, type Session } from "./helpers";
+
+afterAll(() => pool.end());
+
+/** The person signed in just now (the app asks for the password again, which records a fresh sign-in). */
+async function freshSignIn(s: Session, user: string) {
+  await s.asAdmin();
+  await s.query("update auth.users set last_sign_in_at = now() where id = $1", [user]);
+}
+
+async function deleteAs(s: Session, user: string, word = "DELETE") {
+  await freshSignIn(s, user);
+  await s.as(user);
+  return (await s.query<{ r: { already: boolean; companies: number; owners_notified: number } }>("select public.delete_my_account($1) r", [word])).rows[0].r;
+}
+
+async function refusal(s: Session, user: string, word = "DELETE") {
+  await freshSignIn(s, user);
+  await s.as(user);
+  return pgError(s.query("select public.delete_my_account($1)", [word]));
+}
+
+/** A company with a named owner (and optionally a second owner). */
+async function company(s: Session, owners = 1) {
+  const id = await s.createCompany(`Delete Haul ${randomUUID().slice(0, 6)} (test)`);
+  const ids: string[] = [];
+  for (let i = 0; i < owners; i++) ids.push(await s.createUser("owner", { companyId: id }));
+  return { id, owners: ids };
+}
+
+const notices = async (s: Session, owner: string, company: string) => {
+  await s.asAdmin();
+  return (await s.query<{ title: string; link: string; category: string }>(
+    "select title, link, category from public.comm_notifications where user_id = $1 and company_id = $2 and title like '%deleted their Taviron account%'", [owner, company])).rows;
+};
+
+describe("delete my account: who may", () => {
+  it("deletes only the caller's own account; another person and another company are untouched", async () => {
+    await withSession(async (s) => {
+      const driver = await s.createUser("driver");
+      const colleague = await s.createUser("driver");
+      const other = await company(s);
+      await s.asAdmin();
+      await s.query("update public.profiles set phone = '555-0100', display_name = 'Coll' where id = $1", [colleague]);
+      const r = await deleteAs(s, driver);
+      expect(r).toMatchObject({ already: false, companies: 1 });
+      await s.asAdmin();
+      const col = (await s.query("select p.phone, p.display_name, m.active from public.profiles p join public.company_memberships m on m.user_id = p.id where p.id = $1", [colleague])).rows[0];
+      expect(col).toMatchObject({ phone: "555-0100", display_name: "Coll", active: true });
+      expect((await s.query("select active from public.company_memberships where user_id = $1", [other.owners[0]])).rows[0].active).toBe(true);
+      expect((await s.query("select 1 from private.account_deletions where user_id = any($1)", [[colleague, other.owners[0]]])).rowCount).toBe(0);
+      // No argument names a person: the function has only the confirmation word.
+      const args = (await s.query<{ a: string }>("select pg_get_function_identity_arguments('public.delete_my_account(text)'::regprocedure) a")).rows[0].a;
+      expect(args).toBe("p_confirm text");
+    });
+  });
+
+  it("needs the word DELETE, a sign-in in the last 5 minutes and, with an authenticator, a verified session", async () => {
+    await withSession(async (s) => {
+      const driver = await s.createUser("driver");
+      expect((await refusal(s, driver, "delete me")).message).toBe("Type DELETE to confirm.");
+      await s.asAdmin();
+      await s.query("update auth.users set last_sign_in_at = now() - interval '10 minutes' where id = $1", [driver]);
+      await s.as(driver);
+      expect((await pgError(s.query("select public.delete_my_account('DELETE')"))).message).toBe("Enter your password again to delete your account.");
+      // An authenticator on the account: an aal1 session is refused.
+      await s.asAdmin();
+      await s.query("insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at) values (gen_random_uuid(), $1, 'phone app', 'totp', 'verified', now(), now())", [driver]);
+      await s.query("update auth.users set last_sign_in_at = now() where id = $1", [driver]);
+      await s.query("reset role");
+      await s.query("set local role authenticated");
+      await s.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: driver, role: "authenticated", aal: "aal1" })]);
+      expect((await pgError(s.query("select public.delete_my_account('DELETE')"))).message).toBe("Verify with your authenticator app first.");
+      const state = (await s.query<{ r: { needs_two_step: boolean } }>("select public.my_account_deletion() r")).rows[0].r;
+      expect(state.needs_two_step).toBe(true);
+      // Lower case works too (the person typed it); verified session.
+      await s.as(driver);
+      expect((await s.query<{ r: { already: boolean } }>("select public.delete_my_account(' delete ') r")).rows[0].r.already).toBe(false);
+      // Signed out callers are refused.
+      await s.as(null);
+      expect((await pgError(s.query("select public.delete_my_account('DELETE')"))).code).toBe("42501");
+    });
+  });
+
+  it("a company's only owner is refused with the next step; with a second owner it is allowed and that owner is told", async () => {
+    await withSession(async (s) => {
+      const solo = await company(s, 1);
+      await s.as(solo.owners[0]);
+      const st = (await s.query<{ r: { refusal: string; companies: Array<{ only_owner: boolean; role: string }> } }>("select public.my_account_deletion() r")).rows[0].r;
+      expect(st.refusal).toBe("only_owner");
+      expect(st.companies).toEqual([expect.objectContaining({ role: "owner", only_owner: true })]);
+      const e = await refusal(s, solo.owners[0]);
+      expect(e.code).toBe("42501");
+      expect(e.message).toMatch(/You are the only owner of Delete Haul .* Make someone else an owner first \(People → Sign-ins & roles\)/);
+      await s.asAdmin();
+      expect((await s.query("select active from public.company_memberships where user_id = $1", [solo.owners[0]])).rows[0].active).toBe(true);
+
+      // An inactive second owner does not count.
+      const extra = await s.createUser("owner", { companyId: solo.id, active: false });
+      expect((await refusal(s, solo.owners[0])).message).toMatch(/only owner/);
+
+      const pair = await company(s, 2);
+      const r = await deleteAs(s, pair.owners[0]);
+      expect(r).toMatchObject({ already: false, owners_notified: 1 });
+      // The remaining owner is now the only one: they cannot delete themselves too.
+      expect((await refusal(s, pair.owners[1])).message).toMatch(/only owner/);
+      const n = await notices(s, pair.owners[1], pair.id);
+      expect(n).toEqual([{ title: "Test owner deleted their Taviron account. Their work records stay with the company.", link: "/employees?view=access", category: "membership" }]);
+      expect(extra).toBeTruthy();
+    });
+  });
+
+  it("support visits, demos, the Taviron team and customer portal sign-ins are refused", async () => {
+    await withSession(async (s) => {
+      // Taviron team.
+      const staffId = await s.createUser(null, { membership: false });
+      await s.asAdmin();
+      const email = (await s.query<{ email: string }>("select email from auth.users where id = $1", [staffId])).rows[0].email;
+      await s.query("set local role service_role");
+      await s.query("select public.platform_admin_grant($1, 'test')", [email]);
+      expect((await refusal(s, staffId)).message).toBe("Ask another Taviron Admin to remove your Taviron access first.");
+
+      // A support visit to a live company with the owner's grant: refused as a visit (not their account).
+      const live = await company(s, 2);
+      await s.asAdmin();
+      await s.query("insert into private.company_lifecycle (company_id, stage, live_at) values ($1, 'live', now())", [live.id]);
+      await s.query("update private.platform_admins set level = 'support' where user_id = $1", [staffId]);
+      await s.as(live.owners[0]);
+      await s.query("select public.support_access_grant(3)");
+      await s.as(staffId);
+      await s.query("select public.platform_support_enter($1, 'Help with a rate')", [live.id]);
+      expect((await refusal(s, staffId)).message).toBe("A Taviron support visit cannot delete an account. Only the person can delete their own account.");
+      await s.asAdmin();
+      expect((await s.query("select count(*)::int n from public.company_memberships where company_id = $1 and active", [live.id])).rows[0].n).toBe(2);
+
+      // A demo company member.
+      const demo = await s.createCompany(`Delete Demo ${randomUUID().slice(0, 6)} (test)`);
+      await s.asAdmin();
+      await s.query("update public.companies set is_demo = true, demo_kind = 'prospect' where id = $1", [demo]);
+      const demoOwner = await s.createUser("owner", { companyId: demo });
+      await s.createUser("owner", { companyId: demo });
+      expect((await refusal(s, demoOwner)).message).toBe("Not available in a demo.");
+
+      // A sign-in that is also a customer portal account.
+      const driver = await s.createUser("driver");
+      await s.asAdmin();
+      const customer = (await s.query<{ id: string }>("select id from public.customers where company_id = $1 limit 1", [TOP_LINE])).rows[0].id;
+      await s.query("insert into public.portal_accounts (company_id, customer_id, email, user_id, status) values ($1, $2, 'portal-person@test.example', $3, 'active')", [TOP_LINE, customer, driver]);
+      expect((await refusal(s, driver)).message).toMatch(/also used for a customer portal/);
+      await s.asAdmin();
+      expect((await s.query("select 1 from private.account_deletions where user_id = any($1)", [[staffId, demoOwner, driver]])).rowCount).toBe(0);
+    });
+  });
+});
+
+describe("delete my account: what is erased and what stays", () => {
+  it("erases the person's own details, keeps the company's records under their name, audits and tells owners", async () => {
+    await withSession(async (s) => {
+      const driver = await s.createUser("driver");
+      await s.asAdmin();
+      await s.query("update public.profiles set full_name = 'Riley Roadrunner', display_name = 'Riley', phone = '(312) 555-0142', photo_updated_at = now() where id = $1", [driver]);
+      await s.query("insert into private.profile_photos (user_id, mime_type, data) values ($1, 'image/jpeg', '\\x00')", [driver]);
+      await s.query("insert into public.user_preferences (company_id, user_id, key, value) values ($1, $2, 'command_center', '{}')", [TOP_LINE, driver]);
+      await s.query("insert into public.user_accessibility (user_id, settings) values ($1, '{\"text\":\"large\"}')", [driver]);
+      await s.query("insert into public.comm_preferences (company_id, user_id) values ($1, $2)", [TOP_LINE, driver]);
+      await s.query("insert into public.user_presence (company_id, user_id, manual_status) values ($1, $2, 'away')", [TOP_LINE, driver]);
+      await s.query("insert into public.comm_notifications (company_id, user_id, category, title) values ($1, $2, 'direct', 'For Riley')", [TOP_LINE, driver]);
+      await s.query("insert into private.mfa_recovery_codes (user_id, code_hash) select $1, md5(random()::text)", [driver]);
+      // Push devices (migration 20261120024800, built in parallel): removed when that table is installed.
+      const push = (await s.query<{ t: string | null }>("select to_regclass('public.push_devices')::text t")).rows[0].t;
+      if (push) await s.query("insert into public.push_devices (user_id, token, platform) values ($1, 'test-token-' || gen_random_uuid(), 'android')", [driver]);
+      // A company record that points at the person (its foreign key would cascade if the Auth user were deleted).
+      const customer = (await s.query<{ id: string }>("select id from public.customers where company_id = $1 limit 1", [TOP_LINE])).rows[0].id;
+      const activity = (await s.query<{ id: string }>("insert into public.customer_activities (company_id, customer_id, kind, subject, created_by) values ($1, $2, 'call', 'Called about the load', $3) returning id", [TOP_LINE, customer, driver])).rows[0].id;
+      const owners = (await s.query<{ user_id: string }>("select user_id from public.company_memberships where company_id = $1 and role = 'owner' and active", [TOP_LINE])).rows.map((r) => r.user_id);
+
+      // Editing the phone earlier was audited with its value (open question for the owner: the deletion leaves past
+      // audit history as it is); the deletion itself adds no copy of the erased values.
+      const leaks = async () => (await s.query("select 1 from public.audit_events where (entity_id = $1 or actor_id = $1) and (details::text like '%555-0142%' or details::text like '%deleted.invalid%')", [driver])).rowCount;
+      const before = await leaks();
+      const r = await deleteAs(s, driver);
+      expect(r.owners_notified).toBe(owners.length);
+      await s.asAdmin();
+      const p = (await s.query("select email, full_name, display_name, phone, photo_updated_at, active_company_id from public.profiles where id = $1", [driver])).rows[0];
+      expect(p).toEqual({ email: `deleted-${driver}@deleted.invalid`, full_name: "Riley Roadrunner", display_name: "", phone: "", photo_updated_at: null, active_company_id: null });
+      for (const t of ["private.profile_photos", "public.user_preferences", "public.user_accessibility", "public.comm_preferences", "public.user_presence", "public.comm_notifications", "private.mfa_recovery_codes"]) {
+        expect((await s.query(`select 1 from ${t} where user_id = $1`, [driver])).rowCount, t).toBe(0);
+      }
+      if (push) expect((await s.query("select 1 from public.push_devices where user_id = $1", [driver])).rowCount).toBe(0);
+      expect((await s.query("select active from public.company_memberships where user_id = $1", [driver])).rows.every((m) => m.active === false)).toBe(true);
+      // Kept: the company's record, still under the person's id and name.
+      expect((await s.query("select created_by from public.customer_activities where id = $1", [activity])).rows[0].created_by).toBe(driver);
+      // Audited once in the company, by the person, without their erased details; the erasure itself is not copied.
+      const audit = (await s.query<{ summary: string; details: unknown }>("select summary, details from public.audit_events where company_id = $1 and action = 'account.deleted' and entity_id = $2", [TOP_LINE, driver])).rows;
+      expect(audit).toEqual([{ summary: "Riley Roadrunner deleted their account", details: { records_kept: true } }]);
+      expect(await leaks()).toBe(before);
+      for (const o of owners) expect((await notices(s, o, TOP_LINE)).map((n) => n.title)).toContain("Riley Roadrunner deleted their Taviron account. Their work records stay with the company.");
+      expect((await s.query("select 1 from private.security_events where user_id = $1 and event = 'account.deleted'", [driver])).rowCount).toBe(1);
+
+      // A repeat returns the earlier result and changes nothing.
+      await s.as(driver);
+      expect((await s.query<{ r: { already: boolean } }>("select public.delete_my_account('DELETE') r")).rows[0].r.already).toBe(true);
+      expect((await s.query<{ r: unknown }>("select public.my_account_deletion() r")).rows[0].r).toEqual({ state: "deleted", sign_in_closed: false });
+    });
+  });
+
+  it("a person in several companies: every membership ends and each company's owners are told", async () => {
+    await withSession(async (s) => {
+      const a = await company(s, 1);
+      const b = await company(s, 1);
+      const person = await s.createUser("dispatcher", { companyId: a.id });
+      await s.asAdmin();
+      await s.query("insert into public.company_memberships (company_id, user_id, role) values ($1, $2, 'office')", [b.id, person]);
+      const r = await deleteAs(s, person);
+      expect(r).toMatchObject({ companies: 2, owners_notified: 2 });
+      await s.asAdmin();
+      expect((await s.query("select count(*)::int n from public.company_memberships where user_id = $1 and active", [person])).rows[0].n).toBe(0);
+      expect(await notices(s, a.owners[0], a.id)).toHaveLength(1);
+      expect(await notices(s, b.owners[0], b.id)).toHaveLength(1);
+      expect((await s.query("select count(*)::int n from public.audit_events where action = 'account.deleted' and entity_id = $1", [person])).rows[0].n).toBe(2);
+      // Each owner sees only their own company's event.
+      await s.as(a.owners[0]);
+      expect((await s.query("select company_id from public.audit_events where action = 'account.deleted' and entity_id = $1", [person])).rows).toEqual([{ company_id: a.id }]);
+    });
+  });
+
+  it("a deleted account can never be given access again, and its sign-in is confirmed closed only from Auth", async () => {
+    await withSession(async (s) => {
+      const driver = await s.createUser("driver");
+      const owner = await s.createUser("owner");
+      await deleteAs(s, driver);
+      await s.as(owner);
+      expect((await pgError(s.query("select public.set_user_access($1, 'driver', true, 'Back Again')", [driver]))).message).toMatch(/deleted their Taviron account/);
+      await s.asAdmin();
+      expect((await pgError(s.query("insert into public.membership_invitations (company_id, user_id, role) values ($1, $2, 'driver')", [TOP_LINE, driver]))).message).toMatch(/deleted their Taviron account/);
+      const other = await s.createCompany(`Rejoin ${randomUUID().slice(0, 6)} (test)`);
+      await s.asAdmin();
+      expect((await pgError(s.query("insert into public.company_memberships (company_id, user_id, role) values ($1, $2, 'driver')", [other, driver]))).message).toMatch(/deleted their Taviron account/);
+      await s.as(owner);
+      expect((await s.query<{ r: boolean }>("select public.account_unblock_allowed($1, 'employee') r", [driver])).rows[0].r).toBe(false);
+
+      // Not closed until Auth shows the ban, the placeholder email and no authenticator.
+      await s.as(driver);
+      expect((await s.query<{ r: boolean }>("select public.my_account_deletion_finish() r")).rows[0].r).toBe(false);
+      await s.asAdmin();
+      await s.query("update auth.users set banned_until = now() + interval '100 years', email = $2 where id = $1", [driver, `deleted-${driver}@deleted.invalid`]);
+      await s.as(driver);
+      expect((await s.query<{ r: boolean }>("select public.my_account_deletion_finish() r")).rows[0].r).toBe(true);
+      expect((await s.query<{ r: unknown }>("select public.my_account_deletion() r")).rows[0].r).toEqual({ state: "deleted", sign_in_closed: true });
+      // Someone who did not delete their account gets false and nothing is recorded.
+      const colleague = await s.createUser("driver");
+      await s.as(colleague);
+      expect((await s.query<{ r: boolean }>("select public.my_account_deletion_finish() r")).rows[0].r).toBe(false);
+    });
+  });
+
+  it("signed-out callers and app roles cannot reach the internal helpers or the record of deletions", async () => {
+    await withSession(async (s) => {
+      const driver = await s.createUser("driver");
+      await s.as(driver);
+      for (const sql of ["select private.account_deletion_refusal(auth.uid())", "select * from private.account_only_owner_of(auth.uid())", "select * from private.account_deletions"]) {
+        expect((await pgError(s.query(sql))).code, sql).toBe("42501");
+      }
+      await s.as(null);
+      expect((await pgError(s.query("select public.my_account_deletion()"))).code).toBe("42501");
+    });
+  });
+});

@@ -65,6 +65,21 @@ export default async function ProfilePage() {
           <Link href="/forgot-password" className={buttonClasses("secondary")}>Change password (sends a reset link)</Link>
         </div>
       </Card>
+      {/* APP1: Delete my account (Apple 5.1.1(v)). Folded away: it is never the main action of this page. */}
+      <section aria-label="Account">
+        <Card className="mt-5">
+          <details className="group px-5 py-4 text-sm sm:px-6">
+            <summary className="cursor-pointer font-semibold text-ink">Account</summary>
+            <div className="mt-3 space-y-3">
+              <p className="text-muted">
+                Deleting your account closes your sign-in and erases your own details. The work records your company must keep stay with it, under your name.
+                The next page explains everything before anything is deleted.
+              </p>
+              <Link href="/account/delete" className={buttonClasses("danger", "sm")}>Delete My Account</Link>
+            </div>
+          </details>
+        </Card>
+      </section>
     </div>
   );
 }

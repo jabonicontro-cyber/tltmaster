@@ -55,6 +55,12 @@ export default async function NoAccessPage({ searchParams }: { searchParams: Pro
             </button>
           </form>
         </div>
+        {/* APP1: someone without company access can still delete their own account (Apple 5.1.1(v)). */}
+        {pending ? (
+          <p className="mt-4 text-xs text-muted">
+            <Link href="/account/delete" className="underline hover:text-ink">Delete my account</Link>
+          </p>
+        ) : null}
       </div>
     </main>
   );

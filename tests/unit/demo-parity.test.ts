@@ -70,6 +70,8 @@ const ALLOWED = new Set([
   // End-of-day summary (B97): demos never send it; Settings shows the figures without the switch.
   "src/app/(app)/settings/page.tsx",
   "src/app/portal/actions.ts", // PR1: a demo portal sends no password reset email
+  // APP1 Delete my account: demo sign-ins (and role previews) belong to Taviron; refused here and in the database.
+  "src/app/account/delete/actions.ts",
 ]);
 
 function files(dir: string): string[] {

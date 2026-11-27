@@ -103,6 +103,69 @@ bar in `src/components/layout/app-shell.tsx`, and the My Day additions in `src/a
 - Everything else keeps the gate and sign-in. Driver logins get the tab bar only; administrative pages still refuse
   them on the server.
 
+### 5a. Delete my account (APP1, owner decision 2026-11-27; Apple 5.1.1(v))
+
+**Status: code written, tested locally, committed on `app1-delete-account`; not pushed; migration
+`20261120024900_delete_my_account` not applied to any hosted database.** Wording is plain on purpose and goes to the
+lawyer in January.
+
+**Where:** My profile → **Account** (folded, at the bottom) → **Delete My Account** → `/account/delete`. Someone
+without company access reaches it from the "waiting for access" page. Same web app, so the store app and the browser
+behave alike.
+
+**The page says before anything is asked:** what happens (sign-in closed everywhere; own details erased; access to
+each company ends), what stays ("Your work records stay with <company> because they are business records … under your
+name"), who is told (each company's owners, in Taviron) and that it cannot be undone. Then: type **DELETE** and enter the
+password. Someone who signs in without a password (QR code, face or fingerprint) signs in again and deletes within 5
+minutes instead; someone with an authenticator app must be verified (two-step) first. The button stays off until the
+word is typed.
+
+**Refused, with the next step shown instead of the form** (and refused again by the server action and the database):
+
+| Who | What they see |
+| --- | --- |
+| A company's only owner | "You are the only owner of <company>" and how to make someone else an owner (People → Sign-ins & roles), with a button there. A second active owner who has not deleted their own account is required. |
+| A demo sign-in or role preview | "Not available in a demo" (DEMO_TENANTS §2). |
+| The Taviron team (active `private.platform_admins`) | "Ask another Taviron Admin to remove your Taviron access first." So this never becomes a way around the team rules. |
+| A Taviron support visit | "Only the person can delete their own account. A Taviron support visit cannot." (also the membership triggers). |
+| A sign-in that is also a customer portal account | Ask the company that invited them to the portal to remove the portal access first (see open questions). |
+
+**How it works:** `public.delete_my_account('DELETE')` does the data part in one transaction for `auth.uid()` only (no
+person or company argument), locking the owner memberships so two owners cannot both pass the only-owner check. The
+app server then closes the sign-in with the Auth admin API (`src/server/account-deletion.ts`): authenticator factors
+and passkeys removed, email replaced by `deleted-<id>@deleted.invalid` (Auth updates the email identity too), a random
+password nobody knows, personal metadata cleared, a 100-year ban, then `public.my_account_deletion_finish()` confirms
+from `auth.users` itself and every session is signed out; the person lands on the public "Your account is deleted"
+page (`/account/deleted`). If closing the sign-in fails part-way, the page offers **Finish Deleting My Account**
+(safe to repeat). **The Auth user is never hard-deleted:** 24 foreign keys to `auth.users` cascade (profiles,
+customer activities, CRM opportunities and tasks, help requests, security events …) and 247 set "by whom" to null, so
+a delete would remove or anonymise company records.
+
+| Erased (the person's own details) | Kept with each company (business records), under the person's name |
+| --- | --- |
+| Phone, the name they chose to be shown by, profile photo, email on the profile (placeholder) | Name on record (`profiles.full_name`), so records still say who did the work |
+| Sign-in: email in Auth (placeholder), password (random), Auth metadata, authenticator factors, passkeys (face or fingerprint), recovery codes and attempts, open sign-in QR codes (closed), sessions (signed out, banned) | Tickets, inspections, hours, time off, work orders, messages they sent, conversation history, customer activities, field reports, alert acknowledgments, announcement receipts |
+| Settings: preferences, accessibility, notification settings and quiet hours, presence status, their own in-app notifications, push devices (when `push_devices` is installed, migration 20261120024800) | Audit history (including earlier audited profile edits, see open questions); one new event per company: "<name> deleted their account" |
+| Pending company invitations (declined) | Employee directory record and driver record (the company's HR and dispatch records), username reservation |
+| Company access: every membership ends | Security log of the account (`private.security_events`, plus "account.deleted") and the record `private.account_deletions` |
+
+**Owners are told** in the app (notification "<name> deleted their Taviron account. Their work records stay with the
+company.", linking to People → Sign-ins & roles), in every company where the person had active access. **No email is
+sent:** there is no existing email path for this kind of notice, so it is in-app only; demos are refused anyway.
+
+**Never again:** a deleted account cannot be given access again (membership turned back on or added, portal account,
+invitation: database triggers), and a company cannot lift its ban (`account_unblock_allowed`). The address is free:
+the person can get a new account with the same email.
+
+**Tests:** `tests/db/delete-account.test.ts` (own only; others untouched; DELETE, fresh sign-in and two-step; only
+owner refused, second owner allowed and told; support visit, demo, Taviron team and portal refused; erased vs kept;
+audit without copies of erased values; several companies; never given access again; closure confirmed only from Auth),
+`tests/unit/account-deletion.test.ts`, `tests/e2e/delete-account.spec.ts` (a fresh person deletes their account and can
+no longer sign in; the only owner sees the refusal). Rollback: `supabase/rollbacks/20261120024900_delete_my_account.down.sql`
+(keeps `private.account_deletions`; deleted accounts stay deleted).
+
+**Open product questions (not decided, not built):** see master plan APP1.
+
 ## 6. Tests (2026-10-15)
 
 - Unit: `tests/unit/companion.test.ts` (who gets the tab bar, tabs per permission, freshness states) and
