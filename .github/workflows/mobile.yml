@@ -80,7 +80,10 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      - uses: android-actions/setup-android@v3
+      # The Ubuntu runner image ships the Android SDK (ANDROID_HOME) with its licenses already accepted; the setup action
+      # re-ran the license prompt and failed (2026-11-27), so the preinstalled SDK is used as is.
+      - name: Android SDK on the runner
+        run: echo "sdk.dir=$ANDROID_HOME" > android/local.properties && ls "$ANDROID_HOME/platforms"
       - run: npm ci
       - name: Copy the app settings and plugins into the Android project
         run: npx cap sync android
