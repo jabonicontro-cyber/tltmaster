@@ -151,6 +151,10 @@ Store-published apps are a separate, optional step (item 3 below).
 **Current decision (owner, later on 2026-10-25):** keep the home-screen install on iPhone, iPad and Android for now;
 store apps come closer to launch. Nothing below is being built until the owner says so; the steps stay here for then.
 
+**Update (owner 2026-11-27): build the store apps now** (master plan §12 APP1): name Taviron, ID `com.mytaviron.app`,
+lock-screen notifications in the first version, the early access code kept (once per phone), and Delete my account in
+the app (sign-in closed, personal details erased, company work records kept, owner told; the only owner hands over first).
+
 **Decision:** publish the companion app in the Apple App Store and Google Play, in addition to the home-screen install.
 **Approach:** a thin native shell (Capacitor) around the same app; one codebase, same sign-in, permissions and tenant
 isolation. Builds run in GitHub Actions (a macOS runner for iOS), so no Mac is needed. Signing keys are stored as GitHub
