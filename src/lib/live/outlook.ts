@@ -69,6 +69,12 @@ export interface OutlookInput {
 
 export type TruckDownReason = "out_of_service" | "shop" | "safety_restricted";
 
+/**
+ * Each load's place in the day's figures (the Today screen's list): still needs a truck (counted in `unassigned`), on a
+ * truck or trailer that cannot run (counted in `conflicts`), covered, or already ended (counted in neither).
+ */
+export type LoadCoverage = "needs_truck" | "cannot_run" | "covered" | "ended";
+
 export interface OutlookDay {
   date: string;
   loads: number;
@@ -95,6 +101,8 @@ export interface OutlookDay {
   conflicts: number;
   uncoveredValueCents: number;
   uncoveredWithoutRate: number;
+  /** Load id -> its coverage, by the same rule as `unassigned` and `conflicts`. */
+  coverage: Record<string, LoadCoverage>;
 }
 
 /** Why a truck cannot run on `day`, or null when it can (the shared readiness rule, src/lib/fleet/readiness.ts). */
@@ -127,6 +135,9 @@ export function buildOutlook(input: OutlookInput): OutlookDay[] {
     for (const r of down.values()) downReasons[r]++;
     const drivers = summarizeDriversReady(input.drivers, timeOff, date);
     const unassigned = loads.filter((l) => !l.truck_id && open(l));
+    const cannotRun = (l: OutlookLoad) => Boolean(l.truck_id && open(l) && (down.has(l.truck_id) || (l.trailer_id && trailersDown.has(l.trailer_id))));
+    const coverage: Record<string, LoadCoverage> = {};
+    for (const l of loads) coverage[l.id] = !open(l) ? "ended" : !l.truck_id ? "needs_truck" : cannotRun(l) ? "cannot_run" : "covered";
     return {
       date,
       loads: loads.length,
@@ -143,9 +154,10 @@ export function buildOutlook(input: OutlookInput): OutlookDay[] {
       driversPending: drivers.pending,
       hiredDrivers: drivers.hired.total,
       hiredDriversReady: drivers.hired.ready,
-      conflicts: loads.filter((l) => l.truck_id && open(l) && (down.has(l.truck_id) || (l.trailer_id && trailersDown.has(l.trailer_id)))).length,
+      conflicts: loads.filter(cannotRun).length,
       uncoveredValueCents: unassigned.reduce((sum, l) => sum + (l.revenue_cents ?? 0), 0),
       uncoveredWithoutRate: unassigned.filter((l) => l.revenue_cents === null).length,
+      coverage,
     };
   });
 }

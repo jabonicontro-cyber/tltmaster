@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { signInHome } from "@/lib/companion";
 import { requireAccess } from "@/server/auth";
+import { isAppMode } from "@/server/app-mode";
+import { appModeHome } from "@/lib/app-mode";
 
 // The dashboard and the Command Center are one page now. Old links and
 // bookmarks (including their filters) land on the Command Center.
@@ -8,6 +10,8 @@ import { requireAccess } from "@/server/auth";
 // as after signing in (walkthrough P13); the Command Center itself sends drivers to My Day.
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await requireAccess();
+  // The Taviron store app (APP1) opens here: each person lands on their app home.
+  if (await isAppMode()) redirect(appModeHome(access.permissions));
   const home = signInHome(access.permissions);
   if (home) redirect(home);
   const sp = await searchParams;

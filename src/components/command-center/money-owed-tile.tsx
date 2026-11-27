@@ -7,7 +7,7 @@ import { formatCents } from "@/lib/money";
 
 export type MoneyOwedState = { installed: boolean; issuer: "quickbooks" | "taviron"; owed: MoneyOwed } | null;
 
-const dollars = (c: number) => formatCents(c).replace(/\.\d\d$/, "");
+export const dollars = (c: number) => formatCents(c).replace(/\.\d\d$/, "");
 export const daysLateLabel = (days: number) => `${days} day${days === 1 ? "" : "s"} late`;
 
 /**

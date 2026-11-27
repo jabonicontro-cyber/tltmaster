@@ -1,7 +1,7 @@
 import "server-only";
 import { addDays } from "@/lib/dates";
 import { documentAttention, vehicleAvailability, type DocumentKind, type OpenWorkOrder } from "@/lib/fleet/availability";
-import { driverReadyOn, summarizeDriversReady, vehicleReadyOn, type DriverDayReadiness, type ReadinessTimeOff, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
+import { driverNotReadyText, driverReadyOn, notReadyText, summarizeDriversReady, vehicleReadyOn, type DriverDayReadiness, type ReadinessTimeOff, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
 import type { EquipmentRowExtra } from "@/components/fleet/equipment-views";
 import { driverReadiness, EXPIRY_WARNING_DAYS } from "@/lib/fleet/eligibility";
 import { TRAILER_TYPES, TRUCK_TYPES } from "@/lib/fleet/labels";
@@ -258,11 +258,19 @@ export async function fleetOverview(opts: { shop?: "maintenance" | "dispatch" | 
       const id = kind === "truck" ? w.truck_id : w.trailer_id;
       if (id) byUnit.set(id, [...(byUnit.get(id) ?? []), w]);
     }
+    const day = active.map((r) => ({ unit: r, r: vehicleReadyOn(r, byUnit.get(r.id) ?? [], today, today) }));
     return {
       active: active.length,
       inService: active.filter((r) => r.service_status === "in_service").length,
       /** Can run today by the shared readiness rule; null when shop work could not be read. */
-      readyToday: shop === null ? null : active.filter((r) => vehicleReadyOn(r, byUnit.get(r.id) ?? [], today, today).ready).length,
+      readyToday: shop === null ? null : day.filter((d) => d.r.ready).length,
+      /**
+       * The units that cannot run today and why, by the same rule (the Today screen's list). Without shop work only the
+       * units out of service are known; `readyToday` is then null and the list says so.
+       */
+      notReadyToday: day
+        .filter((d) => (shop === null ? d.unit.service_status === "out_of_service" : !d.r.ready))
+        .map((d) => ({ id: d.unit.id, unit_number: d.unit.unit_number, reason: notReadyText(kind, d.r) ?? `${kind === "truck" ? "Truck" : "Trailer"} is out of service.` })),
       outOfService: active.filter((r) => r.service_status === "out_of_service"),
       capacityUnknown: active.filter((r) => r.weight_capacity === null && r.volume_capacity === null).length,
       capacityUnverified: active.filter((r) => (r.weight_capacity !== null || r.volume_capacity !== null) && !r.capacity_verified_at).length,
@@ -286,6 +294,10 @@ export async function fleetOverview(opts: { shop?: "maintenance" | "dispatch" | 
       timeOffChecked: drivers.timeOffChecked,
       /** Not qualified today (qualifications), for the attention list. */
       notReady: drivers.rows.filter((d) => !d.readiness.eligible),
+      /** The company's own active drivers not ready today and why, by the shared rule (the Today screen's list). */
+      notReadyToday: drivers.rows
+        .filter((d) => d.active && !d.hired && !d.today.ready)
+        .map((d) => ({ id: d.id, name: d.display_name, reason: driverNotReadyText(d.today) ?? "Not ready today." })),
     },
     expiring,
   };

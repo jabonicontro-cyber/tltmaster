@@ -10,6 +10,7 @@ import { APP_CONTAINER } from "@/lib/layout";
 import { DriverTabBar } from "@/components/companion/driver-tab-bar";
 import { ServiceWorkerRegistration } from "@/components/companion/service-worker";
 import { appHome, isDispatcherDriver, isDriverOnly, isMechanicOnly } from "@/lib/companion";
+import { appModeHome } from "@/lib/app-mode";
 import { UserMenu } from "./user-menu";
 import type { Presence } from "@/lib/communications";
 import { DemoWelcome } from "./demo-welcome";
@@ -39,7 +40,7 @@ export interface ShellBranding {
  * is a quiet "Powered by Taviron" line. Urgency colors are fixed ("critical")
  * and never follow a company's colors.
  */
-export function AppShell({ access, companies = [], platformAdmin = false, roleTitle, presentation = false, welcome = false, sidebarPinned = false, me = null, branding, hideMyDay = false, children }: { access: Access; companies?: MyCompany[]; platformAdmin?: boolean; /** Shown instead of the company role (the Taviron platform team). */ roleTitle?: string; presentation?: boolean; /** Demo company: show the one-time welcome. */ welcome?: boolean; sidebarPinned?: boolean; /** Display name and picture (photo, else the illustrated avatar) of the signed-in person. */ me?: { name: string; photo: string; fallbackPhoto?: string; presence?: Presence | null } | null; branding?: ShellBranding; /** Hide My Day: the login is not a driver but has other work (owners, office). */ hideMyDay?: boolean; children: ReactNode }) {
+export function AppShell({ access, companies = [], platformAdmin = false, roleTitle, presentation = false, welcome = false, sidebarPinned = false, me = null, branding, hideMyDay = false, appMode = false, employee = false, children }: { access: Access; companies?: MyCompany[]; platformAdmin?: boolean; /** Shown instead of the company role (the Taviron platform team). */ roleTitle?: string; presentation?: boolean; /** Demo company: show the one-time welcome. */ welcome?: boolean; sidebarPinned?: boolean; /** Display name and picture (photo, else the illustrated avatar) of the signed-in person. */ me?: { name: string; photo: string; fallbackPhoto?: string; presence?: Presence | null } | null; branding?: ShellBranding; /** Hide My Day: the login is not a driver but has other work (owners, office). */ hideMyDay?: boolean; /** The Taviron store app (APP1, src/lib/app-mode.ts): its tabs, no website menu. Narrows what is shown only. */ appMode?: boolean; /** The person has an employee record (can ask for time off). */ employee?: boolean; children: ReactNode }) {
   const style = branding ? brandingStyle({ logo: "", color: branding.color, sidebarColor: branding.sidebarColor }) : {};
   const logoUrl = branding?.logoUrl ?? "";
   // Navigation only (pages still check real permissions): no My Day entry for people who do not drive.
@@ -49,34 +50,36 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
   const mechanicOnly = !driverOnly && isMechanicOnly(navPermissions);
   // A dispatcher who also drives keeps the full menu and gets phone tabs for My Day and Dispatch (UX8).
   const dispatcherDriver = !driverOnly && !mechanicOnly && isDispatcherDriver(navPermissions);
-  const homeHref = appHome(navPermissions);
+  const homeHref = appMode ? appModeHome(navPermissions) : appHome(navPermissions);
   return (
-    <div className="app-root min-h-dvh lg:pl-[5.25rem] lg:data-[sidebar=pinned]:pl-[16.75rem]" data-sidebar={sidebarPinned ? "pinned" : "rail"} style={style}>
+    <div className={cn("app-root min-h-dvh", !appMode && "lg:pl-[5.25rem] lg:data-[sidebar=pinned]:pl-[16.75rem]")} data-sidebar={sidebarPinned ? "pinned" : "rail"} data-app-mode={appMode ? "" : undefined} style={style}>
       <Suspense fallback={null}><ListViewRecorder /></Suspense>
       <UnsavedChangesGuard />
       <ServiceWorkerRegistration />
-      <DesktopSidebar permissions={navPermissions} companyName={access.companyName} logoUrl={logoUrl} initiallyPinned={sidebarPinned} labels={branding?.navLabels} modulesOff={branding?.modulesOff} homeHref={homeHref} />
+      {!appMode && <DesktopSidebar permissions={navPermissions} companyName={access.companyName} logoUrl={logoUrl} initiallyPinned={sidebarPinned} labels={branding?.navLabels} modulesOff={branding?.modulesOff} homeHref={homeHref} />}
 
       {access.isDemo ? <DemoWelcome initiallyOpen={welcome} companyName={access.companyName} /> : null}
-      <header className="app-header no-print sticky top-0 z-20 bg-surface/80 backdrop-blur-md">
+      <header className={cn("app-header no-print sticky top-0 z-20 bg-surface/80 backdrop-blur-md", appMode && "pt-[env(safe-area-inset-top)]")}>
         <div className={cn(APP_CONTAINER, "flex h-14 items-center justify-between gap-3")}>
           <div className="flex min-w-0 items-center gap-1">
-            <MobileNav permissions={navPermissions} companyName={access.companyName} logoUrl={logoUrl} labels={branding?.navLabels} modulesOff={branding?.modulesOff} />
+            {!appMode && <MobileNav permissions={navPermissions} companyName={access.companyName} logoUrl={logoUrl} labels={branding?.navLabels} modulesOff={branding?.modulesOff} />}
             {/* Shrinks with the header on narrow phones instead of running under the icons on the right. */}
             {/* Home is each person's own start page (walkthrough P13): My Day for a driver, My jobs for a mechanic. The
                 link is named after the company, so it is not read out as ", home" when the logo is an image (P16). */}
-            <Link href={homeHref} aria-label={`${access.companyName || "Your company"}, home`} className="block min-w-0 max-w-40 lg:hidden">
+            <Link href={homeHref} aria-label={`${access.companyName || "Your company"}, home`} className={cn("block min-w-0 max-w-40", !appMode && "lg:hidden")}>
               <CompanyIdentity name={access.companyName} logoUrl={logoUrl} tone="dark" className="max-w-full" />
             </Link>
         </div>
         <div className="flex shrink-0 items-center gap-0 sm:gap-1">
         {/* Search as you type on wider screens (the most used way in); an icon to the Search page on phones. */}
-        <QuickSearch />
+        {!appMode && <QuickSearch />}
+        {!appMode && (
         <Link href="/search" className="inline-flex size-10 items-center justify-center rounded-full text-muted hover:bg-card hover:text-ink focus-visible:outline-2 focus-visible:outline-strong md:hidden" aria-label="Search records">
           <Search className="size-5" aria-hidden />
         </Link>
+        )}
         {/* Ask Taviron (docs/AI.md §12); not for driver-only logins, whose phone view stays free of distractions. */}
-        {!driverOnly && mayUse(capability("ops_assistant"), navPermissions) && (
+        {!driverOnly && !appMode && mayUse(capability("ops_assistant"), navPermissions) && (
           <Link href="/assistant" className="inline-flex size-10 items-center justify-center rounded-full text-muted transition-colors hover:bg-card hover:text-ink focus-visible:outline-2 focus-visible:outline-strong" aria-label="Ask Taviron">
             <Sparkles className="size-5" aria-hidden />
           </Link>
@@ -100,12 +103,17 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
       </header>
       <GuidePlayer />
 
-      <main id="main" tabIndex={-1} className={cn(APP_CONTAINER, "outline-none py-6", (driverOnly || mechanicOnly || dispatcherDriver) && "pb-32 md:pb-6")}>
+      <main id="main" tabIndex={-1} className={cn(APP_CONTAINER, "outline-none py-6", appMode ? "pb-32" : (driverOnly || mechanicOnly || dispatcherDriver) && "pb-32 md:pb-6")}>
         {children}
       </main>
-      {driverOnly && <DriverTabBar permissions={navPermissions} modulesOff={branding?.modulesOff} />}
-      {mechanicOnly && <DriverTabBar permissions={navPermissions} kind="mechanic" modulesOff={branding?.modulesOff} />}
-      {dispatcherDriver && <DriverTabBar permissions={navPermissions} kind="dispatcher-driver" modulesOff={branding?.modulesOff} />}
+      {/* The store app: one tab bar on every screen size (phones and tablets alike), and none of the website's menus. */}
+      {appMode ? <DriverTabBar permissions={navPermissions} kind="app" employee={employee} modulesOff={branding?.modulesOff} /> : (
+        <>
+          {driverOnly && <DriverTabBar permissions={navPermissions} modulesOff={branding?.modulesOff} />}
+          {mechanicOnly && <DriverTabBar permissions={navPermissions} kind="mechanic" modulesOff={branding?.modulesOff} />}
+          {dispatcherDriver && <DriverTabBar permissions={navPermissions} kind="dispatcher-driver" modulesOff={branding?.modulesOff} />}
+        </>
+      )}
     </div>
   );
 }

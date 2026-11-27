@@ -263,6 +263,23 @@ test("every demo mode opens its pages and each feature shows sample data", async
       } else {
         await expect(page.getByText("Money owed", { exact: true }), `${role} has no billing`).toHaveCount(0);
       }
+      // The store app's Today screen (APP1, docs/COMPANION_APP.md §2a): the Command Center's figures from the sample day,
+      // in every mode whose role gets Today in the app; money owed only with billing access; a dispatcher's loads list.
+      if (role === "owner" || role === "office" || role === "dispatcher" || role === "multi") {
+        await visit(page, "/today");
+        await expect(page.getByRole("heading", { level: 1, name: "Today" }), `${role} Today`).toBeVisible();
+        await expect(page.getByText(/could not be loaded/i), `${role} Today figures`).toHaveCount(0);
+        for (const id of ["urgent", "loads", "trucks", "drivers", "reports", "tickets"]) await expect(page.getByTestId(`today-${id}`), `${role} Today ${id}`).toBeVisible();
+        await expect(page.getByTestId("today-loads"), `${role} Today has the sample loads`).not.toHaveAttribute("data-value", "0");
+        await expect(page.getByTestId("today-reports"), `${role} Today has the sample driver reports`).not.toHaveAttribute("data-value", "0");
+        if (role === "owner" || role === "office") await expect(page.getByText("Money owed", { exact: true }), `${role} Today money owed`).toBeVisible();
+        else await expect(page.getByText("Money owed", { exact: true }), `${role} Today has no billing`).toHaveCount(0);
+        await visit(page, "/today/loads");
+        await expect(page.getByRole("list", { name: "Loads today" }).getByRole("listitem").first(), `${role} Today loads list`).toBeVisible();
+        await visit(page, "/today/reports");
+        await expect(page.getByRole("list", { name: "Driver reports" }).getByRole("listitem").first(), `${role} Today reports list`).toBeVisible();
+        await visit(page, "/command-center");
+      }
       // Getting started (first days): on each role's landing page; a step nothing records (tomorrow's plan, today's
       // load) is open in a fresh browser, so the dispatcher and driver checklists always show.
       if (role === "dispatcher" || role === "multi") {

@@ -33,6 +33,8 @@ import { priceCheckRow } from "@/lib/orders/price-check";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
 import { requireAccess } from "@/server/auth";
+import { isAppMode } from "@/server/app-mode";
+import { appModeHome } from "@/lib/app-mode";
 import { getModulesOff } from "@/server/modules";
 import { permissionModuleOn } from "@/lib/modules";
 import { ACTIVITY_PAGE_SIZE, QUEUE_PAGE_SIZE, loadActivity, loadAssigneeOptions, loadLayout, loadOverview, type Loaded, type QueuePage } from "@/server/data/command-center";
@@ -43,8 +45,7 @@ import { fleetOverview } from "@/server/data/fleet";
 import { listLeaks } from "@/server/data/leaks";
 import { formatCents } from "@/lib/money";
 import { heldTotal, missedTotal } from "@/lib/billing/leaks";
-import { moneyOwed, overdueNeverSent } from "@/lib/billing/invoices";
-import { invoicingSettings, listInvoices } from "@/server/data/invoices";
+import { loadMoneyOwed } from "@/server/data/invoices";
 import { GettingStarted } from "@/components/getting-started/getting-started";
 import { MoneyOwedTile } from "@/components/command-center/money-owed-tile";
 import { getUserNames } from "@/server/data/quotes";
@@ -89,6 +90,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const say = await getSay();
   const access = await requireAccess();
   const has = (p: Permission) => can(access, p);
+  // The Taviron store app (APP1) has no Command Center: each person lands on their app home (My Day, My jobs or Today).
+  if (await isAppMode()) redirect(appModeHome(access.permissions));
   // People whose only responsibility is driving start on their own day.
   if (has("driver.portal") && !OFFICE.some(has)) redirect("/driver");
   // An outside accountant (B134) starts on the accountant view.
@@ -145,9 +148,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     uses("customers.view") && !off.includes("support") ? supportOverdue() : none,
     // Money owed (owner first): open receivables from issued invoices, for people who see billing; the same records and
     // rules as Billing → Invoices. installed false before the invoicing update; null when it cannot be read.
-    uses("billing.view")
-      ? Promise.all([listInvoices(), invoicingSettings()]).then(([inv, set]) => ({ installed: Boolean(inv) && set.installed, issuer: set.issuer, owed: moneyOwed(inv ?? [], today), neverSent: (inv ?? []).filter((i) => overdueNeverSent(i, today)).length }), () => null)
-      : none,
+    uses("billing.view") ? loadMoneyOwed(today) : none,
   ]);
   const summary: Loaded<CommandSummary> | null = attention?.summary ?? null;
   const queue: Loaded<QueuePage> | null = attention?.queue ?? null;
