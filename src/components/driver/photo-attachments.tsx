@@ -6,6 +6,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { MAX_PHOTOS_PER_TICKET, UPLOAD_MAX_BYTES } from "@/lib/files/images";
 import { toJpeg } from "@/lib/files/to-jpeg";
+import { takePhoto, useNativeApp } from "@/lib/native";
 
 type Photo = {
   key: string;
@@ -38,6 +39,8 @@ export function PhotoAttachments({ assignmentId, onChange, disabled, keepOffline
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
+  // Store app: the button opens the phone's own camera; the file input stays as "Choose a photo instead".
+  const native = useNativeApp();
 
   useEffect(() => {
     onChange({
@@ -112,6 +115,14 @@ export function PhotoAttachments({ assignmentId, onChange, disabled, keepOffline
     upload({ key, blob });
   }
 
+  async function nativeCamera() {
+    setError(null);
+    const r = await takePhoto();
+    if (r.status === "photo") await add(r.file);
+    else if (r.status === "failed") setError(r.message);
+    else if (r.status === "unavailable") input.current?.click();
+  }
+
   return (
     <div>
       <p className="mb-2 text-base font-bold">Photo of the paper ticket (optional)</p>
@@ -154,11 +165,22 @@ export function PhotoAttachments({ assignmentId, onChange, disabled, keepOffline
       </ul>
       {photos.length < MAX_PHOTOS_PER_TICKET && (
         <>
-          <input ref={input} id="ticket-photo" type="file" accept="image/jpeg,image/png,image/webp,image/*" capture="environment" className="sr-only"
+          <input ref={input} id="ticket-photo" type="file" accept="image/jpeg,image/png,image/webp,image/*" {...(native ? {} : { capture: "environment" as const })} className="sr-only"
             onChange={(e) => { void add(e.target.files?.[0]); e.target.value = ""; }} disabled={disabled} />
-          <label htmlFor="ticket-photo" className={buttonClasses("secondary", "md", cn("mt-2 min-h-14 w-full cursor-pointer justify-center text-base", disabled && "pointer-events-none opacity-50"))}>
-            <Camera className="size-5" aria-hidden /> {photos.length ? "Add another photo" : "Take a photo"}
-          </label>
+          {native ? (
+            <>
+              <button type="button" onClick={() => void nativeCamera()} disabled={disabled} className={buttonClasses("secondary", "md", cn("mt-2 min-h-14 w-full justify-center text-base", disabled && "opacity-50"))}>
+                <Camera className="size-5" aria-hidden /> {photos.length ? "Add another photo" : "Take a photo"}
+              </button>
+              <label htmlFor="ticket-photo" className={cn("mt-1 inline-flex min-h-11 cursor-pointer items-center text-sm font-semibold text-brand-fg underline-offset-2 hover:underline", disabled && "pointer-events-none opacity-50")}>
+                Choose a photo instead
+              </label>
+            </>
+          ) : (
+            <label htmlFor="ticket-photo" className={buttonClasses("secondary", "md", cn("mt-2 min-h-14 w-full cursor-pointer justify-center text-base", disabled && "pointer-events-none opacity-50"))}>
+              <Camera className="size-5" aria-hidden /> {photos.length ? "Add another photo" : "Take a photo"}
+            </label>
+          )}
         </>
       )}
       {error && <p role="alert" className="mt-1 font-semibold text-red-700">{error}</p>}

@@ -1,4 +1,8 @@
 @import "tailwindcss";
+/* The store app's native projects and bundled page are not part of the web app's styles (docs/COMPANION_APP.md §2). */
+@source not "../../android";
+@source not "../../ios";
+@source not "../../mobile";
 
 @theme {
   /* App defaults = Taviron (action blue, navy navigation). A company's own
