@@ -2,6 +2,9 @@ import { OfflineSupport } from "@/components/companion/offline-support";
 import { InspectionForm } from "@/components/fleet/inspection-form";
 import { GettingStarted } from "@/components/getting-started/getting-started";
 import { PasskeyOffer } from "@/components/accounts/passkey";
+import { PushOffer } from "@/components/companion/native-push";
+import { pushAllowed } from "@/lib/push";
+import { pushPlatforms } from "@/server/push";
 import { passkeyRefusal, passkeysAvailable } from "@/server/passkeys";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -406,6 +409,8 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       <GettingStarted access={access} place="my-day" facts={{ myTicket: h.assignments.some((x) => x.tickets.length > 0), todayLoadAnchor: today.length ? "today-loads" : null }} />
       {/* Face or fingerprint next time (DS1): only when the site offers it, the phone can, and the sign-in may. */}
       {offerPasskey ? <PasskeyOffer userId={access.userId} /> : null}
+      {/* Lock-screen notifications (APP1): only inside the store app, until they are allowed; the phone asks only on a tap. */}
+      <PushOffer userId={access.userId} allowed={pushAllowed(access)} platforms={pushPlatforms()} audience="driver" />
       {/* The day in two figures (owner's references 2026-10-27: numbers first). */}
       <div className="grid grid-cols-2 gap-3" aria-label="My day at a glance">
         {/* Each figure goes to its list (a real link, so a tap does what the card suggests). */}

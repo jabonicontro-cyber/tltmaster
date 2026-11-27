@@ -6,7 +6,10 @@ import { pgError, pool, sampleIds, saveQuote, TOP_LINE, withSession, type Sessio
 
 afterAll(() => pool.end());
 
-/** Business tables that must carry a company_id (all except the global catalogs). */
+/**
+ * Business tables that must carry a company_id (all except the global catalogs and per-person tables:
+ * user_accessibility, and push_devices, a person's phones for lock-screen notifications, read only by that person).
+ */
 // telematics_settings holds the GPS feed key's hash: read through telematics_status() only.
 const SERVICE_ONLY_TABLES = new Set(["accounting_connection_secrets", "telematics_settings"]);
 
@@ -449,6 +452,12 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // own company and order, the drivers on that company's active assignments). Demo samples (realistic repair history,
   // a job scheduled before its part arrives): demo owner only.
   "private.alerts_from_new_stops", "public.demo_repair_history", "public.demo_part_arrival_sample",
+  // Lock-screen notifications (APP1, 20261120024800): register/unregister act on auth.uid()'s own phones only (token
+  // checked, refused for support visits and without an active membership; a moved token cancels the earlier person's
+  // waiting pushes). The trigger reads the inserted notice's own company and person, never the caller's, and skips demo
+  // companies. Claim, report and housekeeping are for the service role only (authenticated cannot execute them).
+  "public.push_register_device", "public.push_unregister_device", "public.push_claim", "public.push_report", "public.push_housekeeping",
+  "private.push_from_notification", "private.push_queue_deliveries", "private.push_release_holds", "private.push_time_label",
 ];
 
 /**
@@ -513,7 +522,7 @@ describe("schema guards", () => {
       const noRls = await s.query("select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity");
       expect(noRls.rows).toEqual([]);
       const tables = await s.query<{ relname: string }>(
-        "select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and relname not in ('companies', 'profiles', 'user_accessibility', 'permissions', 'role_permission_defaults', 'alert_event_types') order by 1",
+        "select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and relname not in ('companies', 'profiles', 'user_accessibility', 'push_devices', 'permissions', 'role_permission_defaults', 'alert_event_types') order by 1",
       );
       expect(tables.rows.map((r) => r.relname).sort()).toEqual([...TENANT_TABLES].sort());
       const nullable = await s.query(

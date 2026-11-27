@@ -1,5 +1,6 @@
 "use server";
 
+import { pushSoon } from "@/server/push";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
@@ -38,6 +39,7 @@ export async function submitInspection(raw: z.input<typeof input>): Promise<Acti
     } });
     if (error) return fail(dbErrorMessage(error));
     const r = data as { id: string; defects: number; safety: boolean; work_order: string | null };
+    if (r.safety) pushSoon(); // a safety defect is a critical alert
     revalidatePath("/driver");
     revalidatePath("/fleet/inspections");
     revalidatePath("/maintenance");

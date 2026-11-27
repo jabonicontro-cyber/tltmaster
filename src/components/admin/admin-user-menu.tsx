@@ -6,6 +6,8 @@ import { useTransition } from "react";
 import { AppWindow, ChevronDown, CircleUserRound, LogOut } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { signOut } from "@/app/(auth)/actions";
+import { stopNativePush } from "@/lib/native-push";
+import { unregisterPushDevice } from "@/app/(app)/push-actions";
 
 /** The platform console's account menu: the signed-in team member as themselves (own photo, else initials). */
 export function AdminUserMenu({ name, email, photo, roleTitle, profileHref = "/admin/profile" }: { name: string; email: string; photo: string; roleTitle: string; profileHref?: string }) {
@@ -43,7 +45,7 @@ export function AdminUserMenu({ name, email, photo, roleTitle, profileHref = "/a
           <M.Separator className="my-1 h-px bg-line" />
           <M.Item
             disabled={signingOut}
-            onSelect={(e) => { e.preventDefault(); startSignOut(() => signOut()); }}
+            onSelect={(e) => { e.preventDefault(); startSignOut(async () => { await stopNativePush(unregisterPushDevice); await signOut(); }); }}
             className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 text-sm outline-none data-[highlighted]:bg-surface"
           >
             <LogOut className="size-4 text-muted" aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}

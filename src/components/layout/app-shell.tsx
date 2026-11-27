@@ -9,6 +9,9 @@ import { cn } from "@/lib/cn";
 import { APP_CONTAINER } from "@/lib/layout";
 import { DriverTabBar } from "@/components/companion/driver-tab-bar";
 import { ServiceWorkerRegistration } from "@/components/companion/service-worker";
+import { NativePush } from "@/components/companion/native-push";
+import { pushAllowed } from "@/lib/push";
+import { pushPlatforms } from "@/server/push";
 import { appHome, isDispatcherDriver, isDriverOnly, isMechanicOnly } from "@/lib/companion";
 import { UserMenu } from "./user-menu";
 import type { Presence } from "@/lib/communications";
@@ -55,6 +58,8 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
       <Suspense fallback={null}><ListViewRecorder /></Suspense>
       <UnsavedChangesGuard />
       <ServiceWorkerRegistration />
+      {/* Store app only (APP1): taps on notifications open their screen; the phone token is refreshed when allowed. */}
+      <NativePush allowed={pushAllowed(access)} platforms={pushPlatforms()} />
       <DesktopSidebar permissions={navPermissions} companyName={access.companyName} logoUrl={logoUrl} initiallyPinned={sidebarPinned} labels={branding?.navLabels} modulesOff={branding?.modulesOff} homeHref={homeHref} />
 
       {access.isDemo ? <DemoWelcome initiallyOpen={welcome} companyName={access.companyName} /> : null}

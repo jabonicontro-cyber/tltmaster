@@ -9,6 +9,7 @@ import { loadHosProvider } from "@/server/data/telematics";
 import { assertPermission } from "@/server/auth";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
+import { pushSoon } from "@/server/push";
 import { deliveryLocationMessage, orderHasDeliveryLocation } from "@/server/orders/delivery-location";
 import { creditGate, creditHolds, holdSummary, orderCustomer, recordCreditOverride, rpcWithCreditReason } from "@/server/credit";
 import { checkPair } from "@/lib/dispatch/smart";
@@ -67,6 +68,7 @@ export async function saveLoad(input: z.input<typeof loadInput>): Promise<Action
       },
     });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon(); // a changed date or time tells the driver (lock screen too, once the keys exist)
     const r = data as { load_id: string; load_number: number };
     revalidateBoard(l.orderId);
     return ok({ loadId: r.load_id, loadNumber: r.load_number }, l.loadId ? `Load ${r.load_number} updated.` : `Load ${r.load_number} added.`);
@@ -131,6 +133,7 @@ export async function assignLoad(input: z.input<typeof assignInput>): Promise<Ac
     // Put on hold since the board was loaded: the dialog asks for a reason (fieldErrors.creditHold).
     if (error && error.hint === "credit_hold") return fail(error.message, { creditHold: error.message });
     if (error) return fail(dbErrorMessage(error));
+    pushSoon();
     const r = data as { assignment_id: string; warnings: string[] };
     const recorded = byDatabase || !customerId || !a.creditReason ? true : await recordCreditOverride(customerId, "assignment", r.assignment_id, a.creditReason);
     revalidateBoard(a.orderId);
@@ -230,6 +233,7 @@ export async function approveRecommendation(input: z.input<typeof pairInput>): P
     });
     revalidateBoard();
     if (error) return fail(`Not assigned: ${dbErrorMessage(error)} Review the refreshed proposals.`);
+    pushSoon();
     const notice = await driverNotice([driverId]);
     return ok({ warnings: ((data as { warnings: string[] }).warnings ?? []), notice }, `Assigned.${notice ? ` ${notice}` : ""}`);
   });

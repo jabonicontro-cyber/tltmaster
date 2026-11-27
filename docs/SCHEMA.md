@@ -889,6 +889,37 @@ the rollback restores the 20261120000700 definition.
 - `private.my_alert_ids()` returns the alerts the signed-in person is a recipient of; the read policies of `alerts`, `alert_recipients`, `alert_acknowledgments` and `alert_events` use it once per query instead of `private.alert_is_recipient` per row (same access). Index `alert_recipients_user_idx (user_id, company_id, alert_id)`.
 - `comm_inbox()` applies the message visibility rule inline (company, retention cut-off and legal hold read once) instead of calling `private.comm_message_visible` per message. Same results.
 
+## Lock-screen notifications (20261120024800, APP1)
+
+A push delivers an in-app notice that already exists (`comm_notifications`); nothing here decides who is told what.
+
+- `push_devices` (personal, not business data, like `user_accessibility`): one row per phone token (`token` unique,
+  32–1024 characters of `[A-Za-z0-9_:.-]`; an iPhone's is Apple's hex device token), `platform` (`ios` sent through
+  Apple APNs, `android` through Firebase FCM), `created_at`, `last_seen_at`, `disabled_at` + `disabled_reason`
+  (`signed_out`, `unregistered`, `replaced`). RLS: a person reads only their own rows, never the `token` column; no
+  writes from the API. Written by `push_register_device(token, platform)` (auth.uid() only; refused during a Taviron
+  support visit and without an active membership; a token that belonged to another sign-in moves to the caller and its
+  waiting pushes are canceled; at most 10 active phones per person) and `push_unregister_device(token)` (own phone only,
+  sign-out).
+- `private.push_outbox`: one row per notice and person (`unique (company_id, user_id, dedupe_key)`, `alert:<id>`,
+  `msg:<id>` or `catchup:<id>`, so an alert or message pushes at most once per person). Holds only `kind`
+  (`load_new`, `load_changed`, `truck_changed`, `stop_added`, `message`, `critical`, `catch_up`), `time_label`
+  (constraint: "Tue Dec 2, 6:00 AM", "Tue Dec 2" or empty), `item_count` and `path` (constraint: `/driver`,
+  `/maintenance/my-jobs`, `/communications`, `/communications/c/<uuid>`, `/communications/alerts/<uuid>`): no customer,
+  address or message text can be stored. `state` queued / held (`active_delivery`, `quiet_hours`) / superseded / expired.
+- `private.push_deliveries`: one row per outbox row and phone (primary key), `status` pending / sending / retry / sent /
+  failed / canceled / expired, attempts, lease. A send whose result never came back is failed, not repeated.
+- Trigger `push_from_notification` (after insert on `comm_notifications`): queues dispatch updates (the four
+  `dispatch.*` notice types My Day shows), critical alerts and messages whose author holds `dispatch.view`; never for a
+  demo or inactive company or a person without an active membership; holds non-critical ones while the driver is on an
+  active delivery (company setting `delivery_notifications = defer`) or in quiet hours.
+- `push_claim(limit, platforms)`, `push_report(results)`, `push_housekeeping()`: service role only. Claim releases
+  finished holds as ONE catch-up per person (notices already read in the app are not counted; holds older than a day
+  expire), expires waiting pushes older than six hours, removes rows older than 30 days, and claims due deliveries for
+  the phone types whose keys the server has. Report turns a phone off on a dead token.
+
+Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger first; notices keep working in the app).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

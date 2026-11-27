@@ -13,6 +13,9 @@ import { partsSummaryText } from "@/lib/maintenance/parts-summary";
 import { myShiftOffers } from "@/server/data/shift-offers";
 import { MyShiftOffers } from "@/components/schedule/shift-offers";
 import { GettingStarted } from "@/components/getting-started/getting-started";
+import { PushOffer } from "@/components/companion/native-push";
+import { pushAllowed } from "@/lib/push";
+import { pushPlatforms } from "@/server/push";
 import { BackFromShopPrompt } from "@/components/fleet/shop-decisions";
 import { unitsBackFromShop } from "@/server/data/fleet";
 
@@ -49,6 +52,8 @@ export default async function MyJobsPage() {
       ) : (
         <div className="mx-auto max-w-2xl">
           <GettingStarted access={access} place="my-jobs" />
+          {/* Lock-screen notifications (APP1): only inside the store app, until they are allowed. */}
+          <div className="mb-5 empty:hidden"><PushOffer userId={access.userId} allowed={pushAllowed(access)} platforms={pushPlatforms()} audience="mechanic" /></div>
           {jobs.myTimer && <RunningTimer timer={jobs.myTimer} />}
           <BackFromShopPrompt units={backFromShop} wording="parked" canReturn={can(access, "fleet.service") || can(access, "fleet.edit") || can(access, "maintenance.manage")} />
           {/* Shift offers (B102): extra shop shifts this person can take. */}
