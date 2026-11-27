@@ -11,7 +11,7 @@ import { freshness, STALE_AFTER_MS, type Freshness } from "@/lib/companion";
  * again when the phone comes back online or the app returns to the foreground after more than a minute; while offline
  * or stale it says so instead of presenting old loads as current.
  */
-export function Freshness({ renderedAt, timeZone }: { renderedAt: number; timeZone: string }) {
+export function Freshness({ renderedAt, timeZone, advice = "check with dispatch before relying on it" }: { renderedAt: number; timeZone: string; /** What to do about old data (drivers: check with dispatch). */ advice?: string }) {
   const router = useRouter();
   const [state, setState] = useState<Freshness>("current");
   useEffect(() => {
@@ -38,7 +38,7 @@ export function Freshness({ renderedAt, timeZone }: { renderedAt: number; timeZo
     <div role="status" data-freshness={state} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-sm", "border-line bg-surface text-ink")}>
       {state === "offline" && <WifiOff className="size-4 text-muted" aria-hidden />}
       <span>
-        {state === "offline" ? "No connection." : "This may be out of date."} Shown as of {time}; check with dispatch before relying on it.
+        {state === "offline" ? "No connection." : "This may be out of date."} Shown as of {time}; {advice}.
       </span>
       {state === "stale" && <button type="button" onClick={() => router.refresh()} className="min-h-11 font-semibold underline">Refresh</button>}
     </div>

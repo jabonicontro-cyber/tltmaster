@@ -1,5 +1,5 @@
 import "server-only";
-import type { InvoiceLite, InvoiceStatus, PaymentMethod } from "@/lib/billing/invoices";
+import { moneyOwed, overdueNeverSent, type InvoiceLite, type InvoiceStatus, type MoneyOwed, type PaymentMethod } from "@/lib/billing/invoices";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
 
@@ -174,4 +174,18 @@ export async function invoiceSender(inv: Invoice): Promise<{ name: string; addre
     logo: /^data:image\/(png|jpeg);base64,/.test(s.brand_logo ?? "") ? (s.brand_logo as string) : "",
     color: /^#[0-9a-f]{6}$/i.test(s.brand_color ?? "") ? (s.brand_color as string) : "#1F2328",
   };
+}
+
+/**
+ * Money owed (owner first): open receivables from issued invoices, as the Command Center and the app's Today screen show
+ * them, from the same records and rules as Billing → Invoices. Callers ask only for people who see billing (the page
+ * checks billing.view; RLS checks it again). `installed` is false before the invoicing update; null when it cannot be read.
+ */
+export async function loadMoneyOwed(today: string): Promise<{ installed: boolean; issuer: Issuer; owed: MoneyOwed; neverSent: number } | null> {
+  try {
+    const [inv, set] = await Promise.all([listInvoices(), invoicingSettings()]);
+    return { installed: Boolean(inv) && set.installed, issuer: set.issuer, owed: moneyOwed(inv ?? [], today), neverSent: (inv ?? []).filter((i) => overdueNeverSent(i, today)).length };
+  } catch {
+    return null;
+  }
 }

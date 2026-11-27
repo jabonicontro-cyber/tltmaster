@@ -94,6 +94,64 @@ the app linked to mytaviron.com (Apple associated domains and Android app links:
 team ID and the Android signing key), which waits for the developer accounts. Not tested on a real iPhone or Android
 phone yet; the status bar and safe-area look need that check.
 
+### 2b. Store app mode and Today (APP1 part 4, owner 2026-11-27, decisions 6–8)
+
+The store app (com.mytaviron.app, the native shell built separately) loads this same web app and appends the marker
+**`TavironApp/1`** to the browser's user agent. With the marker the server shows the focused app; without it (the
+normal website and the home-screen install) nothing changes.
+
+- **Detection:** `isAppUserAgent` in `src/lib/app-mode.ts` (the marker as its own token, `TavironApp/1` or
+  `TavironApp/1.x.y`), read on the server by `isAppMode()` (`src/server/app-mode.ts`) and in `src/proxy.ts`. App mode
+  only narrows the interface: every page and action still checks permissions on the server and in the database, and a
+  spoofed marker only gives a narrower screen.
+- **Who gets what (from permissions, never role names; `appKind`, `appTabs`, `appModeHome`):**
+  - a driver-only login: My Day with the driver tabs (My Day, Messages, Time off, Profile);
+  - a shop-only login: My jobs with the mechanic tabs (My jobs, All jobs, Messages, Time off, Profile);
+  - a login that also drives and has office or dispatch work (a dispatcher who also drives; in demos the Owner mode,
+    whose persona drives): **My Day, Today, Messages, Profile**, landing on Today;
+  - everyone else (owners, office staff, dispatchers, an outside accountant): **Today, Messages, Time off, Profile**
+    (Messages with `comms.message`; Time off only with an employee record, i.e. someone who can ask for it).
+  The tab bar shows at every width in the app (tablets too); the website's menus, search and Ask Taviron are hidden.
+  After signing in (and from the app's start address `/` or `/dashboard`, and from `/command-center`) each person
+  lands on their app home.
+- **Pages the app shows itself** (`isAppModePath`): Today and its lists, My Day and its pages, My jobs and work orders,
+  Communications, Time off, Profile, sign-in and sign-out, two-step verification, invitations, early access, offline,
+  and the files those pages open (photos, documents, the company logo). **Any other page** (including the public
+  website) shows "This is on the full website" (`src/app/full-website/page.tsx`; the proxy rewrites, the address stays):
+  **Open the full website** is a full https link with `target="_blank" rel="noopener"`, which the shell opens in the
+  phone's browser, and **Back** returns to the previous screen (or the app home). No company data is shown there.
+- **Today** (`/today`, `src/server/data/today.ts`; also opens on the website but is linked only in the app): the
+  Command Center's own figures from the same loaders and rules, never a second calculation: Urgent (critical red),
+  Loads today and their coverage (Taviron Live's rule, the same words: "still needs a truck", "on a truck that cannot
+  run", "All covered"), Trucks ready today and Drivers ready today (the Fleet page's readiness rule), Driver reports not
+  resolved, Tickets to review, and **Money owed only with billing access** (the Command Center's figure,
+  `loadMoneyOwed`). A figure the person's permissions do not show on the website is left out, never shown as zero; one
+  that cannot be read says so. Freshness line "Updated 7:41 AM", "may be out of date" with Refresh after 5 minutes, as
+  on My Day.
+- **Lists behind the figures** (`/today/loads`, `/urgent`, `/reports`, `/tickets`, `/trucks`, `/drivers`), read-only:
+  today's loads with truck, driver and where each stands (dispatch.view); urgent items most urgent first; driver reports
+  not resolved; tickets waiting for review; trucks and trailers that cannot run today with the reason; drivers not
+  ready today with the reason. Each links to its page on the full website for bigger work.
+- **Quick actions** (decision 7), each the website's own server action with its permission checks, database rules and
+  audit: **Acknowledge** an urgent order still waiting for it (`updateOrderUrgency`, dispatch.edit), **Mark as seen** a
+  driver report (`reviewFieldReport` acknowledge, field_reports.manage), and **Approve / Deny** time off waiting for
+  the person (`decideTimeOff`; deny needs a reason the employee sees). The result is said under the button (and at the
+  top); errors in plain words. Buttons appear only for people whose permissions allow the action.
+- **Phone layout:** 390 px first, 44 px and larger touch targets, safe-area insets (`viewport-fit=cover` in app mode),
+  light and dark through the theme tokens.
+- **Demo:** the same pages in every demo company and role preview, from the existing sample data (loads, driver
+  reports, invoices); no new samples were needed. `tests/e2e/demo-parity.spec.ts` checks Today and its lists in the
+  Owner, Office, Dispatcher and Dispatcher-who-drives modes (money owed only in Owner and Office).
+- **Tests:** `tests/unit/app-mode.test.ts` (marker, tabs per permission set, allowlist, load coverage),
+  `tests/e2e/app-mode.spec.ts` (phone with the marker: driver lands on My Day with app tabs; office lands on Today with
+  the Command Center's numbers and money owed; the website without the marker unchanged; dispatcher's loads list and no
+  money owed; "This is on the full website" with the full address and Back; Mark as seen, Acknowledge, Approve with the
+  deny reason required; no decision offered without time_off.approve). The database refusals of those actions are in
+  `tests/db/driver-portal.test.ts`, `tests/db/order-management.test.ts` and `tests/db/time-off.test.ts` (42501 without the permission).
+- **Coordination with the shell:** links that leave the app are full https addresses with `target="_blank"`; the shell
+  opens them in the system browser. The shell must keep the marker exactly `TavironApp/1` (a later version can be
+  `TavironApp/1.x`).
+
 ## 3. Scope: agreed items and their state
 
 | Agreed item | State in the companion app |
@@ -116,6 +174,7 @@ phone yet; the status bar and safe-area look need that check.
 | Offline day and queued sends | Working (B133, owner 2026-11-02): see section 4 |
 | Push notifications to the lock screen | **Server and web side written and tested locally, not pushed; migration `20261120024800` not applied hosted** (APP1, 2026-11-27). In the Taviron store app only: the dispatch updates My Day shows (new load, changed date or time, truck changed, stop added), critical alerts and messages from dispatch reach the lock screen as the kind and the time only ("Load changed: Tue Dec 2, 6:00 AM", "New message from dispatch"); a tap opens My Day, the message or the alert after unlock and sign-in. Held during an active delivery or quiet hours, then ONE catch-up ("3 updates waiting"). iPhones directly through Apple (APNs), Android through Firebase. Sends nothing until the owner adds the keys (section 7a); the card "Turn on notifications" appears only for a phone type whose keys are set. The home-screen web app has none. Not tested on a real phone |
 | Native iOS / Android store apps | **Shell written and tested locally, not pushed** (APP1, 2026-11-27; §2a): Capacitor projects, icons, splash, native camera, build workflow. Android and iOS builds not run yet (CI after the push). Not published: needs the owner's accounts and store listings (§7a) |
+| Today for owners, office and dispatchers (APP1) | Written and tested locally, not pushed (section 2a) |
 
 ## 4. Safety, connectivity and stale data
 

@@ -4,6 +4,7 @@ import { modulesOff } from "@/lib/modules";
 import { getMyAccessibility } from "@/server/data/accessibility";
 import { isMechanicOnly } from "@/lib/companion";
 import type { ReactNode } from "react";
+import type { Viewport } from "next";
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { DEMO_WELCOME_COOKIE, PRESENTATION_COOKIE, welcomeToken, welcomedInCookie } from "@/lib/platform/preview";
@@ -20,10 +21,16 @@ import { platformStaffLevel } from "@/server/platform";
 import { SupportBanner } from "@/components/layout/support-banner";
 import { createClient } from "@/server/supabase/server";
 import { autoRefreshDemo } from "@/server/demo/auto-refresh";
+import { isAppMode } from "@/server/app-mode";
+
+/** The store app draws edge to edge (under the status bar and the home indicator); the shell keeps clear of both. */
+export async function generateViewport(): Promise<Viewport> {
+  return (await isAppMode()) ? { viewportFit: "cover" } : {};
+}
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const access = await requireAccess();
-  const [companies, staffLevel, profile, persona, branding, accessibility] = await Promise.all([
+  const [companies, staffLevel, profile, persona, branding, accessibility, appMode] = await Promise.all([
     myCompanies(),
     platformStaffLevel(),
     getMyProfile(),
@@ -34,6 +41,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       (): ShellBranding => ({ color: "", sidebarColor: "", logoUrl: "" }),
     ),
     getMyAccessibility(),
+    // The Taviron store app (APP1): its own tabs and no website menu. It only narrows what is shown.
+    isAppMode(),
   ]);
   // The Taviron team (either staff level) is always shown as itself.
   const platformAdmin = staffLevel !== null;
@@ -76,5 +85,5 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const shownPersona = platformAdmin ? null : persona;
   const picture = platformAdmin ? personPhoto(access.userId, profile?.photoUpdatedAt, "") : personPhoto(access.userId, profile?.photoUpdatedAt, persona?.avatarKey || ownAvatarKey);
   const me = shownPersona || profile ? { name: shownPersona?.name || profile?.displayName || profile?.fullName || access.fullName || "", photo: picture.src, fallbackPhoto: picture.fallbackSrc, presence } : null;
-  return <AppShell access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} />{children}</AppShell>;
+  return <AppShell access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} />{children}</AppShell>;
 }

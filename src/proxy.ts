@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { signSiteAccess, verifySiteAccess } from "@/lib/site-access-token";
 import { isPublicSiteRequest } from "@/lib/site/paths";
 import { isAppPath } from "@/lib/app-roots";
+import { isAppModePath, isAppUserAgent } from "@/lib/app-mode";
 import { INVITE_TOKEN_PATTERN, inviteCookieName, inviteCookieOptions, inviteHandoffHtml, isInvitePage } from "@/lib/invite-cookie";
 import { OFFLINE_GRACE_SECONDS, accessCookieName, isGateExempt, publicSiteEnabled, revalidateGrant, revalidateSeconds, siteGate } from "@/server/site-access";
 
@@ -12,9 +13,14 @@ import { OFFLINE_GRACE_SECONDS, accessCookieName, isGateExempt, publicSiteEnable
 // authenticates with the company's feed key (B101), never a session.
 // The companion app's manifest, service worker and offline page hold no company data; browsers fetch the first two
 // without cookies (docs/COMPANION_APP.md). Customer portals and tracking links have their own sign-in and checks (B66).
-const PUBLIC_PATHS = ["/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company",
+const PUBLIC_PATHS = ["/full-website", "/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company",
   // After "Delete my account" (APP1): static text, the person is already signed out.
   "/account/deleted"];
+
+/** A page being opened or navigated to (a document, or the router's page data), not a file, picture or action. */
+const isPageRequest = (request: NextRequest) =>
+  (request.method === "GET" || request.method === "HEAD") &&
+  (request.headers.get("rsc") === "1" || request.headers.get("sec-fetch-dest") === "document" || (request.headers.get("accept") ?? "").includes("text/html"));
 
 const isHttps = (request: NextRequest) =>
   request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
@@ -33,6 +39,8 @@ const isHttps = (request: NextRequest) =>
  *    approved early-access sign-up. Passing the gate grants no account,
  *    company, membership or permission.
  * 2. Refreshes the Supabase session cookie and sends anonymous visitors to sign in.
+ * 3. In the Taviron store app (user agent marker, src/lib/app-mode.ts), pages the app does not show itself open the
+ *    "This is on the full website" screen instead. It narrows the interface only; it never grants anything.
  *
  * Before both: an invitation link (/join-company?token=…, /join-team?token=…) is answered at once: the token goes into
  * an HttpOnly, SameSite=Strict cookie for that page only and the browser moves on to the clean address
@@ -138,6 +146,20 @@ export async function proxy(request: NextRequest) {
     const redirect = NextResponse.redirect(loginUrl);
     response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
     return redirect;
+  }
+
+  // 3. App mode (APP1, docs/COMPANION_APP.md §2a): the store app shows only its own pages. Its start address goes to each
+  //    person's app home; any other page shows "This is on the full website" with a way to open it in the browser.
+  //    This only narrows what is shown: the pages themselves still check permissions, and a spoofed marker only hides more.
+  if (isAppUserAgent(request.headers.get("user-agent")) && isPageRequest(request)) {
+    const screen = new URL("/full-website", request.url);
+    screen.searchParams.set("path", path + request.nextUrl.search);
+    const app = path === "/" ? NextResponse.redirect(new URL("/dashboard", request.url)) : !isAppModePath(path) ? NextResponse.rewrite(screen) : null;
+    if (app) {
+      response.cookies.getAll().forEach((c) => app.cookies.set(c));
+      app.headers.set("cache-control", "no-store");
+      return app;
+    }
   }
 
   return response;

@@ -1,0 +1,120 @@
+import type { Permission } from "@/lib/permissions";
+import { driverTabs, isDriverOnly, isMechanicOnly, mechanicTabs, type DriverTab } from "@/lib/companion";
+
+/**
+ * App mode (master plan §12 APP1, owner 2026-11-27, decisions 6–8): the Taviron store app (com.mytaviron.app) is a thin
+ * native shell around this same web app. The shell adds `TavironApp/1` to the browser's user agent; with it the server
+ * shows the focused phone app (drivers My Day, mechanics My jobs, everyone else Today) and sends anything else to the
+ * full website. App mode only ever narrows what is shown: it grants nothing, every page and action still checks the
+ * person's permissions on the server and in the database, and a spoofed marker only gives a narrower screen. Without the
+ * marker (the normal website and the home-screen install) nothing changes. docs/COMPANION_APP.md §2a.
+ */
+
+/** The marker the native shell appends to the user agent (Capacitor `appendUserAgent`). */
+export const APP_MARKER = "TavironApp/1";
+
+/** "TavironApp/1" (optionally "TavironApp/1.4.2") as its own token in the user agent; never a part of another word. */
+const MARKER = /(?:^|[\s;(])TavironApp\/1(?:\.\d+)*(?=$|[\s;)])/;
+
+/** Whether a request comes from the store app. Only narrows the interface (see above). */
+export function isAppUserAgent(userAgent: string | null | undefined): boolean {
+  return Boolean(userAgent) && MARKER.test(userAgent!);
+}
+
+/**
+ * Pages the app shows itself. Everything else opens the "This is on the full website" screen. A prefix matches the
+ * page and its sub-pages ("/driver" covers "/driver/assignments/…", never "/drivers").
+ */
+const APP_PAGES = [
+  // The app homes and their pages.
+  "/today",
+  "/driver",
+  "/maintenance/my-jobs",
+  "/maintenance/work-orders",
+  "/communications",
+  "/time-off",
+  "/profile",
+  // Delete my account (Apple requires it inside the app) and the page shown afterwards.
+  "/account",
+  // Landing addresses: they send each person to their app home.
+  "/dashboard",
+  "/command-center",
+  // Signing in and out, two-step verification, invitations, early access, offline, and this app's own screens.
+  "/login",
+  "/forgot-password",
+  "/update-password",
+  "/welcome",
+  "/auth",
+  "/mfa",
+  "/invitations",
+  "/join-team",
+  "/join-company",
+  "/no-access",
+  "/early-access",
+  "/offline",
+  "/full-website",
+  // Files and pictures the app's pages show or open (photos, documents, the company logo); not pages of their own.
+  "/api",
+  "/brand",
+  "/site-photos",
+  "/order-documents",
+  "/people/photo",
+  "/field-reports/photos",
+  "/maintenance/photos",
+  "/tickets/photos",
+  "/tickets/mistake-photos",
+  "/manifest.webmanifest",
+  "/sw.js",
+] as const;
+
+const within = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+
+/** Whether the app shows this page itself (true) or sends it to the full website. */
+export function isAppModePath(path: string): boolean {
+  if (APP_PAGES.some((p) => within(path, p))) return true;
+  // A delivery ticket's scanned paper ticket (/tickets/<id>/scans) is a file, opened from My Day.
+  return /^\/tickets\/[^/]+\/scans$/.test(path);
+}
+
+/** What the app shows a person: their phone home and its tabs. */
+export type AppKind = "driver" | "mechanic" | "drives-and-today" | "today";
+
+/**
+ * Who gets which app (decisions 6 and 8), from permissions, never from role names: a driver-only login gets My Day, a
+ * shop-only login My jobs, a login that drives and has office or dispatch work (a dispatcher who also drives) My Day and
+ * Today, and everyone else Today. `permissions` are the navigation permissions (driver.portal is left out for people
+ * who have no driver record, as in the menu).
+ */
+export function appKind(permissions: readonly string[]): AppKind {
+  if (isDriverOnly(permissions)) return "driver";
+  if (isMechanicOnly(permissions)) return "mechanic";
+  if (permissions.includes("driver.portal")) return "drives-and-today";
+  return "today";
+}
+
+/** Where a person lands in the app: My Day, My jobs, or Today. */
+export function appModeHome(permissions: readonly string[]): string {
+  const kind = appKind(permissions);
+  return kind === "driver" ? "/driver" : kind === "mechanic" ? "/maintenance/my-jobs" : "/today";
+}
+
+const TODAY_TAB: DriverTab = { href: "/today", label: "Today", match: (p) => within(p.split("?")[0], "/today") };
+const MY_DAY_TAB: DriverTab = { href: "/driver", label: "My Day", match: (p) => p === "/driver" || p.startsWith("/driver/") };
+const MESSAGES_TAB: DriverTab = { href: "/communications", label: "Messages", match: (p) => p.startsWith("/communications") };
+const TIME_OFF_TAB: DriverTab = { href: "/time-off", label: "Time off", match: (p) => p.startsWith("/time-off") };
+const PROFILE_TAB: DriverTab = { href: "/profile", label: "Profile", match: (p) => p.startsWith("/profile") };
+
+/**
+ * The app's tabs. Drivers and mechanics keep their phone tabs. Today people: Today, Messages (comms.message), Time off
+ * when they can ask for it (they have an employee record), Profile. People who also drive: My Day, Today, Messages,
+ * Profile (decision 8; the time-off page still opens in the app). Each page still checks its own permission on the
+ * server.
+ */
+export function appTabs(permissions: readonly string[], opts: { employee: boolean }): DriverTab[] {
+  const kind = appKind(permissions);
+  if (kind === "driver") return driverTabs(permissions);
+  if (kind === "mechanic") return mechanicTabs(permissions);
+  const messages = permissions.includes("comms.message" satisfies Permission) ? [MESSAGES_TAB] : [];
+  if (kind === "drives-and-today") return [MY_DAY_TAB, TODAY_TAB, ...messages, PROFILE_TAB];
+  return [TODAY_TAB, ...messages, ...(opts.employee ? [TIME_OFF_TAB] : []), PROFILE_TAB];
+}
