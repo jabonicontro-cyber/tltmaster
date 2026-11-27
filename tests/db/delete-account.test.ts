@@ -377,6 +377,9 @@ describe("delete my account: what is erased and what stays", () => {
       const done = await assign(s, past.load_id, f.t1, null, f.d1);
       const planned = await assign(s, future.load_id, f.t1, null, f.d1);
       await s.asAdmin();
+      // The test brings its own owner: a fresh database (CI) has no Top Line owner of its own.
+      await s.createUser("owner");
+      await s.asAdmin();
       const owners = (await s.query<{ user_id: string }>("select user_id from public.company_memberships where company_id = $1 and role = 'owner' and active", [TOP_LINE])).rows.map((r) => r.user_id);
 
       const r = await deleteAs(s, person);
@@ -634,7 +637,9 @@ describe("delete my account: what is erased and what stays", () => {
       await s.as(office);
       await assign(s, load.load_id, f.t1, null, f.d1);
       await s.asAdmin();
-      const owner = (await s.query<{ user_id: string }>("select user_id from public.company_memberships where company_id = $1 and role = 'owner' and active limit 1", [TOP_LINE])).rows[0].user_id;
+      // The test brings its own owner: a fresh database (CI) has no Top Line owner of its own.
+      const owner = await s.createUser("owner");
+      await s.asAdmin();
       await deleteAs(s, person);
       await s.asAdmin();
       const n = (await s.query<{ title: string; link: string }>("select title, link from public.comm_notifications where user_id = $1 and company_id = $2 and title like 'Maximiliana%'", [owner, TOP_LINE])).rows;
