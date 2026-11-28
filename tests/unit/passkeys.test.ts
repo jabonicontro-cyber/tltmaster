@@ -76,9 +76,10 @@ describe("passkey conversions", () => {
 describe("who may sign in without typing (SEC4)", () => {
   it("treats every billing, pricing, pay, compensation, accounting, cost, audit, settings and user-management permission as money", () => {
     const money = PERMISSIONS.filter(isMoneyPermission);
-    expect([...money].sort()).toEqual(["accounting.view", "audit.view", "billing.manage", "billing.view", "employees.compensation", "maintenance.costs", "payroll.manage", "pricing.edit", "pricing.override", "settings.manage", "users.manage"]);
+    expect([...money].sort()).toEqual(["accounting.view", "audit.view", "billing.manage", "billing.view", "costs.manage", "costs.view", "employees.compensation", "maintenance.costs", "payroll.manage", "pricing.edit", "pricing.override", "settings.manage", "users.manage"]);
     expect(isMoneyPermission("billing.anything_new")).toBe(true);
     expect(isMoneyPermission("pricing.anything_new")).toBe(true);
+    expect(isMoneyPermission("costs.anything_new")).toBe(true); // FIN1 (20261120025200)
     for (const p of ["driver.portal", "comms.message", "tickets.edit", "maintenance.view", "quotes.view"]) expect(isMoneyPermission(p), p).toBe(false);
   });
 
@@ -88,8 +89,10 @@ describe("who may sign in without typing (SEC4)", () => {
     expect(fn).toContain("p_permission like 'billing.%'");
     expect(fn).toContain("p_permission like 'pricing.%'");
     const listed = [...fn.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]).sort();
-    // billing.* and pricing.* are matched by prefix in SQL; every other money permission is named.
-    expect(listed).toEqual(MONEY_PERMISSIONS.filter((p) => !/^(billing|pricing)\./.test(p)).sort());
+    // billing.*, pricing.* and (since FIN1, 20261120025200) costs.* are matched by prefix in SQL; every other money
+    // permission is named.
+    expect(listed).toEqual(MONEY_PERMISSIONS.filter((p) => !/^(billing|pricing|costs)\./.test(p)).sort());
+    expect(readFileSync("supabase/migrations/20261120025200_costs_permission.sql", "utf8")).toContain("p_permission like 'costs.%'");
   });
 
   it("says why face or fingerprint is refused and what to do instead", () => {
