@@ -35,10 +35,7 @@ export const REQUEST_RUNNERS: Record<RequestKind, (args: unknown[]) => Promise<A
   "signin.passkeys_remove": ([u]) => removeDriverPasskeys(str(u)),
   // The approving owner entered their password and authenticator code just before (approveSupportRequest, REAUTH_KINDS);
   // the database checks that again with the owner rule and every refusal.
-  "signin.mfa_reset": async ([u]) => {
-    const access = await getAccess();
-    return access ? resetMemberAfterReauth(access, str(u)) : fail("Sign in again.");
-  },
+  "signin.mfa_reset": ([u]) => getAccess().then((access) => (access ? resetMemberAfterReauth(access, str(u)) : fail("Sign in again."))),
   "portal.signin_create": ([fd]) => createPortalSignIn(form(fd)),
   "portal.signin_reissue": ([u]) => reissuePortalSignIn(str(u)),
   "portal.signin_email": ([u]) => emailPortalSetup(str(u)),

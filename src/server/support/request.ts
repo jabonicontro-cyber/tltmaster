@@ -156,12 +156,6 @@ export const REQUEST_SPECS = {
 export type RequestKind = keyof typeof REQUEST_SPECS;
 
 /**
- * Kinds whose approval needs the approving owner's password and authenticator code again (MFA2): the owner enters
- * them when approving, and they are checked before the request is claimed.
- */
-export const REAUTH_KINDS: ReadonlySet<string> = new Set<RequestKind>(["signin.mfa_reset"]);
-
-/**
  * The approving owner's check (SA2): rebuild the arguments with only the fields the action reads and describe them
  * again from the company's records. A request whose stored description differs from what it would really do (for
  * example one written directly against the database) is refused. Returns the arguments to run, or null.

@@ -946,6 +946,25 @@ A push delivers an in-app notice that already exists (`comm_notifications`); not
 
 Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger first; notices keep working in the app).
 
+## Two-step reset (20261120025900, MFA2)
+
+- `private.mfa_resets` (RLS on, no grants): one row per reset. `user_id` (whose), `company_id`, `actor_id` (who),
+  `by_platform` (a Taviron Admin), `note` (the Admin's identity check, ≤300), `status` (`started`, `done`, `failed`),
+  `factors_removed`, `signed_out`, `email_status` (`pending`, `sent`, `test`, `not_sent`) and `email_note`, `created_at`,
+  `finished_at`. Read by these functions and operators only.
+- `private.mfa_move_tickets` (RLS on, no grants): `user_id` (primary key), `factor_id` (the new, not yet verified
+  authenticator), `started_at`, `expires_at` (15 minutes).
+- Functions: `private.mfa_reset_refusal(company, user, platform)`; owner `public.mfa_reset_member_check(user)`,
+  `public.mfa_reset_member_begin(user)` (real owner of the current company, aal2, fresh password and code, refusals,
+  10 per company per hour; `audit_events` `security.mfa_reset`); Taviron Admin `public.platform_mfa_reset_targets(company)`,
+  `public.platform_mfa_reset_begin(company, user, note)` (`platform_audit` `mfa_reset` with the note; company
+  `audit_events` `security.mfa_reset`); `public.mfa_reset_finish(reset, ok, removed, email_status, email_note)` (the
+  actor, within 15 minutes, once: deletes the person's `auth.sessions`, `private.mfa_recovery_codes`,
+  `mfa_recovery_confirmations` and move tickets; `security_events` `mfa.reset`; a `comm_notifications` notice, category
+  `membership`); move `public.mfa_move_begin(factor)`, `public.mfa_move_finish(factor)` (old factor ids, nothing
+  removed), `public.mfa_move_complete(factor)` (`mfa.moved`). `public.mfa_record_event` accepts `mfa.move_failed`
+  (counted in `mfa_attempts`).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

@@ -124,6 +124,7 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   "hired_trucks.entitlement": "Hired trucks switched on or off",
   "company.modules_preset": "Starting setup chosen (what the company uses)",
   owner_invited: "Owner invited",
+  mfa_reset: "Owner's two-step verification reset",
   owner_invite_withdrawn: "Owner invitation withdrawn",
   owner_joined: "Owner accepted the invitation",
   // Imports and onboarding

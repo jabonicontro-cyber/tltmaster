@@ -11,6 +11,7 @@ import { PortalEntitlementCard, type PortalEntitlement } from "@/components/admi
 import { StartingSetupCard, type CompanyModules } from "@/components/admin/starting-setup-card";
 import { HiredTrucksCard, type HiredTrucksEntitlement } from "@/components/admin/hired-trucks-card";
 import { OwnerInviteCard, type OwnerInviteState } from "@/components/admin/owner-invite-card";
+import { OwnerTwoStepResetCard, type OwnerTwoStepTarget } from "@/components/admin/owner-two-step-reset-card";
 import type { Lifecycle, PlanVersion } from "@/lib/platform/lifecycle";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { activityText } from "@/lib/platform/launchpad";
@@ -98,6 +99,9 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
   // The first owner's invitation (PC2, 20261120022300): real companies only; not shown before that update.
   const oi = c.is_demo ? null : await supabase.rpc("platform_owner_invites", { p_company: id });
   const ownerInvites = oi && !oi.error ? (oi.data as OwnerInviteState) : null;
+  // Owners' two-step reset (MFA2, 20261120025900): Admin level only; not shown before that update.
+  const tr = await supabase.rpc("platform_mfa_reset_targets", { p_company: id });
+  const twoStepOwners = tr.error ? null : (tr.data as OwnerTwoStepTarget[]);
   // Health, usage and the customer timeline (PC1, 20261120020300 and 20261120020400): counts and history only.
   const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? sp.before : undefined;
   const [health, usage, timeline] = await Promise.all([companyHealth(id), companyUsage(id), companyTimeline(id, before)]);
@@ -171,6 +175,10 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
         <Panel className="mt-5" id="owner" aria-label="Owner">
           <OwnerInviteCard companyId={c.id} companyName={c.name} state={ownerInvites} />
         </Panel>
+      ) : null}
+
+      {twoStepOwners ? (
+        <Panel className="mt-5" id="two-step"><OwnerTwoStepResetCard companyId={c.id} owners={twoStepOwners} /></Panel>
       ) : null}
 
       {!c.is_demo && (lifecycleMissing ? (
