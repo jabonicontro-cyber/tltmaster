@@ -1,4 +1,5 @@
 import "server-only";
+import { allRows } from "@/server/data/all-rows";
 import { driverChecks, type EligibilityQualification } from "@/lib/fleet/eligibility";
 import { vehicleAvailability, type Availability, type OpenWorkOrder } from "@/lib/fleet/availability";
 import { driverReadyOn, type DriverDayReadiness } from "@/lib/fleet/readiness";
@@ -46,7 +47,8 @@ export async function getDispatchResources(date: string) {
     supabase.from("trucks").select("id, unit_number, truck_type, active, service_status, out_of_service_reason, expected_return_date").eq("active", true).order("unit_number"),
     supabase.from("driver_list").select("id, display_name, active").eq("active", true).order("display_name"),
     supabase.from("drivers").select("id, primary_truck_id").eq("active", true),
-    supabase.from("driver_qualifications").select("driver_id, kind, cdl_class, expires_on, verified_at"),
+    // Every qualification, past the 1000-row page (a missing CDL would wrongly disable Assign).
+    allRows<{ driver_id: string; kind: string; cdl_class: string | null; expires_on: string | null; verified_at: string | null }>(() => supabase.from("driver_qualifications").select("id, driver_id, kind, cdl_class, expires_on, verified_at").order("id")),
     supabase.from("order_loads").select("id, order_id, load_number, starts_at, ends_at, orders(order_number)").eq("load_date", date).eq("status", "planned"),
     supabase.rpc("dispatch_shop_schedule", { p_from: date, p_to: date }),
   ]);

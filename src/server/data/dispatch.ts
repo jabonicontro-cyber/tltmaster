@@ -1,4 +1,5 @@
 import "server-only";
+import { allRows } from "@/server/data/all-rows";
 import { routeLine } from "@/lib/orders/stops";
 import { addDays } from "@/lib/dates";
 import type { PastCrew } from "@/lib/dispatch/board";
@@ -79,7 +80,8 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     supabase.from("trucks").select("id, unit_number, truck_type, active, service_status, out_of_service_reason, weight_capacity, weight_unit, volume_capacity, volume_unit, capacity_verified_at").eq("active", true).order("unit_number"),
     supabase.from("trailers").select("id, unit_number, trailer_type, active, service_status, out_of_service_reason, compatible_truck_types, weight_capacity, weight_unit, volume_capacity, volume_unit, capacity_verified_at, default_truck_id").eq("active", true).order("unit_number"),
     supabase.from("driver_list").select("id, display_name, active").eq("active", true).order("display_name"),
-    supabase.from("driver_qualifications").select("driver_id, kind, cdl_class, expires_on, verified_at"),
+    // Every qualification, past the 1000-row page (a missing CDL would wrongly disable Assign).
+    allRows<{ driver_id: string; kind: string; cdl_class: string | null; expires_on: string | null; verified_at: string | null }>(() => supabase.from("driver_qualifications").select("id, driver_id, kind, cdl_class, expires_on, verified_at").order("id")),
     supabase.from("units_of_measure").select("*").order("sort_order"),
     businessToday(),
     // B85: each driver's usual truck (drag and drop prefill); optional, the board works without it.
