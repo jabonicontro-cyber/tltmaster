@@ -154,6 +154,13 @@ describe("Costs and profit permission in the app", () => {
     const asOwner = applyPreview(owner, "owner", [{ role: "owner", permission: "costs.view" }]);
     expect(canSeeCosts(asOwner)).toBe(true);
   });
+  it("a role preview without it never lists cost entries in the audit log or the Command Center activity (security review L2)", () => {
+    for (const f of ["src/app/(app)/settings/page.tsx", "src/server/data/command-center.ts"]) {
+      const text = readFileSync(join(process.cwd(), f), "utf8");
+      expect(text, f).toMatch(/canSeeCosts\(access\)/);
+      expect(text, f).toContain(`.not("action", "like", "costs.*").not("action", "like", "cost_rates.*")`);
+    }
+  });
   it("no AI tool reads or changes costs, markups, fuel figures or profit", () => {
     const dir = join(process.cwd(), "src/server/ai");
     for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts"))) {

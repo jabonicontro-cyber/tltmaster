@@ -543,7 +543,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     content = <DataExportPanel demo={Boolean(access.isDemo)} />;
   } else if (tab === "audit") {
     const [{ data }, names] = await Promise.all([
-      supabase.from("audit_events").select("*").order("occurred_at", { ascending: false }).limit(200),
+      // Cost entries only with Costs and profit (FIN1): a demo role preview with the audit log but without it is narrowed here
+      // (the database already hides them from people without it; security review L2).
+      canSeeCosts(access)
+        ? supabase.from("audit_events").select("*").order("occurred_at", { ascending: false }).limit(200)
+        : supabase.from("audit_events").select("*").not("action", "like", "costs.*").not("action", "like", "cost_rates.*").order("occurred_at", { ascending: false }).limit(200),
       getUserNames(),
     ]);
     const rows = (data ?? []) as Array<{ id: string; occurred_at: string; actor_id: string | null; action: string; entity_type: string; entity_id: string | null; summary: string; details: Record<string, unknown> }>;

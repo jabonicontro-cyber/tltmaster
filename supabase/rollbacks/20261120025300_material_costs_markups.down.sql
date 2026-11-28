@@ -10,6 +10,7 @@ drop function if exists public.remove_material_cost(uuid, text);
 drop function if exists public.set_material_cost(uuid, uuid, text, integer, date, text);
 drop function if exists private.order_rate_date(public.orders);
 drop function if exists private.cost_lines(jsonb);
+drop function if exists private.safe_date(text);
 drop function if exists private.cost_line_check(uuid, jsonb);
 drop function if exists private.markup_at(uuid, uuid, uuid);
 drop function if exists private.material_cost_at(uuid, uuid, text, uuid, date);

@@ -1,6 +1,6 @@
 import "server-only";
 import { canSeeCosts, type Access } from "@/lib/permissions";
-import { lineWarning, toProfitLoad, type LinePricing, type LineWarning, type ProfitLoad } from "@/lib/costs/calc";
+import { calcPriceCents, lineWarning, toProfitLoad, type LinePricing, type LineWarning, type ProfitLoad } from "@/lib/costs/calc";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
 
@@ -259,7 +259,9 @@ export async function costWarningsForLines(
       out.set(r.key, lineWarning({ rateCents: l.unitRateCents, unit: l.unitCode, detail: { costCents: r.cost_cents, costBasis: r.cost_basis, markupBp: r.markup_bp, markupScope: r.markup_scope, costThenCents: r.cost_then_cents } }));
     } else {
       // Without Costs and profit in the app (a demo role preview included): never more than "price to be checked".
-      const check = r.price_to_check ?? (r.cost_cents !== undefined && lineWarning({ rateCents: l.unitRateCents, unit: l.unitCode, detail: { costCents: r.cost_cents, costBasis: r.cost_basis, markupBp: r.markup_bp, markupScope: r.markup_scope, costThenCents: r.cost_then_cents } }).kind !== "none");
+      // Below cost + markup only, never "below cost" on its own (that would reveal the cost; security review H1).
+      const price = calcPriceCents(r.cost_cents ?? null, r.markup_bp ?? null);
+      const check = r.price_to_check ?? (price !== null && l.unitRateCents < price);
       out.set(r.key, check ? { kind: "check" } : { kind: "none" });
     }
   }

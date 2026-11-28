@@ -116,6 +116,50 @@ describe("Costs and profit permission", () => {
     });
   });
 
+  it("without a markup, sweeping rates never reveals the cost to people without it (security review H1)", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const mat = await material(s);
+      await s.asAdmin();
+      await s.query("delete from public.markup_entries where company_id = $1", [TOP_LINE]); // no markup at any level
+      await s.as(owner);
+      await s.query("select public.set_material_cost($1, null, 'ton', 1000, current_date - 10, '')", [mat]);
+      const sweep = Array.from({ length: 41 }, (_, i) => ({ key: `r${i * 50}`, material_id: mat, unit_code: "ton", unit_rate_cents: i * 50 })); // $0 .. $20
+      for (const role of ["dispatcher", "office"] as const) {
+        await s.as(await s.createUser(role));
+        const w = await checks(s, sweep);
+        expect(w).toHaveLength(41);
+        expect(w.every((x) => (x as unknown as { price_to_check: boolean }).price_to_check === false), role).toBe(true);
+        expect(w.every((x) => Object.keys(x).sort().join() === "key,price_to_check"), role).toBe(true);
+      }
+      // The owner still gets the below-cost warning.
+      await s.as(owner);
+      expect((await checks(s, [{ key: "a", material_id: mat, unit_code: "ton", unit_rate_cents: 900 }]))[0]).toMatchObject({ below_cost: true, below_markup: false });
+    });
+  });
+
+  it("people without it get prices for today or later only, never a past day's (security review L1)", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const today = await businessToday(s);
+      const mat = await material(s);
+      await s.as(owner);
+      await s.query("select public.set_markup($1, null, 2500)", [mat]);
+      await s.query("select public.set_material_cost($1, null, 'ton', 800, $2, '')", [mat, addDays(today, -100)]);
+      await s.query("select public.set_material_cost($1, null, 'ton', 1000, $2, '')", [mat, addDays(today, -5)]);
+      const past = [{ key: "p", material_id: mat, unit_code: "ton", on: addDays(today, -50) }];
+      // The owner may look at a past day; others get today's price whatever day they ask for.
+      expect((await prices(s, past))[0].price_cents).toBe(1000);
+      for (const role of ["dispatcher", "office"] as const) {
+        await s.as(await s.createUser(role));
+        expect((await prices(s, past))[0].price_cents, role).toBe(1250);
+        expect((await prices(s, [{ ...past[0], on: "not a date" }]))[0].price_cents, role).toBe(1250);
+        // A rate between the past and today's price is "to be checked" against today's price, not the past one.
+        expect((await checks(s, [{ ...past[0], unit_rate_cents: 1100 }]))[0], role).toEqual({ key: "p", price_to_check: true });
+      }
+    });
+  });
+
   it("an owner can grant it; managing needs both; a Taviron support visit never changes costs", async () => {
     await withSession(async (s) => {
       const mat = await material(s);

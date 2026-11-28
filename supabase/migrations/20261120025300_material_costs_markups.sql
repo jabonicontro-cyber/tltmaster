@@ -31,10 +31,12 @@
 --   public.set_material_cost / remove_material_cost / set_markup   costs.manage (with costs.view), no support visit;
 --                                                                   audited (costs.material_cost.*, costs.markup.*)
 --   public.material_prices(lines)   quotes.edit, orders.create or orders.edit (and costs.view): the calculated price and
---                                    a "calculated" flag only, never the cost or markup behind it
+--                                    a "calculated" flag only, never the cost or markup behind it; without costs.view only
+--                                    for today or a later day
 --   public.cost_warnings(lines)     with costs.view: cost, markup, margin, cost then and now per line (below cost, below
 --                                    markup, cost increase since the rate was set); for people who make quotes or orders
---                                    without costs.view only "price to be checked" yes or no. The reusable check for RO1.
+--                                    without costs.view only "price to be checked" (below cost + markup, never below cost
+--                                    alone), for today or a later day. The reusable check for RO1.
 --   public.orders_below_markup(limit)  costs.view: open orders whose material rate, set before a cost increase, is now
 --                                    below cost + markup (the Command Center item), newest orders first; the caller's bases only.
 -- Reversible: supabase/rollbacks/20261120025300_material_costs_markups.down.sql
@@ -289,6 +291,21 @@ end;
 $$;
 revoke all on function private.cost_line_check(uuid, jsonb) from public, anon, authenticated;
 
+-- A yyyy-mm-dd day from a caller's line, or null when it is not one (never an error).
+create or replace function private.safe_date(p_text text)
+returns date
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  return p_text::date;
+exception when others then
+  return null;
+end;
+$$;
+revoke all on function private.safe_date(text) from public, anon, authenticated;
+
 -- -----------------------------------------------------------------------------
 -- 3. Prices and warnings for the editor, RO1 and the Command Center
 -- -----------------------------------------------------------------------------
@@ -316,6 +333,8 @@ set search_path = ''
 as $$
 declare
   v_company uuid := private.require_company();
+  v_full boolean := private.costs_ok();
+  v_today date := private.business_today(v_company);
   v_out jsonb := '[]'::jsonb;
   v_line jsonb;
   v_check jsonb;
@@ -325,6 +344,11 @@ begin
     raise exception 'You do not have permission to perform this action (quotes.edit).' using errcode = '42501';
   end if;
   for v_line in select * from private.cost_lines(p_lines) loop
+    -- Without Costs and profit the price is today's or later (security review L1): a past date would show past prices,
+    -- which with the markup unchanged trace the cost history.
+    if not v_full then
+      v_line := v_line || jsonb_build_object('on', greatest(coalesce(private.safe_date(v_line ->> 'on'), v_today), v_today));
+    end if;
     v_check := private.cost_line_check(v_company, v_line - 'rate_date' - 'unit_rate_cents');
     -- The price only: never the cost, the markup or where they come from.
     v_out := v_out || jsonb_build_array(jsonb_build_object('key', v_line ->> 'key', 'price_cents', v_check -> 'price_cents',
@@ -344,6 +368,7 @@ as $$
 declare
   v_company uuid := private.require_company();
   v_full boolean := private.costs_ok();
+  v_today date := private.business_today(v_company);
   v_out jsonb := '[]'::jsonb;
   v_line jsonb;
   v_check jsonb;
@@ -352,13 +377,18 @@ begin
     raise exception 'You do not have permission to perform this action (costs.view).' using errcode = '42501';
   end if;
   for v_line in select * from private.cost_lines(p_lines) loop
+    if not v_full then
+      v_line := v_line || jsonb_build_object('on', greatest(coalesce(private.safe_date(v_line ->> 'on'), v_today), v_today));
+    end if;
     v_check := private.cost_line_check(v_company, v_line);
     if v_full then
       v_out := v_out || jsonb_build_array(v_check);
     else
-      -- Without Costs and profit: "price to be checked" only (below cost or markup, a cost increase included).
+      -- Without Costs and profit: "price to be checked" only, meaning below cost + markup (a cost increase included).
+      -- Never "below cost" on its own (security review H1): without a markup it would reveal the exact cost to anyone
+      -- sweeping rates; with one, the calculated price is what they already see.
       v_out := v_out || jsonb_build_array(jsonb_build_object('key', v_line ->> 'key',
-        'price_to_check', coalesce((v_check ->> 'below_markup')::boolean, false) or coalesce((v_check ->> 'below_cost')::boolean, false)));
+        'price_to_check', coalesce((v_check ->> 'below_markup')::boolean, false)));
     end if;
   end loop;
   return v_out;

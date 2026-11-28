@@ -25,14 +25,17 @@ begin
 end;
 $$;
 
-create or replace function private.money_permissions()
-returns text[] language sql immutable set search_path = '' as $$
-  select array[
-    'billing.view', 'billing.manage', 'accounting.view', 'payroll.manage', 'employees.compensation',
-    'pricing.edit', 'pricing.override', 'maintenance.costs', 'audit.view',
-    -- Company settings set the default sales tax rate; user management can hand any of these to any account.
-    'settings.manage', 'users.manage'
-  ]::text[]
+-- The money list as it is now, without costs.view and costs.manage: entries a later migration added (for example
+-- taviron_billing.manage) stay.
+do $$
+declare
+  v_list text[] := array_remove(array_remove(private.money_permissions(), 'costs.view'), 'costs.manage');
+begin
+  execute format($f$
+    create or replace function private.money_permissions()
+    returns text[] language sql immutable set search_path = '' as $b$ select %L::text[] $b$;
+  $f$, v_list);
+end;
 $$;
 revoke all on function private.money_permissions() from public, anon, authenticated;
 
