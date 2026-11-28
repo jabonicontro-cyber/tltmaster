@@ -57,6 +57,8 @@ async function ensurePerson(who: { email: string; name: string }, setup: (id: st
   }
   await setup(id);
   const { data: old } = await admin.auth.admin.mfa.listFactors({ userId: id });
+  // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+  await admin.rpc("mfa_service_permit", { p_user: id });
   for (const f of old?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: id });
   const user = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error: sErr } = await user.auth.signInWithPassword({ email: who.email, password: PASSWORD });
@@ -67,6 +69,8 @@ async function ensurePerson(who: { email: string; name: string }, setup: (id: st
   if (vErr) throw vErr;
   await user.rpc("mfa_recovery_generate");
   await user.rpc("mfa_recovery_confirm");
+  // Set up on purpose: recorded as known, so it is not reported as a change made outside Taviron (20261120025900).
+  await admin.rpc("mfa_service_sync", { p_user: id });
   return f.totp.secret;
 }
 
@@ -281,7 +285,7 @@ test.describe("with Stripe mocked", () => {
     await expect(card).toContainText("Collected so far");
     // A founding price: the Admin's password again; Stripe gets a coupon on the subscription.
     await card.getByLabel("Discount (percent)").fill("20");
-    await card.getByLabel("Your password").fill(PASSWORD);
+    await card.locator("#founding_password").fill(PASSWORD); // the never-bill form has its own password field
     await card.getByLabel(/I confirm this founding price/).check();
     await card.getByRole("button", { name: "Save founding price" }).click();
     await expect(a.page.getByText("Founding price saved and sent to Stripe.")).toBeVisible();

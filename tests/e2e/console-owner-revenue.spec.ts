@@ -102,7 +102,7 @@ test("an Admin invites a company's first owner; the link works once and leads to
   await expect(page.getByText("Company created. Import its records below.")).toBeVisible({ timeout: 60_000 });
   const id = await db(async (c) => (await c.query<{ id: string }>("select id from public.companies where name = $1", [company])).rows[0].id);
   await page.goto(`/admin/companies/${id}`);
-  const panel = page.getByRole("region", { name: "Owner" });
+  const panel = page.getByRole("region", { name: "Owner", exact: true });
   await expect(panel).toContainText(`${company} has no owner yet`);
   const form = panel.getByRole("form", { name: "Invite the owner" });
   await form.getByLabel("Owner's name").fill(owner.name);
