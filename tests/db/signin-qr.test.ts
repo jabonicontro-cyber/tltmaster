@@ -268,7 +268,7 @@ describe("face or fingerprint sign-in (passkeys): company checks and audit", () 
 
 // SEC4 (owner 2026-11-09, migration 20261120017100): two-step verification will be required for anyone with money
 // access, so QR codes and face or fingerprint sign-in are only for driver sign-ins that hold no money permission.
-const MONEY_SAMPLES = ["billing.view", "billing.manage", "pricing.edit", "pricing.override", "payroll.manage", "employees.compensation", "accounting.view", "maintenance.costs", "audit.view", "settings.manage", "users.manage"];
+const MONEY_SAMPLES = ["billing.view", "billing.manage", "pricing.edit", "pricing.override", "payroll.manage", "employees.compensation", "accounting.view", "maintenance.costs", "audit.view", "settings.manage", "users.manage", "costs.view", "costs.manage"];
 
 describe("money permissions (SEC4): no QR code or face or fingerprint sign-in", () => {
   it("the database and the app agree on which permissions are about money", async () => {
@@ -276,7 +276,7 @@ describe("money permissions (SEC4): no QR code or face or fingerprint sign-in", 
       await s.asAdmin();
       const rows = (await s.query<{ p: string; m: boolean }>("select p, private.is_money_permission(p) m from unnest($1::text[]) p", [[...PERMISSIONS, "billing.future", "pricing.future"]])).rows;
       for (const r of rows) expect(r.m, r.p).toBe(isMoneyPermission(r.p));
-      expect(rows.filter((r) => r.m).map((r) => r.p).sort()).toEqual([...MONEY_SAMPLES, "billing.future", "pricing.future"].sort());
+      expect(rows.filter((r) => r.m).map((r) => r.p).sort()).toEqual([...MONEY_SAMPLES, "taviron_billing.manage", "billing.future", "pricing.future"].sort()); // taviron_billing.manage (PAY1) is owners only: not in the samples given to drivers below
     });
   });
 

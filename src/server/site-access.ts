@@ -69,7 +69,7 @@ export function publicSiteEnabled(): boolean {
  * page (/join-team, SA1) and the first-owner invitation page (/join-company, PC2) open only with a valid single-use
  * invitation link.
  */
-const EXEMPT = ["/api/health", "/early-access", "/auth/confirm", "/auth/qr", "/auth/callback", "/auth/error", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company"];
+const EXEMPT = ["/api/health", "/early-access", "/auth/confirm", "/auth/qr", "/auth/callback", "/auth/error", "/api/cron", "/api/telematics/ingest", "/api/stripe/webhook", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company"];
 export function isGateExempt(path: string): boolean {
   return EXEMPT.some((p) => path === p || path.startsWith(`${p}/`));
 }

@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { vocabulary } from "@/lib/industry";
-import { Camera, ClipboardCheck, FilePlus2 } from "lucide-react";
+import { Camera, ClipboardCheck, FilePlus2, FileSpreadsheet } from "lucide-react";
 import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardHeader } from "@/components/ui/card";
 import { FilterBar, FilterSelect } from "@/components/ui/filter-bar";
 import { BulkAccept } from "@/components/tickets/bulk-accept";
 import { PageHeader } from "@/components/ui/page-header";
@@ -20,6 +20,8 @@ import { withReturn } from "@/lib/safe-redirect";
 import { requirePagePermission } from "@/server/auth";
 import { MistakeReports } from "@/components/tickets/mistake-reports";
 import { listOpenMistakes } from "@/server/data/ticket-mistakes";
+import { PitRowItem } from "@/components/tickets/pit-rows";
+import { pitDifferences } from "@/server/data/pit-tickets";
 import { businessToday, getSettings } from "@/server/data/settings";
 import { CHECK_FILTERS, listLoadsAwaitingTickets, listTickets, photoCounts, resourceNames, ticketCounts, ticketViewFromParams, TICKET_VIEWS, type CheckFilter, type TicketView } from "@/server/data/tickets";
 import { getSay } from "@/server/industry";
@@ -33,21 +35,26 @@ export async function generateMetadata() {
 type Search = { view?: string; show?: string; q?: string; reason?: string; photo?: string };
 
 export default async function TicketsPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const say = await getSay();
-  const access = await requirePagePermission("tickets.view");
+  const [say, access] = await Promise.all([getSay(), requirePagePermission("tickets.view")]);
   const sp = await searchParams;
   const { view, show } = ticketViewFromParams(sp.view, sp.show);
   const canEdit = can(access, "tickets.edit");
-  const [counts, awaiting, tickets, { timezone }, names] = await Promise.all([
+  const [counts, awaiting, tickets, { timezone }, names, mistakes] = await Promise.all([
     ticketCounts(),
     listLoadsAwaitingTickets(),
     view === "awaiting" ? Promise.resolve([]) : listTickets(view, sp.q, show),
     businessToday(),
     // Driver names as the ticket form and the driver list show them (the ticket's saved name only as a fallback).
     resourceNames(),
+    // Drivers' "Mistake on my ticket" reports (TM1) wait in the same review: on "To check".
+    listOpenMistakes(),
   ]);
-  // Drivers' "Mistake on my ticket" reports (TM1) wait in the same review: on "To check".
-  const [photos, mistakes] = await Promise.all([photoCounts(tickets.map((t) => t.ticket_number)), listOpenMistakes()]);
+  // Pit tickets whose figures differ from the matched ticket (PT1) wait in the same review, for reviewers.
+  const reviewer = can(access, "tickets.review");
+  const [photos, pitDiffs] = await Promise.all([
+    photoCounts(tickets.map((t) => t.ticket_number)),
+    reviewer ? pitDifferences() : Promise.resolve([]),
+  ]);
   // The section's name follows what the company hauls (MK1): delivery tickets, bills of lading, or both.
   const words = vocabulary((await getSettings().catch(() => null))?.industry);
   // Dispatch switched off (MOD1): tickets are entered against the customer's job, from here.
@@ -62,7 +69,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
         .map((t) => ({ id: t.id, number: t.ticket_number, summary: `${t.snapshot.order_number} load ${t.snapshot.load_number} · ${trimNumber(t.quantity)} ${t.unit_code} · ${photos.get(t.ticket_number) ? "photo attached" : "no photo"}` }))
     : [];
   const listHref = `/tickets?${new URLSearchParams({ view, ...(view === "check" && show !== "all" ? { show } : {}), ...(sp.q ? { q: sp.q } : {}), ...(reason ? { reason } : {}), ...(photoFilter ? { photo: photoFilter } : {}) })}`;
-  const tabCount: Partial<Record<TicketView, number>> = { awaiting: awaiting.rows.length, check: counts.review + counts.submitted + mistakes.length };
+  const tabCount: Partial<Record<TicketView, number>> = { awaiting: awaiting.rows.length, check: counts.review + counts.submitted + mistakes.length + pitDiffs.length };
   const checkCount: Record<CheckFilter, number> = { all: counts.review + counts.submitted, flagged: counts.review, new: counts.submitted };
   // A ticket opened from "To check" keeps its place in the same list (position and Next follow this filter).
   const queueName = show === "all" ? "review" : show;
@@ -72,7 +79,12 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title={words.documents}
         description={words.description}
-        actions={withoutDispatch && can(access, "tickets.edit") ? <ButtonLink href="/tickets/new" icon={<FilePlus2 className="size-4" aria-hidden />}>{words.enter}</ButtonLink> : undefined}
+        actions={withoutDispatch && can(access, "tickets.edit") || reviewer ? (
+          <>
+            {reviewer && <ButtonLink href="/tickets/pit" variant="secondary" icon={<FileSpreadsheet className="size-4" aria-hidden />}>Pit tickets</ButtonLink>}
+            {withoutDispatch && can(access, "tickets.edit") && <ButtonLink href="/tickets/new" icon={<FilePlus2 className="size-4" aria-hidden />}>{words.enter}</ButtonLink>}
+          </>
+        ) : undefined}
       />
       <nav aria-label={say("Ticket views")} className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
         {(Object.keys(TICKET_VIEWS) as TicketView[]).map((k) => (
@@ -149,6 +161,18 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
             title={`Drivers report a mistake (${mistakes.length})`}
             description="A driver says a ticket they sent is wrong. Open the ticket, check the paper ticket or the photo, and correct it; or mark the report handled if the ticket is right."
           />
+        )}
+        {view === "check" && pitDiffs.length > 0 && (
+          <Card className="mb-5">
+            <CardHeader
+              title={`The pit's ticket says something different (${pitDiffs.length})`}
+              description="Same ticket number, other quantity. Check the scale ticket, then correct the ticket or keep its figure. Nothing changes by itself."
+              actions={<Link href="/tickets/pit?state=difference" className="text-sm font-semibold text-brand-fg underline">All pit tickets</Link>}
+            />
+            <ul className="divide-y divide-line" aria-label="Pit ticket differences" data-testid="pit-differences">
+              {pitDiffs.slice(0, 20).map((r) => <PitRowItem key={r.id} row={r} timeZone={timezone} canEdit={canEdit} showPrice={false} />)}
+            </ul>
+          </Card>
         )}
         <Card>
           {view === "check" && (

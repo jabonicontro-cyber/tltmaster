@@ -5,9 +5,10 @@ import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { requireAccess } from "@/server/auth";
 import { dbErrorMessage, guard } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
-import { decodeArgs, resultFields } from "@/lib/support-requests";
+import { decodeArgs, REAUTH_KINDS, resultFields } from "@/lib/support-requests";
 import { REQUEST_RUNNERS } from "@/server/support/execute";
 import { verifiedArgs, type RequestKind } from "@/server/support/request";
+import { myAuthEmail, reauthRefusal } from "@/server/reauth";
 
 // Taviron support access (SA1, owner 2026-11-06: "customer picks"). Only a real owner of the company gives or ends it
 // (a Taviron team member inside the company cannot); the database checks that again and records it in the audit log.
@@ -52,6 +53,15 @@ export async function approveSupportRequest(formData: FormData): Promise<ActionR
     const id = requestId(formData.get("request"));
     if (!id) return fail("Request not found.");
     const supabase = await createClient();
+    // A change that needs the owner's password and authenticator code again (MFA2): checked before the request is
+    // claimed, so a mistyped code leaves it waiting. The database checks the fresh password and code again.
+    const listed = await supabase.rpc("support_change_requests");
+    const kind = ((listed.data ?? []) as Array<{ id: string; kind: string }>).find((r) => r.id === id)?.kind;
+    if (listed.error || !kind) return fail("Request not found.");
+    if (REAUTH_KINDS.has(kind)) {
+      const denied = await reauthRefusal(await myAuthEmail(), String(formData.get("password") ?? ""), String(formData.get("code") ?? ""));
+      if (denied) return denied;
+    }
     const claim = await supabase.rpc("support_change_claim", { p_request: id });
     if (claim.error) return fail(dbErrorMessage(claim.error));
     const c = claim.data as { kind: string; payload: unknown; summary: string; details: unknown };

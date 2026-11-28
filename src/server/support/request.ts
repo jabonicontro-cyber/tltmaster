@@ -104,6 +104,7 @@ export const REQUEST_SPECS = {
   "signin.email": { describe: async ([u]) => { const n = await memberName(u); return { summary: `Email ${n} a link to set their password`, details: lines(["Person", n]) }; } },
   "signin.off": { describe: async ([u]) => { const n = await memberName(u); return { summary: `Turn off ${n}'s sign-in`, details: lines(["Person", n]) }; } },
   "signin.on": { describe: async ([u]) => { const n = await memberName(u); return { summary: `Turn ${n}'s sign-in back on`, details: lines(["Person", n]) }; } },
+  "signin.mfa_reset": { describe: async ([u]) => { const n = await memberName(u); return { summary: `Reset ${n}'s two-step verification (lost phone and recovery codes)`, details: lines(["Person", n], ["What happens", "Their authenticator and recovery codes stop working, they are signed out, and they set it up again at their next sign-in"]) }; } },
   "signin.passkeys_remove": { describe: async ([u]) => { const n = await memberName(u); return { summary: `Remove ${n}'s face or fingerprint sign-in (lost or new phone)`, details: lines(["Person", n]) }; } },
   "portal.signin_create": {
     form: ["request_key", "customer", "contact", "contact_name", "contact_email", "username"],

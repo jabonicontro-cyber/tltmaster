@@ -6,6 +6,8 @@ import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { isOperationalDate } from "@/lib/dates";
 import { isUsernameEmail } from "@/lib/usernames";
 import { requireAccess } from "@/server/auth";
+import { READ_ONLY_MESSAGE } from "@/lib/payments/rules";
+import { getBillingNotice } from "@/server/payments/notice";
 import { emailSetupLink, issueSetup, loginUrl, reserveAndCreate } from "@/server/accounts";
 import { dbErrorMessage, guard } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
@@ -81,6 +83,8 @@ export async function changeAccountantAccess(formData: FormData): Promise<Action
     const v = p.data;
     const endNow = v.end_now === "1";
     if (!endNow && !isOperationalDate(v.ends_on)) return fail("Choose the last day of access.", { ends_on: "Choose the last day of access." });
+    // Ending access always works; extending or changing it waits while read-only for an overdue Taviron bill (PAY1).
+    if (!endNow && (await getBillingNotice())?.readOnly) return fail(READ_ONLY_MESSAGE);
     const req = await asSupportRequest("accountant.change", [formData]);
     if (req) return req;
     const { error } = await (await createClient()).rpc("accountant_set_access", { p_user: v.user_id, p_ends_on: endNow ? null : v.ends_on, p_payroll: v.payroll === "on", p_end_now: endNow });

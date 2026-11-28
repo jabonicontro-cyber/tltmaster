@@ -10,6 +10,9 @@ import { dbErrorMessage, guard } from "@/server/errors";
 import { assertPlatformAdmin, requirePlatformAdmin } from "@/server/platform";
 import { confirmPassword } from "@/server/reauth";
 import { createClient } from "@/server/supabase/server";
+import { createAdminClient } from "@/server/supabase/admin";
+import { startDueSubscriptions } from "@/server/payments/billing";
+import { stripeOrNull } from "@/server/payments/stripe";
 
 // Customer lifecycle actions (20261118000300). Platform admins only: checked here and again in every database function.
 // Nothing here charges, invoices or contacts anyone; amounts are records of what was agreed or received elsewhere.
@@ -90,6 +93,9 @@ export async function goLiveNow(formData: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.rpc("platform_lifecycle_go_live_now", { p_company: id });
   if (error) go(path, "error", dbErrorMessage(error));
+  // Taviron billing (PAY1 decision 1): going live before day 30 starts the monthly plan now. Never blocks going live.
+  const stripe = stripeOrNull();
+  if (stripe) await startDueSubscriptions(createAdminClient(), stripe).catch(() => undefined);
   revalidatePath(path);
   revalidatePath("/admin");
   go(path, "saved", "live");

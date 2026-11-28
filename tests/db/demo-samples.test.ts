@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT } from "@/server/demo/samples";
+import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -69,6 +69,19 @@ async function counts(company: string) {
     handoffs: await one("select count(*) n from public.billing_handoffs where company_id = $1"),
     memberships: (await q<{ user_id: string; role: string; active: boolean }>("select user_id, role, active from public.company_memberships where company_id = $1 order by user_id", [company])).rows,
   };
+}
+
+/** FIN1 demo cost samples of a company (20261120025420). */
+async function costSamples(company: string) {
+  const r = (await q<Record<string, string>>(
+    `select (select count(*) from public.markup_entries where company_id = $1 and material_id is null and customer_id is null) defaults,
+            (select count(*) from public.fuel_price_entries where company_id = $1) fuel,
+            (select count(*) from public.truck_mpg_entries where company_id = $1) mpg,
+            (select count(*) from public.trucks where company_id = $1 and active and hauler_id is null) trucks,
+            (select count(*) from public.material_costs where company_id = $1) material_costs,
+            (select count(distinct l.material_id) from public.order_lines l join public.materials m on m.id = l.material_id and m.active
+              where l.company_id = $1 and l.unit_code = m.default_unit_code and l.calc_method = 'per_unit' and l.unit_rate_cents > 0) priced`, [company])).rows[0];
+  return { defaults: Number(r.defaults), fuel: Number(r.fuel), mpg: Number(r.mpg), trucks: Number(r.trucks), materialCosts: Number(r.material_costs), pricedMaterials: Number(r.priced) };
 }
 
 /** A copy of one row (stored columns only), with some values replaced by SQL expressions over the original `o`. */
@@ -206,9 +219,29 @@ describe.skipIf(!available)("demo feature samples", () => {
     // follow-up; all on real demo customers.
     const opps = await q<{ stage: string; valued: boolean }>("select stage, value_cents is not null valued from public.crm_opportunities where company_id = $1 order by stage", [w.company]);
     expect(opps.rows).toEqual([{ stage: "negotiation", valued: false }, { stage: "quoting", valued: true }]);
+    // Standing jobs (RO1, 20261120025100): one weekly pattern with the coming week's drafts (drafts only, never confirmed
+    // for the demo), copied from one of the demo's own orders, with a day skipped when the week has another day left.
+    const standing = await q<{ name: string; skipped: number; drafts: string; others: string; source_ok: boolean }>(
+      `select j.name, cardinality(j.skipped_dates) skipped,
+              (select count(*) from public.orders o where o.standing_job_id = j.id and o.status = 'draft') drafts,
+              (select count(*) from public.orders o where o.standing_job_id = j.id and o.status <> 'draft') others,
+              exists (select 1 from public.orders s where s.id = j.source_order_id and s.company_id = j.company_id) source_ok
+         from public.standing_jobs j where j.company_id = $1`, [w.company]);
+    expect(standing.rows).toHaveLength(1);
+    expect(standing.rows[0]).toMatchObject({ name: STANDING_JOB_SAMPLE, others: "0", source_ok: true });
+    expect(Number(standing.rows[0].drafts)).toBeGreaterThanOrEqual(1);
+    expect(Number(standing.rows[0].drafts) + standing.rows[0].skipped).toBeGreaterThanOrEqual(2);
     // Mistake on my ticket (TM1, 20261120024720): one open report on a demo driver's ticket, in the office's review.
     const mistakes = await q<{ n: string }>("select count(*) n from public.ticket_mistake_reports where company_id = $1 and status = 'open'", [w.company]);
     expect(Number(mistakes.rows[0].n)).toBe(1);
+    // Pit tickets (PT1, 20261120025500): one sample pit file at the demo's main pickup with every case the Pit tickets
+    // page shows: matches by number, a difference for ticket review, a suggestion, hauled but not ticketed, not ours.
+    const pit = await q<{ state: string; n: string }>("select state, count(*) n from private.pit_ticket_states($1, null, null, null, null) group by state", [w.company]);
+    const pitStates = Object.fromEntries(pit.rows.map((r) => [r.state, Number(r.n)]));
+    expect(pitStates).toMatchObject({ difference: 1, suggested: 1, not_ours: 1 });
+    expect(pitStates.matched).toBeGreaterThanOrEqual(1);
+    expect(pitStates.not_ticketed).toBeGreaterThanOrEqual(1);
+    expect((await q<{ n: string }>("select count(*) n from public.pit_ticket_uploads where company_id = $1 and is_sample", [w.company])).rows[0].n).toBe("1");
     // PO on acceptance (BL1): a sent quote without a PO for a customer marked PO required, when the demo has one.
     const poCustomers = Number((await q<{ n: string }>("select count(*) n from public.customers where company_id = $1 and po_required and active", [w.company])).rows[0].n);
     const poQuotes = await q<{ customer_po: string; status: string }>(
@@ -457,6 +490,13 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(Number(fuel.rows[0].sheets)).toBeGreaterThan(20);
     expect(Number(fuel.rows[0].states)).toBe(2);
     expect(Number(fuel.rows[0].buys)).toBeGreaterThan(5);
+    // Costs, markup and profit (FIN1, 20261120025420): a company default markup, an entered fuel price, typed miles per
+    // gallon for every own truck but one, and material costs when the demo sells priced materials.
+    const costs = await costSamples(w.company);
+    expect(costs.defaults).toBe(1);
+    expect(costs.fuel).toBe(1);
+    expect(costs.mpg).toBe(Math.max(0, costs.trucks - 1));
+    expect(costs.materialCosts > 0).toBe(costs.pricedMaterials > 0);
     // Inspections (B132): pre-trips on past weekdays, none today, one minor defect with its inspection work order.
     const insp = await q<{ n: string; today: string; defects: string; wo: string }>(
       `select count(*) n, count(*) filter (where inspected_on = (now() at time zone coalesce((select timezone from public.company_settings where company_id = $1), 'America/Chicago'))::date) today,
@@ -564,6 +604,9 @@ describe.skipIf(!available)("demo feature samples", () => {
     await ensureFeatureSamples(as(w.owner), todayIn(TZ));
     expect(await sampleReports()).toHaveLength(4); // and no second set of driver reports
     expect((await samplePhotos()).map((p) => p.path).sort()).toEqual(photos.map((p) => p.path).sort()); // no second photo
+    const costsBefore = await costSamples(w.company);
+    await ensureFeatureSamples(as(w.owner), todayIn(TZ));
+    expect(await costSamples(w.company)).toEqual(costsBefore); // FIN1 cost samples: added once
     const partCostAgain = await q<{ n: string }>("select count(*) n from public.work_order_costs where company_id = $1 and kind = 'part'", [w.company]);
     expect(Number(partCostAgain.rows[0].n)).toBe(1);
     const onceEach = await q<{ price: string; drafts: string; limits: string }>(
@@ -728,6 +771,11 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(after.employees).toBe(before.employees); // no second People record for any driver
     expect(Number((await q<{ n: string }>("select count(*) n from public.dispatch_assignments a join public.order_loads l on l.id = a.load_id join public.drivers d on d.id = a.driver_id where a.company_id = $1 and a.status = 'active' and d.user_id is not null and l.load_date < (now() at time zone $2)::date and not exists (select 1 from public.delivery_tickets t where t.load_id = l.id)", [w.company, TZ])).rows[0].n)).toBe(1);
     expect({ ...after, loads: 0 }).toMatchObject({ workOrders: before.workOrders, quotes: before.quotes, workspaces: before.workspaces, timeOff: before.timeOff });
+    // Standing jobs (RO1): Refresh keeps the one pattern and never prepares a day twice.
+    const standing = await q<{ jobs: string; days: string; drafts: string }>(
+      "select (select count(*) from public.standing_jobs where company_id = $1) jobs, (select count(distinct (standing_job_id, standing_job_date)) from public.orders where company_id = $1 and standing_job_id is not null) days, (select count(*) from public.orders where company_id = $1 and standing_job_id is not null) drafts", [w.company]);
+    expect(standing.rows[0].jobs).toBe("1");
+    expect(standing.rows[0].drafts).toBe(standing.rows[0].days);
     expect(r1.added).toBeGreaterThanOrEqual(0);
   }, 240_000);
 
@@ -878,5 +926,10 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect((await as(w.realOwner).rpc("demo_ticket_photo_begin", { p_ticket: realTicket, p_mime: "image/jpeg", p_size: 100, p_sha256: "a".repeat(64) })).error?.code).toBe("42501");
     expect((await as(w.realOwner).rpc("demo_ticket_photo_attach", { p_attachment: randomUUID() })).error?.code).toBe("42501");
     expect(await photoCount()).toBe(photosBefore);
+    // Pit ticket samples (PT1): refused for a real company, which gets no pit file.
+    const pits = async () => Number((await q<{ n: string }>("select count(*) n from public.pit_ticket_uploads where company_id = $1", [TOP_LINE])).rows[0].n);
+    const pitsBefore = await pits();
+    expect((await as(w.realOwner).rpc("demo_pit_ticket_samples")).error?.code).toBe("42501");
+    expect(await pits()).toBe(pitsBefore);
   }, 60_000);
 });

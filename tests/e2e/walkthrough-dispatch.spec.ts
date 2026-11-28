@@ -43,6 +43,8 @@ test.beforeAll(async () => {
     if (mErr) throw new Error(`membership ${u.email}: ${mErr.message}`);
     if (who === "dispatcher") continue;
     const { data: factors } = await admin.auth.admin.mfa.listFactors({ userId: id });
+    // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+    await admin.rpc("mfa_service_permit", { p_user: id });
     for (const f of factors?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: id });
     const client = createClient(url, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
     const { error: inErr } = await client.auth.signInWithPassword({ email: u.email, password: PASSWORD });

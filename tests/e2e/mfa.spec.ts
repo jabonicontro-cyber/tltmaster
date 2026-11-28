@@ -38,6 +38,8 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await sql("update public.company_memberships set active = false where user_id = $1", [userId]);
   const { data } = await admin().auth.admin.mfa.listFactors({ userId });
+  // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+  await admin().rpc("mfa_service_permit", { p_user: userId });
   for (const f of data?.factors ?? []) await admin().auth.admin.mfa.deleteFactor({ id: f.id, userId });
 });
 
@@ -175,6 +177,8 @@ test("an office person is asked to set up two-step verification at first sign-in
   } finally {
     await sql("update public.company_memberships set active = false where user_id = $1", [office.id]);
     const { data } = await admin().auth.admin.mfa.listFactors({ userId: office.id });
+    // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+    await admin().rpc("mfa_service_permit", { p_user: office.id });
     for (const f of data?.factors ?? []) await admin().auth.admin.mfa.deleteFactor({ id: f.id, userId: office.id });
   }
 });
@@ -202,6 +206,8 @@ test("an owner of a demo company only signs in without an authenticator; money a
   } finally {
     await sql("update public.company_memberships set active = false where user_id = $1", [owner.id]);
     const { data } = await admin().auth.admin.mfa.listFactors({ userId: owner.id });
+    // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+    await admin().rpc("mfa_service_permit", { p_user: owner.id });
     for (const f of data?.factors ?? []) await admin().auth.admin.mfa.deleteFactor({ id: f.id, userId: owner.id });
   }
 });

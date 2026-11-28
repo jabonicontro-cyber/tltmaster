@@ -22,6 +22,10 @@ export interface PriceCheckLine {
   unit_rate_cents: number | null;
   percent_bp: number | null;
   price_entered_by?: string | null;
+  /** "override": a rate copied from an earlier order that differs from today's price list (RO1, 20261120025100). */
+  price_source?: string;
+  /** Today's price-list rate when the line was saved. */
+  catalog_rate_cents?: number | null;
 }
 
 /** A typed price waits for a person with pricing or billing rights. */
@@ -35,10 +39,13 @@ export function typedPriceLines(lines: PriceCheckLine[]): string[] {
     .filter((l) => l.price_entered_by)
     .sort((a, b) => a.line_no - b.line_no)
     .map((l) => {
+      const unit = (l.unit_code || l.unit_label || "unit").toLowerCase();
       const price = l.calc_method === "per_unit"
-        ? `${formatCents(l.unit_rate_cents ?? 0)} per ${(l.unit_code || l.unit_label || "unit").toLowerCase()}`
+        ? `${formatCents(l.unit_rate_cents ?? 0)} per ${unit}`
         : `${formatBp(l.percent_bp ?? 0)} of the subtotal`;
-      return `Line ${l.line_no}, ${l.description}: ${price}`;
+      // A copied rate (Repeat this order, RO1) says what today's price list has.
+      const list = l.price_source === "override" && l.calc_method === "per_unit" && l.catalog_rate_cents != null ? ` (price list now ${formatCents(l.catalog_rate_cents)} per ${unit})` : "";
+      return `Line ${l.line_no}, ${l.description}: ${price}${list}`;
     });
 }
 

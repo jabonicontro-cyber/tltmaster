@@ -21,6 +21,7 @@ export const EXCEPTION_KINDS = [
   "equipment_out_of_service",
   "delay_report",
   "equipment_report",
+  "pit_not_ticketed",
 ] as const;
 export type ExceptionKind = (typeof EXCEPTION_KINDS)[number];
 
@@ -35,6 +36,7 @@ export const KIND_LABELS: Record<ExceptionKind, string> = {
   equipment_out_of_service: "Equipment out of service",
   delay_report: "Driver report: delay",
   equipment_report: "Driver report: equipment",
+  pit_not_ticketed: "Hauled but not ticketed",
 };
 
 /** Who normally handles each kind (the permission that resolves it). */
@@ -49,6 +51,7 @@ export const KIND_OWNERS: Record<ExceptionKind, string> = {
   equipment_out_of_service: "Shop / fleet",
   delay_report: "Dispatch",
   equipment_report: "Shop / fleet or dispatch",
+  pit_not_ticketed: "Office (ticket review)",
 };
 
 export const PRIORITY_LABELS: Record<number, string> = { 1: "Urgent", 2: "High", 3: "Normal" };
@@ -57,7 +60,7 @@ export const PRIORITY_LABELS: Record<number, string> = { 1: "Urgent", 2: "High",
 export const PRIORITY_RULES = [
   "Urgent: an order flagged urgent that dispatch has not acknowledged yet (or past its needed-by time), a confirmed order without a delivery date that the customer wants by tomorrow, a load today with no truck, an upcoming load (today or tomorrow) whose assignment the dispatch rules would now refuse, or a new driver report of a breakdown or a load that cannot be completed.",
   "High: an urgent order being worked on (acknowledged, evaluating, waiting or blocked), an unscheduled order requested within a week or confirmed more than two days ago, a past load that no truck ran (Dispatch assigns or cancels it), a delivered load without a ticket, a ticket flagged for review, a later assignment problem, equipment out of service with loads booked on it, or another new driver report.",
-  "Normal: an urgent order with a truck assigned and not resolved yet, any other confirmed order without a delivery date, a ticket waiting for acceptance, an order blocked from billing by unacknowledged differences, equipment out of service with nothing booked, or a driver report already acknowledged.",
+  "Normal: an urgent order with a truck assigned and not resolved yet, any other confirmed order without a delivery date, a ticket waiting for acceptance, an order blocked from billing by unacknowledged differences, equipment out of service with nothing booked, a driver report already acknowledged, or loads in a pit's ticket report that no ticket matches.",
 ];
 
 export interface ExceptionItem {
@@ -106,6 +109,7 @@ const REASONS: Record<string, string> = {
   no_delivery_date: "Confirmed, but no delivery date is set, so it is not on the dispatch board.",
   requested_date_passed: "The customer's requested date has passed.",
   requested_date_soon: "The customer asked for delivery by tomorrow or today.",
+  hauled_not_ticketed: "The pit's ticket report lists loads that no ticket matches.",
 };
 
 export function reasonText(code: string): string {
@@ -152,6 +156,10 @@ export function exceptionTitle(e: ExceptionItem): string {
       return `${String(e.details.driver_name ?? "Driver")} reported ${e.details.report_kind === "cannot_complete" ? "a load that cannot be completed" : "a delay"} on ${loadRef(e)}`;
     case "equipment_report":
       return `${String(e.details.driver_name ?? "Driver")} reported a problem with ${e.equipment_kind === "trailer" ? "trailer" : "truck"} ${e.unit_number ?? ""} (${loadRef(e)})`;
+    case "pit_not_ticketed": {
+      const n = Number(e.details.count ?? 0);
+      return `${String(e.details.location_name ?? "A pit")}: ${n} load${n === 1 ? "" : "s"} hauled but not ticketed`;
+    }
   }
 }
 
@@ -183,6 +191,11 @@ export function exceptionReasons(e: ExceptionItem): string[] {
   if ((e.kind === "delay_report" || e.kind === "equipment_report") && e.details.description) {
     out.push(`“${String(e.details.description)}”`);
   }
+  if (e.kind === "pit_not_ticketed" && e.details.oldest_date) {
+    const from = String(e.details.oldest_date);
+    const to = String(e.details.newest_date ?? from);
+    out.push(from === to ? `Loaded on ${formatDate(from)}.` : `Loaded between ${formatDate(from)} and ${formatDate(to)}.`);
+  }
   return out;
 }
 
@@ -213,6 +226,8 @@ export function exceptionAction(e: ExceptionItem, can: { ticketsEdit: boolean; d
     case "delay_report":
     case "equipment_report":
       return { label: "Open the report", href: `/field-reports/${String(e.details.report_id)}` };
+    case "pit_not_ticketed":
+      return { label: "Open the pit tickets", href: `/tickets/pit?${new URLSearchParams({ state: "not_ticketed", ...(e.details.location_id ? { pit: String(e.details.location_id) } : {}) })}` };
   }
 }
 

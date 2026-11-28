@@ -79,7 +79,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <PageHeader
         title="Orders"
         description="Work the customer has committed to, from accepted quotes or entered directly. Schedule them and track them through delivery."
-        actions={canCreate && <ButtonLink href="/orders/new" icon={<Plus className="size-4" />} data-guide="orders-new">New order</ButtonLink>}
+        actions={
+          <>
+            {/* Standing jobs (RO1): weekly orders prepared as drafts to confirm. */}
+            <ButtonLink href="/orders/standing" variant="secondary" icon={<CalendarClock className="size-4" />}>Standing jobs</ButtonLink>
+            {canCreate && <ButtonLink href="/orders/new" icon={<Plus className="size-4" />} data-guide="orders-new">New order</ButtonLink>}
+          </>
+        }
       />
       <nav aria-label="Quick filters" className="mb-5 grid grid-cols-3 gap-2 sm:gap-3 xl:grid-cols-6">
         {VIEWS.map((v, i) => {

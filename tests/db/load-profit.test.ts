@@ -1,6 +1,7 @@
 // Profit per load (B104, migration 20261120004400): revenue is the verified delivered value of accepted tickets, cost
 // comes only from the company's own rates (truck and driver per planned hour, plus a fixed amount per load); billing
-// managers set the rates, billing viewers read the report, others cannot; nothing is costed without rates.
+// managers set the rates, billing viewers read the report, others cannot; nothing is costed without rates. Since FIN1
+// (20261120025200) rates and profit need Costs and profit (costs.view / costs.manage, owners by default).
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { addDays } from "@/lib/dates";
@@ -39,12 +40,26 @@ describe("profit per load", () => {
       expect(before.has_rates).toBe(false);
       expect(before.by_truck.find((r) => r.name === unit)).toBeUndefined();
 
-      // The owner sets rates: 2 planned hours × ($65 + $32) + $15 per load.
+      // The owner sets rates: 2 planned hours × ($65 + $32) + $15 per load. Since FIN1 (20261120025410) profit also
+      // subtracts material and fuel: with neither entered the load is counted but left out of the profit, never guessed
+      // (the full calculation is tested in tests/db/costs.test.ts).
       expect((await pgError(s.query("select public.set_cost_rates(-1, 0, 0)"))).message).toMatch(/between/);
       await s.query("select public.set_cost_rates(6500, 3200, 1500)");
-      const row = (await report()).by_truck.find((r) => r.name === unit)!;
-      expect(row).toMatchObject({ loads: 1, revenue_cents: 40 * rate, cost_cents: 2 * (6500 + 3200) + 1500 });
-      expect(row.profit_cents).toBe(40 * rate - (2 * (6500 + 3200) + 1500));
+      const after = (await s.query<{ r: { has_rates: boolean; loads_without_material_cost: number; by_truck: Row[] } }>("select public.report_profit($1, $2) r", [yesterday, yesterday])).rows[0].r;
+      expect(after.has_rates).toBe(true);
+      expect(after.by_truck.find((r) => r.name === unit)).toBeUndefined();
+      expect(after.loads_without_material_cost).toBeGreaterThanOrEqual(1);
+      const costed = (await s.query<{ time_cost_cents: string; fixed_cents: string; revenue_cents: string; complete: boolean }>(
+        "select time_cost_cents, fixed_cents, revenue_cents, complete from public.profit_loads($1, $1) where order_id = $2", [yesterday, order.id])).rows[0];
+      expect(Number(costed.time_cost_cents)).toBe(2 * (6500 + 3200));
+      expect(Number(costed.fixed_cents)).toBe(1500);
+      expect(Number(costed.revenue_cents)).toBe(40 * rate);
+      expect(costed.complete).toBe(false);
+
+      // The office sees billing but not costs (owner decision 2026-11-28, FIN1): no profit, no rates.
+      await s.as(await s.createUser("office"));
+      expect((await pgError(s.query("select public.report_profit($1, $1)", [yesterday]))).message).toMatch(/permission/);
+      expect((await s.query("select * from public.company_cost_rates")).rowCount).toBe(0);
 
       // Dispatch cannot read profit or change rates.
       const dispatcher = await s.createUser("dispatcher");

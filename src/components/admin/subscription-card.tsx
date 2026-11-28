@@ -14,7 +14,7 @@ const money = (c: number | null | undefined) => (c === null || c === undefined ?
 /**
  * A customer company's subscription lifecycle for the platform team: plan and terms, onboarding fee, go-live and
  * cancellation. Every rule is enforced by the database (20261118000300); this card explains what is allowed next.
- * No payment provider is connected, so amounts are records of what was agreed or received outside Taviron.
+ * Amounts are records of what was agreed; Stripe payments (PAY1) are on the Taviron billing card.
  */
 export function SubscriptionCard({ companyId, life, plans }: { companyId: string; life: Lifecycle | null; plans: PlanVersion[] }) {
   const stage = life?.stage ?? "fee_due";
@@ -25,7 +25,7 @@ export function SubscriptionCard({ companyId, life, plans }: { companyId: string
     <Panel>
       <PanelHeader
         title="Subscription"
-        description="Plan, onboarding fee and go-live. No payment provider is connected: nothing is charged or invoiced from here."
+        description="Plan, onboarding fee and go-live: the agreement as recorded. Nothing is charged from this card; payments through Stripe are in Taviron billing below."
         actions={<Badge tone={life ? STAGE_TONES[stage] : "gray"}>{life ? STAGE_LABELS[stage] : "Not set up"}</Badge>}
       />
       <PanelBody className="space-y-5 text-sm">

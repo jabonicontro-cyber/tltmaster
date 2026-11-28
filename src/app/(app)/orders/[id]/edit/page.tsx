@@ -5,7 +5,7 @@ import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { Badge, OrderStatusBadge, SampleBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { canEditOrderDetails, canEditOrderLines } from "@/lib/orders/status";
-import { can, canSeeSalesTotals, typedPriceChecked } from "@/lib/permissions";
+import { can, canSeeCosts, canSeeSalesTotals, typedPriceChecked } from "@/lib/permissions";
 import { requireAnyPagePermission } from "@/server/auth";
 import { getCustomerQuoteContext } from "@/server/data/customers";
 import { getOrderDetail } from "@/server/data/orders";
@@ -65,6 +65,9 @@ export default async function EditOrderPage({ params }: { params: Promise<{ id: 
           canOverride={can(access, "pricing.override")}
           taxLocked={!can(access, "orders.edit")}
           showTotals={canSeeSalesTotals(access)}
+          seesCosts={canSeeCosts(access)}
+          rateDate={order.order_date}
+          pickupLocationId={(order as { pickup_location_id?: string | null }).pickup_location_id ?? null}
           canSetTaxDefault={can(access, "settings.manage")}
           typedPriceChecked={typedPriceChecked(access)}
           canEditCustomers={can(access, "customers.edit")}

@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/states";
 import { addDays } from "@/lib/dates";
 import { addTrucks, baselineFrom, rateChange } from "@/lib/insights/what-if";
 import { formatCents } from "@/lib/money";
-import { can } from "@/lib/permissions";
+import { can, canSeeCosts } from "@/lib/permissions";
 import { requireAccess } from "@/server/auth";
 import { businessToday } from "@/server/data/settings";
 import { createClient } from "@/server/supabase/server";
@@ -33,7 +33,8 @@ export default async function WhatIfPage({ searchParams }: { searchParams: Promi
   const supabase = await createClient();
   const [ops, profit] = await Promise.all([
     supabase.rpc("report_operations", { p_from: from, p_to: to }).then((r) => (r.error ? null : (r.data as { fleet?: Array<{ loads: number; days_with_loads: number }> }))),
-    supabase.rpc("report_profit", { p_from: from, p_to: to }).then((r) => (r.error ? null : (r.data as { loads_costed: number; revenue_cents: number; cost_cents: number; has_rates: boolean; by_customer: Array<{ name: string; revenue_cents: number; loads: number }> }))),
+    // Profit (cost per load) only with Costs and profit (FIN1); without it the planner shows loads and revenue only.
+    !canSeeCosts(access) ? Promise.resolve(null) : supabase.rpc("report_profit", { p_from: from, p_to: to }).then((r) => (r.error ? null : (r.data as { loads_costed: number; revenue_cents: number; cost_cents: number; has_rates: boolean; by_customer: Array<{ name: string; revenue_cents: number; loads: number }> }))),
   ]);
   const base = baselineFrom(ops?.fleet ?? [], profit, DAYS);
   const t = addTrucks(base, trucks);

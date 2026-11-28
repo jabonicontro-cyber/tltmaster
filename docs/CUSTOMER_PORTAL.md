@@ -76,6 +76,53 @@ up an authenticator is asked for it at every sign-in. Recovery codes (10, shown 
 regenerated) remove a lost authenticator so a new one can be set up; a password reset never does. Five wrong codes in
 15 minutes lock recovery for 15 minutes. Events are listed on My profile → Security.
 
+**Two-step reset (MFA2, owner decisions 2026-11-28; migration `20261120025900`, rollback in `supabase/rollbacks/`):**
+
+- **Move to a new phone (My profile → Security).** The person enters their password and a code from the current phone
+  (checked in this session) or an unused recovery code, scans a new QR code (or types the key) on the new phone and
+  enters its code. Only after the new authenticator is verified are the old ones removed (Auth admin API), so the
+  account is never without a verified factor, including when two-step is required. A move "ticket"
+  (`private.mfa_move_tickets`, 15 minutes) ties the new factor to the fresh proof; `public.mfa_move_begin` checks it
+  again (password sign-in in the last 5 minutes and a code in this session's token or a recovery code used in the last
+  5 minutes). Wrong passwords or codes count towards the same limit (5 per 15 minutes, `mfa.move_failed`). Recovery
+  codes stay valid; the screen then offers to make new ones. Recorded as `mfa.move_started` and `mfa.moved`.
+- **Owners reset employees (a person's page, People → person → Taviron sign-in).** For someone who lost their phone
+  and their recovery codes. The owner confirms with their own password and a fresh authenticator code
+  (`confirmPasswordAndCode`, and `private.require_fresh_reauth` in the database, in an aal2 session). The database
+  (`public.mfa_reset_member_begin`, `private.mfa_reset_refusal`) refuses: the owner's own account, another owner, any
+  Taviron team member, anyone not in this company, and anyone who also belongs to another company (their sign-in is
+  shared; Taviron handles those). At most 10 resets per company per hour. Never in a role preview (app). During a
+  Taviron support visit the button sends a request (kind `signin.mfa_reset`); the owner approves it in Settings →
+  Taviron support with their own password and code, and the approval replays the reset as the owner.
+- **Taviron resets owners (console → company → Owners' two-step verification).** Admin level only (Support is refused
+  by `private.require_platform_admin`), after an identity check written as a required note, with the Admin's password
+  and code. Never the Admin's own account or a team member. Recorded in the platform log (with the note) and the
+  company's history.
+- **What a reset does:** removes the person's factors (Auth admin API), then `public.mfa_reset_finish` ends their
+  sessions (rows in `auth.sessions`, so refresh tokens stop; an access token already issued lasts until it expires,
+  within an hour), removes their lost recovery codes (new ones are made at the next setup), records `mfa.reset` for
+  them and leaves an in-app notice. An email goes through the app email sender only where email is configured and the
+  sign-in has a real address; never from a demo; otherwise it is recorded as not sent (`private.mfa_resets.email_status`).
+  At the next sign-in the required-MFA flow asks them to set it up again (company rule or money access; the database
+  withholds the company until then) and `/mfa` says why. Audited: who did it and to whom (`security.mfa_reset`).
+- **Demos:** the owner sees the button; only demo-only sign-ins can be reset (the database refuses a login that also
+  belongs to a real company), and nothing is emailed. A demo owner without their own authenticator is told to set one up
+  first.
+- **Factors changed outside Taviron (security review 2026-11-28):** someone holding a verified session could use
+  Supabase Auth's own API to add an authenticator and remove the person's. (a) A trigger on `auth.mfa_factors`
+  (`private.mfa_factor_delete_guard`) refuses removing a verified factor unless a flow covers it: a started reset, an
+  open move whose new factor is verified, a recovery code used in the last 5 minutes, a 2-minute permit
+  (`public.mfa_remove_permit`, taken by Turn Off after the password in this session; `public.mfa_service_permit` for
+  the service role: operators' scripts and the local test setup), or the account being deleted. It is created inside
+  an `insufficient_privilege` handler: **whether hosted Supabase allows a trigger on `auth.mfa_factors` is not
+  verified**; where it does not, the migration still applies and only (b) protects. (b) Taviron records the verified
+  factors its flows leave (`private.mfa_known_factors`); `mfa_policy` (already called on every page) reports
+  `factors_changed` when they differ and no flow covers it, and only then the app calls `public.mfa_factor_change_ack`:
+  a `mfa.changed_outside` security event, a critical in-app notice and an email where app email is configured (never
+  from a demo).
+- **Not verified:** that the hosted database lets the function delete `auth.sessions` rows; where it may not, the reset
+  still completes and says the person stays signed in on open devices until that sign-in expires.
+
 **Owner, before applying `000900`:** confirm TOTP is enabled in Supabase (Authentication → Multi-Factor; on by
 default) and set up your own authenticator on the deployed app (My profile → Security). Emergency switch for the
 database owner only (SQL editor): `private.platform_settings` key `platform_mfa_enforced` = `'false'`.

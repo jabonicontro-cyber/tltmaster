@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { QuoteStatusBadge, SampleBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
-import { can, canSeeSalesTotals } from "@/lib/permissions";
+import { can, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
 import { getQuoteDetail } from "@/server/data/quotes";
 import { editorStateFromVersion, loadCustomerContextFor, loadEditorReferenceData } from "@/server/quotes/editor-data";
@@ -49,6 +49,9 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
         validityDays={ref.settings.quote_validity_days}
         canOverride={can(access, "pricing.override")}
         showTotals={canSeeSalesTotals(access)}
+        seesCosts={canSeeCosts(access)}
+        // A revision copies the earlier version's rates: they date from the first version (FIN1 cost-increase warning).
+        rateDate={detail.versions.reduce((d, v) => (v.quote_date < d ? v.quote_date : d), current.quote_date)}
         canSetTaxDefault={can(access, "settings.manage")}
         canEditCustomers={can(access, "customers.edit")}
         priceLists={ref.priceLists}

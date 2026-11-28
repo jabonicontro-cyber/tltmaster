@@ -15,6 +15,12 @@ export interface ProfitReport {
   loads_without_price: number;
   loads_with_unpriced_tickets: number;
   loads_without_hours: number;
+  /** FIN1 (20261120025410); absent before that update. */
+  loads_without_material_cost?: number;
+  loads_without_fuel?: number;
+  loads_hired?: number;
+  material_cost_cents?: number;
+  fuel_cents?: number;
   revenue_cents: number;
   cost_cents: number;
   hours: number;
@@ -50,7 +56,8 @@ function Rows({ rows, label, hours = false }: { rows: ProfitRow[]; label: string
 }
 
 /**
- * Profit per load (B104): verified revenue minus the company's own cost rates applied to each load's planned hours.
+ * Profit per load (B104, FIN1): verified revenue minus material cost, the company's cost rates on each load's planned hours,
+ * the fixed cost per load and fuel.
  * Estimates are labelled; loads that cannot be priced or timed are counted and left out, never guessed.
  */
 export function ProfitSection({ data, canEditRates }: { data: ProfitReport; canEditRates: boolean }) {
@@ -58,7 +65,7 @@ export function ProfitSection({ data, canEditRates }: { data: ProfitReport; canE
     return (
       <Notice title="Profit per load needs your cost rates">
         Add your truck and driver cost per hour and any fixed cost per load in{" "}
-        {canEditRates ? <Link href="/settings?tab=costs" className="font-semibold underline">Settings → Cost rates</Link> : "Settings → Cost rates (someone who manages billing)"}
+        {canEditRates ? <Link href="/settings?tab=costs" className="font-semibold underline">Settings → Cost rates</Link> : "Settings → Cost rates (an owner)"}
         . Until then only verified revenue is shown; nothing is guessed.
       </Notice>
     );
@@ -67,7 +74,10 @@ export function ProfitSection({ data, canEditRates }: { data: ProfitReport; canE
   const left = [
     data.loads_without_price ? `${data.loads_without_price} without a priced ticket` : "",
     data.loads_without_hours ? `${data.loads_without_hours} without planned hours` : "",
-  ].filter(Boolean).join(" and ");
+    data.loads_without_material_cost ? `${data.loads_without_material_cost} without a material cost` : "",
+    data.loads_without_fuel ? `${data.loads_without_fuel} with fuel cost not known` : "",
+    data.loads_hired ? `${data.loads_hired} on hired trucks` : "",
+  ].filter(Boolean).join(", ");
   return (
     <section aria-label="Profit" className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -84,10 +94,11 @@ export function ProfitSection({ data, canEditRates }: { data: ProfitReport; canE
           <span className="text-muted">of costed revenue</span>
         </StatTile>
       </div>
-      {left && <p className="px-1 text-sm text-muted">Left out of profit: {left}.</p>}
+      {left && <p className="px-1 text-sm text-muted">Left out of profit (incomplete, never guessed): {left}.</p>}
+      <p className="px-1 text-sm"><Link href="/reports/profit" className="font-semibold text-brand-fg underline-offset-2 hover:underline">Open profit per load</Link><span className="text-muted">: every load with material, time, fuel and margin, by customer, material, truck, driver or week.</span></p>
       {data.by_customer.length > 0 && (
         <Card>
-          <CardHeader title="Profit by customer" description="Estimated: planned hours × your cost rates, plus the fixed cost per load. Lowest margins are worth a look at the rate." />
+          <CardHeader title="Profit by customer" description="Revenue minus material cost, planned hours × your cost rates, the fixed cost per load and fuel. Lowest margins are worth a look at the rate." />
           <Rows rows={data.by_customer} label="Profit by customer" />
         </Card>
       )}
@@ -97,7 +108,7 @@ export function ProfitSection({ data, canEditRates }: { data: ProfitReport; canE
           <Rows rows={data.by_truck} label="Profit by truck" hours />
         </Card>
       )}
-      <Card><CardBody><p className="text-xs text-muted">Revenue is verified delivered value (accepted tickets × the approved rate, before percentage charges, discounts and tax). Cost uses the same rates for every truck and driver; actual fuel, pay and repair costs are not read.</p></CardBody></Card>
+      <Card><CardBody><p className="text-xs text-muted">Revenue is verified delivered value (accepted tickets × the approved rate, before percentage charges, discounts and tax). Material cost is your entered cost on the delivery day; truck and driver time uses the same rates for every truck and driver; fuel is estimated from miles, your fuel price and each truck&apos;s miles per gallon. Actual pay and repair costs are not read.</p></CardBody></Card>
     </section>
   );
 }

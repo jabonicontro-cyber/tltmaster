@@ -28,6 +28,9 @@ import { SignInManager } from "@/components/accounts/sign-in-manager";
 import { isUsernameEmail } from "@/lib/usernames";
 import { PhoneSignInQr } from "@/components/accounts/phone-sign-in-qr";
 import { driverQrAccess } from "@/server/people/driver-qr";
+import { ResetTwoStep } from "@/components/security/reset-two-step";
+import { resetCheck } from "@/server/mfa-reset";
+import { mfaState } from "@/server/mfa";
 
 export const metadata = { title: "Person" };
 
@@ -69,6 +72,9 @@ export default async function EmployeePage({ params, searchParams }: { params: P
     ? await driverQrAccess(access, { demo: Boolean(access.isDemo), driverActive: driver.active, userId: e.user_id, accountRole: role, accountActive: member?.active })
     : { mode: null, passkeys: null };
   const demoOff = Boolean(access.isDemo) && manageUsers && can(access, "employees.edit");
+  // Reset two-step verification (MFA2): owners only, never in a role preview; the database decides who can be reset.
+  const showReset = access.role === "owner" && !access.preview && Boolean(e.user_id) && Boolean(member) && e.user_id !== access.userId;
+  const [twoStep, myMfa] = showReset ? await Promise.all([resetCheck(e.user_id!), mfaState()]) : [null, null];
 
   return (
     <>
@@ -191,6 +197,11 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <p className="flex items-center gap-1.5 text-muted"><Lock className="size-4" aria-hidden /> Role and access are changed by someone who manages users.</p>
                 )}
                 {canLink && <EmployeeLoginLink employeeId={e.id} linked candidates={[]} />}
+                {showReset && (
+                  <div className="border-t border-line pt-3">
+                    <ResetTwoStep userId={e.user_id!} personName={e.full_name} check={twoStep} ownerReady={myMfa?.aal === "aal2" && myMfa.enrolled} supportVisit={Boolean(access.support)} demo={Boolean(access.isDemo)} />
+                  </div>
+                )}
               </>
             )}
             {driver && qr.mode && (

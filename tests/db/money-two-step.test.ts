@@ -3,6 +3,7 @@
 // memberships of demo companies never count; and QuickBooks (20261120018100) cannot be connected, changed or
 // disconnected during a Taviron support visit, cannot be repointed without signing in to Intuit, and is in the history.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { MONEY_MFA_REASON, MONEY_PERMISSIONS } from "@/lib/mfa-policy";
 import { handedOff } from "./fixtures";
@@ -39,6 +40,28 @@ async function staff(s: Session) {
   await s.query("update private.platform_admins set level = 'support' where user_id = $1", [id]);
   return id;
 }
+
+describe("financial bundle hooks (20261120026000)", () => {
+  it("lists FIN1's and PAY1's money permissions, gives pit prices to costs.view, and rolls back and applies again", async () => {
+    await withSession(async (s) => {
+      await s.asAdmin();
+      const file = (p: string) => readFileSync(p, "utf8").replace(/^\s*(begin|commit);\s*$/gm, "");
+      const list = async () => (await s.query<{ p: string[] }>("select private.money_permissions() p")).rows[0].p;
+      const pitRule = async () => (await s.query<{ d: string }>("select pg_get_functiondef('private.pit_costs_ok()'::regprocedure) d")).rows[0].d;
+      expect(await list()).toEqual(expect.arrayContaining(["costs.view", "costs.manage", "taviron_billing.manage"]));
+      expect(await pitRule()).toContain("has_permission('costs.view')");
+      // costs.* stays money by prefix (FIN1) whichever list is in force.
+      expect((await s.query<{ r: boolean }>("select private.is_money_permission('costs.anything_new') r")).rows[0].r).toBe(true);
+      await s.query(file("supabase/rollbacks/20261120026000_fin_bundle_hooks.down.sql"));
+      expect(await list()).not.toContain("costs.view");
+      expect(await pitRule()).toContain("has_permission('billing.view')");
+      expect((await s.query<{ r: boolean }>("select private.is_money_permission('costs.view') r")).rows[0].r).toBe(true);
+      await s.query(file("supabase/migrations/20261120026000_fin_bundle_hooks.sql"));
+      expect([...(await list())].sort()).toEqual([...MONEY_PERMISSIONS].sort());
+      expect(await pitRule()).toContain("has_permission('costs.view')");
+    });
+  });
+});
 
 describe("money access needs two-step verification", () => {
   it("the database list matches the app's and names real permissions", async () => {

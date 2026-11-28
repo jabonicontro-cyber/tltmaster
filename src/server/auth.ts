@@ -9,16 +9,18 @@ import { missingPermissionText } from "@/lib/permission-words";
 import { PREVIEW_COOKIE, applyPreview, parsePreviewRole } from "@/lib/platform/preview";
 import { isPlatformAdmin, platformStaffLevel } from "@/server/platform";
 import { myPortals } from "@/server/portal";
-import { MfaRequiredError, mfaBlock, mfaBlocks } from "@/server/mfa";
+import { MfaRequiredError, mfaBlock, mfaBlocks, mfaState } from "@/server/mfa";
 import { setupRequired } from "@/server/setup";
+import { READ_ONLY_MESSAGE, readOnlyAllows } from "@/lib/payments/rules";
+import { getBillingNotice } from "@/server/payments/notice";
 
 /** The signed-in user's access, loaded once per request from the database. */
 export const getAccess = cache(async (): Promise<Access | null> => {
   const supabase = await createClient();
-  const { data: claims } = await supabase.auth.getClaims();
+  // Both checks run on every request and both must pass; they are only sent together (one round trip instead of two).
+  // The database checks the session token itself for my_access, and nothing is returned unless getClaims verified it.
+  const [{ data: claims }, { data, error }] = await Promise.all([supabase.auth.getClaims(), supabase.rpc("my_access")]);
   if (!claims?.claims?.sub) return null;
-
-  const { data, error } = await supabase.rpc("my_access");
   if (error || !data) return null;
 
   const row = data as {
@@ -33,6 +35,8 @@ export const getAccess = cache(async (): Promise<Access | null> => {
     support?: { ends_at: string } | null;
     support_inside?: boolean;
     support_requests?: number;
+    /** Not returned by my_access yet: when a later database update adds it, the separate lookup below is skipped. */
+    is_demo?: boolean;
   };
   const access: Access = {
     userId: row.user_id,
@@ -52,8 +56,11 @@ export const getAccess = cache(async (): Promise<Access | null> => {
   if (!row.company_id) return access;
 
   // Demo company? (A missing column — database not yet migrated — means no.)
-  const { data: company } = await supabase.from("companies").select("is_demo").eq("id", row.company_id).maybeSingle();
-  access.isDemo = Boolean((company as { is_demo?: boolean } | null)?.is_demo);
+  if (typeof row.is_demo === "boolean") access.isDemo = row.is_demo;
+  else {
+    const { data: company } = await supabase.from("companies").select("is_demo").eq("id", row.company_id).maybeSingle();
+    access.isDemo = Boolean((company as { is_demo?: boolean } | null)?.is_demo);
+  }
   if (!access.isDemo) return access;
 
   // Role preview: only in a demo company, and only ever narrowing.
@@ -77,6 +84,8 @@ export async function requireSignedIn(): Promise<Access> {
 
 /** For pages: redirect to sign-in when signed out, to the no-access page when the account has no role. */
 export async function requireAccess(): Promise<Access> {
+  // Start the two-step check (cached for this request) while access loads: the same check below, one round trip sooner.
+  void mfaState().catch(() => undefined);
   const access = await getAccess();
   if (!access) redirect("/login");
   if (!access.active || !access.role || !access.companyId) {
@@ -123,14 +132,37 @@ export class PermissionError extends Error {
   }
 }
 
+/**
+ * The company is read-only because a Taviron bill is overdue (PAY1 decision 2, 20261120025710). A PermissionError, so
+ * every action's guard() shows its message instead of "something went wrong". The database refuses the same writes.
+ */
+export class BillingReadOnlyError extends PermissionError {
+  constructor(permission: Permission) {
+    super(permission);
+    this.message = READ_ONLY_MESSAGE;
+    this.name = "BillingReadOnlyError";
+  }
+}
+
+/**
+ * Read-only (overdue Taviron bill): only reading, the drivers' day and the owner's own billing run; everything else is
+ * refused before it starts. `readOnlyOk` is for the few actions that must always work (turning a person's access off).
+ */
+async function assertWritable(access: Access, asserted: Permission[], readOnlyOk?: boolean): Promise<void> {
+  if (readOnlyOk) return;
+  const notice = await getBillingNotice();
+  if (notice?.readOnly && !readOnlyAllows(asserted, access.permissions)) throw new BillingReadOnlyError(asserted[0]);
+}
+
 /** For server actions and route handlers: throws PermissionError. */
-export async function assertPermission(permission: Permission): Promise<Access> {
+export async function assertPermission(permission: Permission, opts: { readOnlyOk?: boolean } = {}): Promise<Access> {
   const access = await getAccess();
   if (!access || !access.active || !access.companyId || !can(access, permission)) {
     throw new PermissionError(permission);
   }
   const blocked = await mfaBlock();
   if (blocked) throw new MfaRequiredError(blocked);
+  await assertWritable(access, [permission], opts.readOnlyOk);
   return access;
 }
 
@@ -142,5 +174,6 @@ export async function assertAnyPermission(...permissions: [Permission, ...Permis
   }
   const blocked = await mfaBlock();
   if (blocked) throw new MfaRequiredError(blocked);
+  await assertWritable(access, permissions);
   return access;
 }

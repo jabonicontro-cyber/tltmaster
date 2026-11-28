@@ -6,9 +6,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyReference } from "@/components/ui/copy-reference";
-import { FormError } from "@/components/ui/form";
+import { Field, FormError, Input } from "@/components/ui/form";
 import { useFormAction } from "@/components/ui/use-form-action";
 import { formatDateTime } from "@/lib/dates";
+import { REAUTH_KINDS } from "@/lib/support-requests";
 import { approveSupportRequest, declineSupportRequest, withdrawSupportRequest } from "@/app/(app)/settings/support-actions";
 
 export interface SupportRequestRow {
@@ -37,7 +38,7 @@ const STATUS: Record<SupportRequestRow["status"], { label: string; tone: "gray" 
   expired: { label: "Expired", tone: "gray" },
 };
 
-type Field = { label: string; value: string; secret?: boolean };
+type HandoffField = { label: string; value: string; secret?: boolean };
 
 /**
  * Changes Taviron support asked for (SA2). While inside a company, staff cannot change who can sign in or what they may
@@ -45,7 +46,7 @@ type Field = { label: string; value: string; secret?: boolean };
  */
 export function SupportRequests({ requests, canDecide, timezone }: { requests: SupportRequestRow[]; canDecide: boolean; timezone: string }) {
   const router = useRouter();
-  const [handoff, setHandoff] = useState<{ summary: string; fields: Field[] } | null>(null);
+  const [handoff, setHandoff] = useState<{ summary: string; fields: HandoffField[] } | null>(null);
   const waiting = requests.filter((r) => r.status === "pending");
   const past = requests.filter((r) => r.status !== "pending").slice(0, 15);
 
@@ -115,7 +116,7 @@ export function SupportRequests({ requests, canDecide, timezone }: { requests: S
 }
 
 function WaitingRequest({ r, canDecide, timezone, onApproved }: {
-  r: SupportRequestRow; canDecide: boolean; timezone: string; onApproved: (summary: string, fields: Field[]) => void;
+  r: SupportRequestRow; canDecide: boolean; timezone: string; onApproved: (summary: string, fields: HandoffField[]) => void;
 }) {
   const router = useRouter();
   // A refused approval is recorded and the request moves to "Earlier requests" (with the reason), so say it here too.
@@ -149,8 +150,20 @@ function WaitingRequest({ r, canDecide, timezone, onApproved }: {
       <div className="mt-3 flex flex-wrap gap-2">
         {canDecide && (
           <>
-            <form onSubmit={approve.onSubmit}>
+            <form onSubmit={approve.onSubmit} className={REAUTH_KINDS.has(r.kind) ? "w-full space-y-2" : undefined}>
               <input type="hidden" name="request" value={r.id} />
+              {REAUTH_KINDS.has(r.kind) && (
+                // Resetting someone's two-step verification (MFA2): the approving owner confirms with their own
+                // password and authenticator code, as on the person's page.
+                <div className="flex flex-wrap items-end gap-2" data-testid="approve-reauth">
+                  <Field label="Your password" htmlFor={`approve-password-${r.id}`} error={approve.fieldError("password")}>
+                    <Input id={`approve-password-${r.id}`} name="password" type="password" autoComplete="current-password" required />
+                  </Field>
+                  <Field label="6-digit code from your authenticator app" htmlFor={`approve-code-${r.id}`} error={approve.fieldError("code")}>
+                    <Input id={`approve-code-${r.id}`} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required className="tabular tracking-[0.3em]" />
+                  </Field>
+                </div>
+              )}
               <Button type="submit" size="sm" loading={approve.pending} disabled={busy}>Approve and make the change</Button>
             </form>
             <form onSubmit={decline.onSubmit}>

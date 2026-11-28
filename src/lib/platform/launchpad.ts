@@ -124,6 +124,7 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   "hired_trucks.entitlement": "Hired trucks switched on or off",
   "company.modules_preset": "Starting setup chosen (what the company uses)",
   owner_invited: "Owner invited",
+  mfa_reset: "Owner's two-step verification reset",
   owner_invite_withdrawn: "Owner invitation withdrawn",
   owner_joined: "Owner accepted the invitation",
   // Imports and onboarding
@@ -139,6 +140,15 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   lifecycle_terms_set: "Subscription terms set",
   starter_menu_defaults: "Starter plan: menu starts with the essentials",
   onboarding_fee_paid: "Onboarding fee recorded as received",
+  // Taviron billing (PAY1, 20261120025700).
+  billing_agreement_signed: "Service agreement recorded as signed",
+  billing_never_bill_on: "Marked never bill",
+  billing_never_bill_off: "Billing turned back on",
+  billing_founding_set: "Founding price set",
+  billing_founding_removed: "Founding price removed",
+  billing_upgrade_confirmed: "Owner confirmed a move to the next plan",
+  billing_duplicate_onboarding: "A second onboarding fee was paid",
+  billing_mode_live: "Stripe test records set aside for live billing",
   onboarding_fee_waived: "Onboarding fee waived",
   go_live_scheduled: "Go-live date set",
   company_went_live: "Company went live",

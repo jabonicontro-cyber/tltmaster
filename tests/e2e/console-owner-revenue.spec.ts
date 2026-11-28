@@ -45,6 +45,8 @@ async function ensureStaff(SUPPORT: { email: string; name: string }, level: "adm
   if (gErr || !(granted as { ok: boolean }).ok) throw new Error(`grant: ${gErr?.message ?? JSON.stringify(granted)}`);
   await db((c) => c.query("update private.platform_admins set level = $2 where user_id = $1", [id, level]));
   const { data: old } = await admin.auth.admin.mfa.listFactors({ userId: id });
+  // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+  await admin.rpc("mfa_service_permit", { p_user: id });
   for (const f of old?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: id });
   const user = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error: sErr } = await user.auth.signInWithPassword({ email: SUPPORT.email, password: PASSWORD });
@@ -100,7 +102,7 @@ test("an Admin invites a company's first owner; the link works once and leads to
   await expect(page.getByText("Company created. Import its records below.")).toBeVisible({ timeout: 60_000 });
   const id = await db(async (c) => (await c.query<{ id: string }>("select id from public.companies where name = $1", [company])).rows[0].id);
   await page.goto(`/admin/companies/${id}`);
-  const panel = page.getByRole("region", { name: "Owner" });
+  const panel = page.getByRole("region", { name: "Owner", exact: true });
   await expect(panel).toContainText(`${company} has no owner yet`);
   const form = panel.getByRole("form", { name: "Invite the owner" });
   await form.getByLabel("Owner's name").fill(owner.name);
@@ -213,7 +215,7 @@ test("revenue over time: agreed monthly amounts by month, new and lost customers
     await page.goto("/admin/revenue");
     await expect(page.getByRole("heading", { name: "Revenue over time", level: 1 })).toBeVisible();
     await expect(page.getByText("Agreed, not collected").first()).toBeVisible();
-    await expect(page.getByText(/Taviron has no payment system: nothing here was charged or received/)).toBeVisible();
+    await expect(page.getByText(/These are agreements, not money received/)).toBeVisible();
     const table = page.getByRole("table", { name: "Agreed monthly revenue by month" });
     await expect(table.getByRole("row")).toHaveCount(13);
     await expect(table.getByRole("row").nth(1)).toContainText(names[2]);

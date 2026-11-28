@@ -79,7 +79,8 @@ const reasonInput = z.object({ id: z.uuid("Invalid record."), reason: z.string()
 
 export async function cancelLoad(input: z.input<typeof reasonInput>): Promise<ActionResult> {
   return guard(async () => {
-    await assertPermission("dispatch.edit");
+    // Taking a truck off work is not new work: allowed while the company is read-only for an overdue Taviron bill (PAY1).
+    await assertPermission("dispatch.edit", { readOnlyOk: true });
     const parsed = reasonInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const supabase = await createClient();
@@ -145,7 +146,8 @@ export async function assignLoad(input: z.input<typeof assignInput>): Promise<Ac
 
 export async function cancelAssignment(input: z.input<typeof reasonInput>): Promise<ActionResult> {
   return guard(async () => {
-    await assertPermission("dispatch.edit");
+    // Unassigning is not new work: allowed while read-only for an overdue Taviron bill (PAY1).
+    await assertPermission("dispatch.edit", { readOnlyOk: true });
     const parsed = reasonInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const supabase = await createClient();

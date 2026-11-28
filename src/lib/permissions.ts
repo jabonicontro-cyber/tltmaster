@@ -56,6 +56,10 @@ export const PERMISSIONS = [
   "safety.view",
   "safety.manage",
   "accounting.view",
+  "costs.view",
+  "costs.manage",
+  // Taviron's own bill (PAY1): owners only; the database refuses it for any other role.
+  "taviron_billing.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -84,10 +88,14 @@ export const MONEY_PERMISSIONS = [
   // Company settings set the default sales tax rate; user management can hand any money permission to any account.
   "settings.manage",
   "users.manage",
+  // Costs, markups, margins and profit (FIN1, owner 2026-11-28; 20261120025200).
+  "costs.view",
+  "costs.manage",
+  "taviron_billing.manage",
 ] as const;
 
 export function isMoneyPermission(permission: string): boolean {
-  return permission.startsWith("billing.") || permission.startsWith("pricing.") || (MONEY_PERMISSIONS as readonly string[]).includes(permission);
+  return permission.startsWith("billing.") || permission.startsWith("pricing.") || permission.startsWith("costs.") || (MONEY_PERMISSIONS as readonly string[]).includes(permission);
 }
 
 /** Roles given to people who work in the company (role pickers). */
@@ -154,6 +162,20 @@ export function canConfirmPrices(access: Pick<Access, "permissions"> | null | un
  */
 export function canSeeSalesTotals(access: Pick<Access, "permissions"> | null | undefined): boolean {
   return can(access, "billing.view") || can(access, "billing.manage") || can(access, "pricing.edit") || can(access, "pricing.override");
+}
+
+/**
+ * "Costs and profit" (FIN1 decision 1, owner 2026-11-28): material costs, markups, cost rates, fuel cost, margins and
+ * profit. Owners by default; an owner can grant it. The database has the same rule (private.costs_ok, 20261120025200);
+ * a demo role preview narrows it here, because the preview's permissions are the ones in `access`.
+ */
+export function canSeeCosts(access: Pick<Access, "permissions"> | null | undefined): boolean {
+  return can(access, "costs.view");
+}
+
+/** Changing costs, markups, cost rates and fuel figures: costs.manage together with costs.view, never a support visit. */
+export function canManageCosts(access: Pick<Access, "permissions" | "support"> | null | undefined): boolean {
+  return can(access, "costs.view") && can(access, "costs.manage") && !access?.support;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { AccountantAccess, type AccountantRow } from "@/components/settings/accountant-access";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Building2, BookOpenCheck, LifeBuoy, Calculator, CalendarDays, CalendarPlus, Navigation, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
+import { Building2, BookOpenCheck, LifeBuoy, Calculator, CalendarDays, CalendarPlus, Fuel, Navigation, Percent, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
 import {
   BrandingForm,
   CompanySettingsForm,
@@ -17,7 +17,8 @@ import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/dates";
-import { can, type Access, type AppRole } from "@/lib/permissions";
+import { can, canManageCosts, canSeeCosts, type Access, type AppRole } from "@/lib/permissions";
+import { CostsTab, COST_TABS, type CostTab } from "@/components/settings/costs-tab";
 import { requireAccess } from "@/server/auth";
 import { emailStatusSummary } from "@/server/email/provider";
 import { getUserNames } from "@/server/data/quotes";
@@ -30,6 +31,7 @@ import { DocumentRulesForm } from "@/components/settings/document-rules-form";
 import { CostRatesForm } from "@/components/settings/cost-rates-form";
 import { TruckHealthForm } from "@/components/settings/truck-health-form";
 import { DailySummaryForm } from "@/components/settings/daily-summary-form";
+import { StandingJobsDayForm } from "@/components/settings/standing-jobs-day-form";
 import { IndustryForm } from "@/components/settings/industry-form";
 import { AiAssistantForm } from "@/components/settings/ai-assistant-form";
 import { ModulesForm } from "@/components/settings/modules-form";
@@ -42,6 +44,9 @@ import { approvalChain } from "@/server/data/time-off";
 import { BasesPanel } from "@/components/settings/bases-panel";
 import { CompanyMfaPolicyForm } from "@/components/security/company-mfa-policy";
 import { DataExportIcon, DataExportPanel } from "@/components/settings/data-export";
+import { TavironBillingDemo, TavironBillingIcon, TavironBillingPanel } from "@/components/settings/taviron-billing";
+import { stripeConfig } from "@/server/payments/config";
+import type { BillingState } from "@/lib/payments/rules";
 import { MfaSetUp, MfaWho } from "@/components/security/mfa-who";
 import { memberMfaStatuses, moneyRoles } from "@/lib/mfa-policy";
 import { baseAllowance, baseMembers, baseSummary, listBases } from "@/server/data/bases";
@@ -89,7 +94,7 @@ const IMPORT_STATUS: Record<string, { label: string; tone: "amber" | "green" | "
 };
 
 const TAB_ICONS: Record<string, LucideIcon> = {
-  company: Building2, numbering: Hash, costs: Calculator, invoicing: Receipt, email: Mail, dispatch: Route, bases: MapPin, "time-off": CalendarDays,
+  company: Building2, numbering: Hash, costs: Calculator, "material-costs": Calculator, markups: Percent, fuel: Fuel, invoicing: Receipt, email: Mail, dispatch: Route, bases: MapPin, "time-off": CalendarDays,
   permissions: Users, accountants: BookOpenCheck, support: LifeBuoy, security: Lock, sample: Database, import: Upload, "shift-offers": CalendarPlus, gps: Navigation, audit: ScrollText,
 };
 
@@ -105,8 +110,14 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "time-off", label: "Time off", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "shift-offers", label: "Shift offers", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "gps", label: "GPS and hours", group: "Operations", visible: (a) => can(a, "settings.manage") },
-  { key: "costs", label: "Cost rates", group: "Operations", visible: (a) => can(a, "billing.view") },
+  // Costs and profit (FIN1, owner 2026-11-28): only with costs.view; changing needs costs.manage.
+  { key: "costs", label: "Cost rates", group: "Operations", visible: (a) => canSeeCosts(a) },
+  { key: "material-costs", label: "Material costs", group: "Operations", visible: (a) => canSeeCosts(a) },
+  { key: "markups", label: "Markups", group: "Operations", visible: (a) => canSeeCosts(a) },
+  { key: "fuel", label: "Fuel cost", group: "Operations", visible: (a) => canSeeCosts(a) },
   { key: "invoicing", label: "Invoicing", group: "Company", visible: (a) => can(a, "billing.view") },
+  // Your Taviron plan and billing (PAY1): the company's owners only (taviron_billing.manage), never a Taviron support visit.
+  { key: "plan", label: "Your Taviron plan", group: "Company", visible: (a) => can(a, "taviron_billing.manage") && a.role === "owner" && !a.support },
   { key: "permissions", label: "Roles and permissions", group: "Access", visible: (a) => can(a, "users.manage") },
   { key: "accountants", label: "Accountant access", group: "Access", visible: (a) => a.role === "owner" },
   { key: "support", label: "Taviron support", group: "Access", visible: (a) => a.role === "owner" },
@@ -118,12 +129,13 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "export", label: "Download your data", group: "System", visible: (a) => a.role === "owner" && !a.support },
 ];
 TAB_ICONS.export = DataExportIcon;
+TAB_ICONS.plan = TavironBillingIcon;
 const GROUPS: Group[] = ["Company", "Operations", "Access", "System"];
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string; stripe?: string }> }) {
   const say = await getSay();
   const access = await requireAccess();
-  const { tab: rawTab, saved, error: actionError } = await searchParams;
+  const { tab: rawTab, saved, error: actionError, stripe: stripeReturn } = await searchParams;
   // Sign-ins and roles live on People now (owner 2026-10-14); old links keep working.
   if (rawTab === "users") redirect("/employees?view=access");
   // My account is the profile page now (the profile menu's My profile).
@@ -157,6 +169,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <ModulesForm off={modulesOff(settings.modules_off)} canEdit={can(access, "settings.manage")} />
           </div>
         )}
+        {/* Standing jobs (RO1): shown once the database update 20261120025100 is in, while Orders is switched on. */}
+        {typeof settings.standing_jobs_weekday === "number" && !modulesOff(settings.modules_off).includes("orders") && (
+          <div className="border-t border-line" id="standing-jobs">
+            <StandingJobsDayForm weekday={settings.standing_jobs_weekday} canEdit={can(access, "settings.manage")} />
+          </div>
+        )}
         <div className="border-t border-line">
           <BrandingForm settings={settings} canEdit={can(access, "settings.manage")} companyId={access.companyId!} />
         </div>
@@ -182,13 +200,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <>
         <CardHeader
           title="Cost rates"
-          description="Your own costs, used for profit per load in Reports: each delivered load's planned hours × the truck and driver rates, plus the fixed amount per load. Profit is an estimate; a rate left empty counts as nothing, and with no rates no profit is shown."
+          description="Your own costs, used for profit per load (Reports → Profit): each delivered load's planned hours × the truck and driver rates, plus the fixed amount per load. Material and fuel are subtracted separately (Material costs, Fuel cost), so leave fuel out of the truck rate. Profit is an estimate; a rate left empty counts as nothing, and with no rates no profit is shown."
         />
         <CardBody>
-          {rates.error ? <p className="text-sm text-muted">Cost rates need a database update that has not been installed yet.</p> : <CostRatesForm rates={rates.data ?? null} canEdit={can(access, "billing.manage")} mileSupported={mileSupported} />}
+          {rates.error ? <p className="text-sm text-muted">Cost rates need a database update that has not been installed yet.</p> : <CostRatesForm rates={rates.data ?? null} canEdit={canManageCosts(access)} mileSupported={mileSupported} />}
         </CardBody>
       </>
     );
+  } else if ((COST_TABS as readonly string[]).includes(tab)) {
+    content = <CostsTab tab={tab as CostTab} access={access} today={today} timeZone={timezone} />;
   } else if (tab === "dispatch") {
     const [rules, health, wait] = await Promise.all([documentRules(), supabase.from("company_settings").select("truck_health_rules").maybeSingle(), waitTimeSettings()]);
     content = (
@@ -324,7 +344,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     ]);
     const granted: Record<string, string[]> = {};
     for (const g of grants ?? []) (granted[g.role] ??= []).push(g.permission);
-    content = <PermissionsMatrix permissions={perms ?? []} granted={granted} />;
+    // Taviron billing stays with owners (a database trigger refuses it for other roles): not offered in the editor.
+    content = <PermissionsMatrix permissions={(perms ?? []).filter((p: { code: string }) => p.code !== "taviron_billing.manage")} granted={granted} />;
   } else if (tab === "email") {
     const status = emailStatusSummary();
     // End-of-day owner summary (B97): settings, today's figures as they stand, and the last sends.
@@ -532,11 +553,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         )}
       </>
     );
+  } else if (tab === "plan") {
+    // Your Taviron plan (PAY1, 20261120025700). A demo shows a labelled sample (DEMO_TENANTS §2): demos are never billed.
+    if (access.isDemo) content = <TavironBillingDemo />;
+    else {
+      const r = await supabase.rpc("taviron_billing");
+      const err = !r.error ? null : ["PGRST202", "42883"].includes(r.error.code ?? "") ? "not_installed" as const : r.error.code === "42501" ? "refused" as const : "failed" as const;
+      content = <TavironBillingPanel state={(r.data ?? null) as BillingState | null} error={err} configured={stripeConfig().configured} saved={saved} stripeReturn={stripeReturn} timeZone={timezone} />;
+    }
   } else if (tab === "export") {
     content = <DataExportPanel demo={Boolean(access.isDemo)} />;
   } else if (tab === "audit") {
     const [{ data }, names] = await Promise.all([
-      supabase.from("audit_events").select("*").order("occurred_at", { ascending: false }).limit(200),
+      // Cost entries only with Costs and profit (FIN1): a demo role preview with the audit log but without it is narrowed here
+      // (the database already hides them from people without it; security review L2).
+      canSeeCosts(access)
+        ? supabase.from("audit_events").select("*").order("occurred_at", { ascending: false }).limit(200)
+        : supabase.from("audit_events").select("*").not("action", "like", "costs.*").not("action", "like", "cost_rates.*").order("occurred_at", { ascending: false }).limit(200),
       getUserNames(),
     ]);
     const rows = (data ?? []) as Array<{ id: string; occurred_at: string; actor_id: string | null; action: string; entity_type: string; entity_id: string | null; summary: string; details: Record<string, unknown> }>;

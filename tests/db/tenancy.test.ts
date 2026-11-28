@@ -15,6 +15,8 @@ const SERVICE_ONLY_TABLES = new Set(["accounting_connection_secrets", "telematic
 
 const TENANT_TABLES = [
   "haulers", "hauler_documents", "hauler_offers",
+  // FIN1 (20261120025300, 20261120025400): costs.view only.
+  "material_costs", "markup_entries", "fuel_price_entries", "truck_mpg_entries",
   "dispatch_bases", "base_members", "customer_activities", "crm_opportunities", "crm_opportunity_events", "customer_tasks",
   "comm_settings", "conversations", "conversation_members", "messages", "message_revisions", "conversation_events",
   "user_presence", "comm_preferences", "comm_notifications", "announcements", "announcement_revisions", "announcement_receipts",
@@ -50,10 +52,22 @@ const TENANT_TABLES = [
   "billing_entities", "billing_entity_rules",
   "accounting_connections", "accounting_connection_secrets", "accounting_customer_links", "accounting_invoice_sends",
   "ticket_mistake_reports",
+  "pit_file_layouts", "pit_ticket_uploads", "pit_tickets", "pit_ticket_prices", "pit_ticket_rejections",
+  "standing_jobs",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
+  // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
+  // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);
+  // the move functions act on the caller's own factors only; mfa_reset_refusal is internal (who may be reset).
+  "private.mfa_reset_refusal", "public.mfa_reset_member_check", "public.mfa_reset_member_begin", "public.platform_mfa_reset_targets",
+  "public.platform_mfa_reset_begin", "public.mfa_reset_finish", "public.mfa_move_begin", "public.mfa_move_finish", "public.mfa_move_complete",
+  // Factor guard and outside-change report (security review 2026-11-28): the caller's own factors only
+  // (mfa_remove_permit, mfa_factor_change_ack); mfa_service_* are service role only; the rest internal or the trigger.
+  "private.mfa_factor_change_covered", "private.mfa_factor_delete_guard", "private.mfa_verified_ids", "private.mfa_known_sync",
+  "public.mfa_remove_permit", "public.mfa_service_permit", "public.mfa_service_sync", "public.mfa_factor_change_ack",
   // Driver QR sign-in and passkeys (20261120017000, DS1): issue/status/cancel need users.manage in the caller's company
   // (require_company) and refuse demos and support visits; the driver is looked up with company_id = v_company and the
   // target must pass account_issue_allowed and signin_qr_refusal (this company's active driver username sign-in only);
@@ -80,7 +94,8 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "private.safety_incident_for_manage", "private.safety_log", "public.safety_report", "public.safety_investigate",
   "public.safety_add_witness", "public.safety_add_action", "public.safety_complete_action", "public.safety_close",
   "public.safety_photo_begin", "public.safety_photo_path", "public.my_safety_reports", "public.demo_safety_samples",
-  // Profit per load (20261120004400): set_cost_rates needs billing.manage; report_profit needs billing.view and reads
+  // Profit per load (20261120004400): set_cost_rates needs costs.manage (billing.manage before FIN1, 20261120025200);
+  // report_profit needs costs.view (billing.view before FIN1) and reads
   // only the caller's company; demo_cost_rates needs the demo owner.
   "public.set_cost_rates", "public.report_profit", "public.demo_cost_rates",
   // Parts inventory (20261120004500): stock changes need maintenance.manage on the caller's company; costs are kept
@@ -114,7 +129,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // B111 wait times (20261120005200): the load's own driver or dispatch.edit marks Arrived / Left; office corrections
   // dispatch.edit; free time settings.manage. Track only: nothing is billed.
   "public.wait_time_save_settings", "private.stop_time_writer", "private.is_my_load", "public.load_stop_mark", "public.load_stop_mark_at", "public.load_stop_set", "public.demo_wait_time_samples",
-  // B113 cost per empty mile (20261120005300): billing.manage; demo sample for demo owners only.
+  // B113 cost per empty mile (20261120005300): costs.manage since FIN1 (billing.manage before); demo sample for demo owners only.
   "public.set_empty_mile_cost", "public.demo_empty_mile_cost",
   // Priority customers (20261120005400): customers.edit; demo sample for demo owners only.
   "public.set_customer_priority", "public.demo_priority_customer",
@@ -356,6 +371,19 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.ticket_mistake_report", "public.ticket_mistake_photo_begin", "public.ticket_mistake_photo_path",
   "public.ticket_mistake_resolve", "private.ticket_mistake_corrected", "public.demo_ticket_mistake_sample",
   "private.ticket_mistake_base_ok",
+  // PT1 pit tickets (20261120025500): every public function starts with require_company() and tickets.review
+  // (pit_ticket_for_entry also tickets.edit), reads and writes only that company's pit rows and tickets (no company id
+  // argument; a pit must be one of its own active pickup locations), and the ticket of another dispatch base only as
+  // "other base" (ticket_mistake_base_ok). pit_costs_ok (the FIN1 hook) only answers has_permission for the caller;
+  // pit_unit_code reads the given company's units for the caller's own upload; pit_ticket_states, pit_ticket_brief,
+  // pit_row_json, pit_person, pit_state_of and pit_row_for_change are private, called only with the caller's company.
+  // 20261120025510 adds the pit kind to operational_exceptions_all (gated by tickets.review, the caller's company).
+  // demo_pit_ticket_samples: demo_owner_company() (a real company is refused).
+  "private.pit_costs_ok", "private.pit_unit_code", "private.pit_ticket_states", "private.pit_ticket_brief", "private.pit_row_json",
+  "private.pit_person", "private.pit_row_for_change", "private.pit_state_of", "public.pit_ticket_locations", "public.pit_ticket_upload",
+  "public.pit_ticket_list", "public.pit_ticket_differences", "public.pit_ticket_confirm", "public.pit_ticket_reject",
+  "public.pit_ticket_not_ours", "public.pit_ticket_not_ours_undo", "public.pit_ticket_keep_difference", "public.pit_ticket_for_entry",
+  "public.demo_pit_ticket_samples",
   // Opportunity values (owner 2026-11-18, 20261120024700): crm_opportunity_values needs customers.view and money access,
   // require_company(); crm_value_guard refuses a value change without money access.
   "public.crm_opportunity_values", "private.crm_value_guard",
@@ -476,6 +504,39 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // companies. Claim, report and housekeeping are for the service role only (authenticated cannot execute them).
   "public.push_register_device", "public.push_unregister_device", "public.push_claim", "public.push_report", "public.push_housekeeping",
   "private.push_from_notification", "private.push_queue_deliveries", "private.push_release_holds", "private.push_time_label",
+  // Costs, markup and profit (FIN1, 20261120025200 .. 20261120025420). costs_ok answers for the caller's own permission
+  // only; require_costs_view / require_costs_manage return private.require_company() after costs.view (and costs.manage,
+  // never during a support visit). The lookups (material_cost_at, markup_at, cost_line_check, order_rate_date,
+  // fuel_price_at, truck_mpg_at, profit_load_rows) take a company id but are private, not granted, and called only with
+  // require_company()'s company. Writers: costs.manage on the caller's company (materials, locations, customers and
+  // trucks checked in that company); readers: costs.view (material_prices: quotes.edit / orders.create / orders.edit,
+  // the price only; cost_warnings without costs.view: "price to be checked" only); demo samples: the demo owner only.
+  "private.costs_ok", "private.require_costs_view", "private.require_costs_manage", "private.material_cost_at", "private.markup_at",
+  "private.cost_line_check", "private.order_rate_date", "private.fuel_price_at", "private.truck_mpg_at", "private.profit_load_rows",
+  "public.material_prices", "public.cost_warnings", "public.orders_below_markup", "public.set_material_cost", "public.remove_material_cost",
+  "public.set_markup", "public.set_fuel_price", "public.set_truck_mpg", "public.fuel_cost_status", "public.profit_loads", "public.demo_cost_samples",
+  // Repeat an order and standing jobs (RO1, 20261120025100): require_company(); orders.create or orders.edit and Orders
+  // switched on; the source order is read in the caller's company under the dispatch-base rule; every draft goes through
+  // save_order_draft (its permission, credit hold, tax and price rules). prepare_standing_jobs acts on the caller's own
+  // company only and does nothing during a support visit.
+  "public.repeat_order", "public.save_standing_job", "public.prepare_standing_jobs",
+  // Taviron billing (PAY1, 20261120025700 and 20261120025710; tests/db/taviron-billing.test.ts, billing-read-only.test.ts).
+  // Owner functions take the company from require_billing_owner (current company, a real active owner membership with
+  // taviron_billing.manage, never a support visit). platform_* check the Admin level (platform_billing_statuses: either
+  // staff level, status words only). billing_service_* are service role only (the server after a Stripe call and the
+  // signature-verified webhook; authenticated cannot execute them). company_billing_notice reads the current company.
+  // The read-only guard's helpers read only the row's own company.
+  "public.taviron_billing", "public.taviron_billing_accept_agreement", "public.taviron_billing_begin", "public.taviron_billing_confirm_upgrade",
+  "public.platform_billing", "public.platform_billing_statuses", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill",
+  "public.platform_billing_set_founding", "public.platform_billing_overview", "public.platform_billing_collected_by_month",
+  "public.billing_service_context", "public.billing_service_company_for_customer", "public.billing_service_set_customer",
+  "public.billing_service_event_begin", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
+  "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
+  "public.billing_service_invoice_paid", "public.billing_service_starts_due", "public.billing_service_store_coupon",
+  "public.billing_service_upgrade_result", "public.billing_service_set_checkout", "public.company_billing_notice", "private.billing_mode_reset",
+  "private.billing_exempt", "private.billing_start_on", "private.company_day_start", "private.billing_row", "private.billing_read_only",
+  "private.billing_status", "private.billing_next_plan", "private.billing_json", "private.billing_company_log", "private.require_billing_owner",
+  "private.require_billable", "private.billing_drives_for",
 ];
 
 /**
@@ -491,7 +552,15 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   // PC1: the company the staff member picked (health, usage, timeline) or filters by (audit log); staff levels checked in each.
   "public.platform_company_health", "public.platform_company_timeline", "public.platform_company_usage", "public.platform_audit_search",
   // PC2: the company the Admin invites a first owner for, or whose invitations they read (Admin level checked in each).
-  "public.platform_owner_invite", "public.platform_owner_invites"]; // delivery_proof_issue: service role only (L2)
+  "public.platform_owner_invite", "public.platform_owner_invites",
+  // PAY1: the company an Admin manages billing for (Admin level checked in each), or, service role only, the company the
+  // server resolved from the owner's own session or from the Stripe customer Taviron recorded.
+  "public.platform_billing", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill", "public.platform_billing_set_founding",
+  "public.billing_service_context", "public.billing_service_set_customer", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
+  "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
+  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result", "public.billing_service_set_checkout",
+  // MFA2: the company whose owner a Taviron Admin resets (Admin level checked in each; the owner must belong to it).
+  "public.platform_mfa_reset_targets", "public.platform_mfa_reset_begin"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;

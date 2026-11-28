@@ -51,10 +51,9 @@ function serviceDates(a: string | null, b: string | null) {
 }
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const say = await getSay();
-  // Ticket or BOL wording (MK1): from the company's What you haul.
-  const words = vocabulary((await getSettings().catch(() => null))?.industry);
-  const access = await requirePagePermission("billing.view");
+  // Ticket or BOL wording (MK1): from the company's What you haul. Read alongside the access check.
+  const [say, settings, access] = await Promise.all([getSay(), getSettings().catch(() => null), requirePagePermission("billing.view")]);
+  const words = vocabulary(settings?.industry);
   const sp = await searchParams;
   const view: BillingView = sp.view && sp.view in BILLING_VIEWS ? (sp.view as BillingView) : "orders";
   const filters: BillingFilters = {

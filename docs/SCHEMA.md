@@ -661,6 +661,32 @@ when). Read by tickets.view in the company and by the reporting driver (own only
 `ticket_mistake_report` (the driver, own sent ticket), `ticket_mistake_photo_begin`, `ticket_mistake_resolve`
 (tickets.review) and the correction trigger (a new revision handles open reports). Removed with its ticket.
 
+**Pit ticket matching (20261120025500, PT1; Command Center 20261120025510):** a pit's ticket report compared with the
+company's tickets. `pit_file_layouts` (per pit location: column name → field, the layout remembered), `pit_ticket_uploads`
+(one per file, unique per pit + SHA-256 of the file; counts new / already uploaded / with other figures),
+`pit_tickets` (one per pit ticket, unique per pit + normalized ticket number + date, so an overlapping report never adds a
+row twice and the first upload's figures are kept; truck as written and its compare key, quantity with the unit as written
+and as a company unit when it is one, optional time and material; people's decisions: `confirmed_ticket_number` with who
+and when, `not_ours_reason` with who and when, `kept_quantity`/`kept_unit_code`/`kept_note` for "keep the ticket's figure"),
+`pit_ticket_prices` (price per unit in cents from the file, read and written only through `private.pit_costs_ok()`: the
+**FIN1 hook**, billing.view until FIN1's costs.view is merged) and `pit_ticket_rejections` (a suggestion or match a person
+said is not this pit ticket). Read: tickets.review (prices also the costs check); written only through the functions.
+**Matching is derived on every read** (`private.pit_ticket_states`): matched = one live ticket (submitted, needs review or
+accepted, current revision) whose paper / scale number equals the pit's number (both `private.pit_key`: capitals, letters
+and digits only, as `ticket_ref_key`; index `delivery_tickets_pit_ref`) for the same load (`private.pit_same_load`: the
+ticket's order loads at that pit or has no pickup, delivered within a day of the pit's date in the company's time zone;
+security review 2026-11-28; an equal number elsewhere is only a `same_number` suggestion), or the pair a person
+confirmed; difference = a
+match whose quantity or unit differs, not kept; suggested = no match, and live tickets of the same truck
+(`private.pit_truck_key`), same day (company time zone), same unit and quantity within `private.pit_suggest_tolerance()`
+(10 %, a display aid only), or more than one ticket with the number; not_ticketed = none of these; not_ours = marked.
+Functions (tickets.review, own company): `pit_ticket_locations`, `pit_ticket_upload` (checks every row again, refuses
+prices without the costs check, audits the upload and, separately, prices recorded), `pit_ticket_list`,
+`pit_ticket_differences` (ticket review), `pit_ticket_confirm`, `pit_ticket_reject`, `pit_ticket_not_ours`,
+`pit_ticket_not_ours_undo`, `pit_ticket_keep_difference` (each audited, entity `pit_ticket`), `pit_ticket_for_entry`
+(also tickets.edit: the candidate loads for Create ticket; the ticket itself goes through `submit_delivery_ticket`).
+Nothing changes a delivery ticket. Command Center kind `pit_not_ticketed` (one item per pit, priority 3, tickets.review).
+
 ## Vehicle inspections (20261120006000)
 
 `vehicle_inspections` (truck, driver, kind `pre_trip`/`post_trip`, day, odometer, `items` = every DVIR item with OK and
@@ -777,6 +803,37 @@ Such a company is never "new": the Starter default never changes it and a Taviro
 only by `public.set_ai_assistant_allowed(boolean)` (settings.manage, own company, refused during a support visit; no
 column grant). The first-use notice is `user_preferences` key `ai_notice` (`{"version", "acknowledged_at"}`), written
 only by `public.acknowledge_ai_notice(integer)` for the caller in the current company (members only).
+
+## Repeat an order and standing jobs (20261120025100, master plan RO1)
+
+| Object | Purpose |
+| --- | --- |
+| `orders.repeated_from_order_id` | The order a draft copied (Repeat this order, or a standing job's order). Same company (composite foreign key, set null if that order went). |
+| `orders.standing_job_id`, `standing_job_date` | The pattern that prepared the draft and the day it is for. Unique per pattern and day (`orders_standing_job_day`), whatever the order's status later, so a day is never prepared twice (a skipped day is a canceled draft and stays). |
+| `company_settings.standing_jobs_weekday` | ISO weekday (1 = Monday) from which the following week's drafts are prepared, company time; default 4 (Thursday). Column update grant, `settings.manage` (RLS), audited by the settings trigger. |
+| `standing_jobs` | The weekly pattern: `name`, `source_order_id` (the order copied each week) and its `customer_id`, `weekdays` (ISO, 1 to 7 values), `job_type` (`loads` with `loads_per_day` and at most one first-load time, or `truck_day` with one `start_times` entry per truck, 1 to 50), `start_date`, optional `end_date`, `paused`, `skipped_dates`, `last_prepared_at`, `last_problem` (why a day was not prepared, for example a credit hold), `edit_seq`. Read with `orders.view` (and the dispatch-base rule through the copied order); written only through `save_standing_job`. |
+
+Functions (all `SECURITY DEFINER`, `search_path = ''`, caller's company only, `orders.create` or `orders.edit`, Orders
+switched on): `repeat_order(order, dates[])` makes one draft per date (1 to 14, today or later, within a year), all or
+none, each through `save_order_draft` (its permission, credit hold, tax and price rules and totals). Copied: customer,
+contact, site/address, project name, job instructions, terms, lines (item, description, unit, quantity, rate or
+percent), job type. Never copied: the PO, internal notes, status, schedule, loads, assignments, tickets, billing state,
+price checks; tax follows the current company default and item defaults. `save_standing_job(payload)` creates or changes
+a pattern (edit counter), audited as `standing_job.created/updated/paused/resumed`. `prepare_standing_jobs()` prepares
+the week after the latest chosen weekday (`private.standing_week`) for every active pattern: its weekdays within its
+first and last day, not skipped, today or later, not prepared before (`private.standing_job_days`), as drafts through the
+same path, with the pattern's plan in the scheduling notes ("Standing job X: 3 loads a day, first at 7:00 AM."); a
+customer on credit hold is not prepared (`last_problem`); nothing during a support visit or while Orders is off; an
+advisory lock per company and the unique day index make it idempotent; audited as `standing_job.prepared` and
+`order.repeated`. There is no scheduled job: the app calls it (a server action) when someone who can create orders opens
+the Command Center or the standing jobs pages, and the demo samples call it.
+
+Copied rates (owner decision 2026-11-28): `save_order_draft` accepts, without `pricing.override`, a rate that differs from
+the price list only when it is exactly the rate of a line of the order it was repeated from (`private.order_rates_copied`;
+the source is `repeated_from_order_id`, or the transaction-local `tlt.repeat_source` set only inside the repeat functions).
+`private.order_price_check_after_save` then marks such a line (`price_entered_by`), for everyone, and a copied discount
+for people without `pricing.override`, so the order shows "Price to be checked" and billing waits for
+`order_confirm_price`, as for a typed price. Rollback: `supabase/rollbacks/20261120025100_repeat_orders.down.sql`.
 
 ## Truck-day start times (20261120022100)
 
@@ -945,6 +1002,147 @@ A push delivers an in-app notice that already exists (`comm_notifications`); not
   the phone types whose keys the server has. Report turns a phone off on a dead token.
 
 Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger first; notices keep working in the app).
+
+## Costs, markup and profit (20261120025200–20261120025430, FIN1)
+
+Owner decisions 2026-11-28 (master plan §12 FIN1). Financial data: its own permission on the server and in the
+database, never widened, no AI tool, audited.
+
+- **Permissions** `costs.view` ("Costs and profit") and `costs.manage`: owners by default (defaults and every existing
+  company), grantable in Settings → Roles and permissions; money permissions (`private.money_permissions()` and every
+  `costs.*` through `private.is_money_permission`: two-step verification, no QR or face sign-in). The accountant role
+  can never hold them. `private.costs_ok()` (costs.view), `private.require_costs_view()`,
+  `private.require_costs_manage()` (costs.view and costs.manage, never during a Taviron support visit). A support visit
+  reads what the owner role may read, never changes costs. A demo role preview narrows in the app only
+  (`canSeeCosts` / `canManageCosts`, src/lib/permissions.ts); the server asks for costs only when the preview has them.
+- **Moved behind costs.view** (before: billing.view): `company_cost_rates` (read), `report_profit`, the cost per empty
+  mile in Smart Dispatch, the cost per load in quote pricing help; `set_cost_rates` / `set_empty_mile_cost` need
+  costs.manage (before: billing.manage). Audit entries whose action is `costs.*` or `cost_rates.*` are readable only
+  with costs.view, also for audit.view (`private.cost_audit_action`, policy `audit_read`).
+- `material_costs`: `material_id`, `location_id` (a `company_locations` pit or supplier; null = every location without
+  its own cost), `unit_code`, `cost_cents` (0–$100,000), `effective_from`, `note`, `entered_by/at`; a correction or a
+  second cost for the same day marks the earlier row removed (`removed_at/by/reason`), so the history stays. One live
+  row per material, location, unit and day. Read: costs.view (RLS); no direct writes (`set_material_cost`,
+  `remove_material_cost` with a reason; costs.manage; audited `costs.material_cost.*`).
+- `markup_entries`: append-only; `material_id` / `customer_id` both optional (company default, material, customer,
+  customer + material), `markup_bp` (0–1000%; null removes that level). The latest entry per scope is in force. Read:
+  costs.view; written by `set_markup` (costs.manage; audited `costs.markup.set`).
+- `fuel_price_entries`: `price_mills` per gallon (null = back to the receipts' average), `effective_from`, `note`.
+  `truck_mpg_entries`: typed miles per gallon per own truck (null = back to receipts). Read: costs.view; written by
+  `set_fuel_price` / `set_truck_mpg` (costs.manage; audited `costs.fuel_price.set`, `costs.truck_mpg.set`).
+- Rules (internal, not granted): `private.material_cost_at(company, material, unit, location, day)` (the latest entry
+  on or before the day at the location, else the every-location entry; without a location the every-location entry or
+  the only location with a cost, else none: `choose_pit`); `private.markup_at` (customer + material, customer, material,
+  company); `private.calc_price_cents(cost, bp)` = `(cost × (10000 + bp) + 5000) / 10000` (to the cent, halves up);
+  `private.fuel_price_at` (latest entered price, else total dollars ÷ gallons of the company's non-void receipts of the
+  14 days ending that day, minimum one receipt, else not known); `private.truck_mpg_at` (latest typed value, else
+  (last − first odometer) ÷ gallons after the first fill over the truck's receipts of 90 days, at least two receipts,
+  readings never going backwards, else not known with the reason); `private.fuel_cost_cents(miles, mills, mpg)`;
+  `private.straight_miles` (great circle, 3958.8-mile radius, as src/lib/routing/route.ts).
+- `material_prices(lines)`: quotes.edit, orders.create or orders.edit: the calculated price and `calculated` only.
+  `cost_warnings(lines)`: with costs.view each line's cost, basis, markup, price, margin, below cost / below markup,
+  the cost when the rate was set and the increase (`cost_increase`: rate set before an increase and now below cost +
+  markup); without costs.view (people who make quotes or orders) only `price_to_check`. Lines are jsonb
+  `{key, material_id, unit_code, unit_rate_cents, rate_date, customer_id, pickup_location_id, on}`; up to 200; a
+  customer or location of another company is ignored. This is the check Repeat order and standing jobs (RO1) call.
+- `orders_below_markup(limit)`: costs.view; open orders (draft to on hold) whose material line's rate, set on the
+  quote's date (order from a quote) or the order date, is now below cost + markup after a cost increase, at the order's
+  pickup location, the caller's bases only; newest orders first. The Command Center item and the Profit page.
+- `profit_loads(from, to)` (costs.view, up to a year; read in pages by the app): one row per delivered load (accepted
+  tickets by delivery day in the company's time zone): revenue, material cost (ticket quantity × the cost in effect that
+  day at the order's pickup location; a ticket without a material costs nothing to buy), planned hours × truck and
+  driver rates, the fixed cost per load, miles (GPS from a connected feed while the truck was on the load, else
+  straight-line pickup → job site → the truck's next pickup that day or back to the yard; `miles_source`, `miles_note`),
+  fuel price and miles per gallon with their sources, fuel, profit, margin, `complete` and `missing` (`revenue`,
+  `unpriced_ticket`, `material_cost`, `hired_truck`, `cost_rates`, `hours`, `miles`, `fuel_price`, `mpg`). An
+  incomplete load has no profit. `report_profit` (replaced) sums complete loads only and adds the new parts and counts.
+- `demo_cost_samples()`: demo owner only, once per part (see DEMO_TENANTS §5).
+- Data download (EX1): `material_costs`, `markup_entries`, `fuel_price_entries`, `truck_mpg_entries` are part of the
+  owner's download only with costs.view (`private.data_export_cost_table`; summary leaves them out, rows refuse them).
+
+Rollbacks, newest first: `supabase/rollbacks/20261120025430_export_costs.down.sql`, `…025420_demo_cost_samples`,
+`…025410_profit_with_costs` (report_profit back to 20261120023100), `…025400_fuel_costs`, `…025300_material_costs_markups`,
+`…025200_costs_permission` (rates and profit back to billing.view / billing.manage).
+## Taviron billing (20261120025700, 20261120025710, PAY1)
+
+Taviron's own bill to its customer companies through Stripe (docs/BILLING.md). No card or bank numbers anywhere.
+
+- Permission `taviron_billing.manage`: owners only (trigger `role_permissions_taviron_billing_guard` refuses any other
+  role); a money permission (`private.money_permissions()`).
+- `private.company_billing` (one row per company, created on first use): `never_bill` + reason (Admin),
+  `agreement_signed_on/_at/_by/_via` (`console` or `owner`), `stripe_customer_id`, `stripe_subscription_id`,
+  `subscription_status` (Stripe's), `price_lookup_key` (`taviron_<tier>_<monthly|annual>_<cents>`),
+  `billing_starts_at` (Stripe trial_end), `current_period_end`, `cancel_at_period_end`, `onboarding_paid_at`,
+  `onboarding_failed_at`, `payment_failed_at` (first failure of the current episode; cleared when paid),
+  `open_invoice_url` (only Stripe's hosted invoice hosts), `last_payment_at`, `founding_percent_off` +
+  `founding_coupon_id` + who/when (Admin), `upgrade_*` (the owner's confirmed plan change and whether Stripe got it),
+  `stripe_mode` (`test`/`live`: which Stripe mode the ids belong to; another mode's call resets them,
+  `private.billing_mode_reset`), `checkout_session_id` + `checkout_kind` (the one open payment page),
+  `duplicate_onboarding_at` (a second onboarding payment, flagged for the team). Stripe ids are written only by the
+  service role, and every service function takes the Stripe mode.
+- `private.stripe_events`: every webhook event id once (`processing` / `done` / `failed`, attempts, outcome, company).
+- `private.billing_payments`: what Stripe reported paid (`stripe_ref` pi_/in_ primary key, `kind` onboarding or
+  subscription, cents, paid_at, `livemode`): the "collected" figures count live payments only; test ones are labelled.
+- Rules: `private.billing_exempt` (demo, practice, never bill, free beta), `private.billing_start_on` (live day or
+  signing + 30, whichever first), `private.billing_grace()` (14 days), `private.billing_read_only`,
+  `private.billing_status`, `private.billing_next_plan` (SUB1 usage; `custom` above every plan).
+- Functions: owner `taviron_billing()`, `taviron_billing_accept_agreement(plan)`, `taviron_billing_begin(kind)`,
+  `taviron_billing_confirm_upgrade(plan)` (never a support visit); Admin `platform_billing(company)`,
+  `platform_billing_mark_signed`, `platform_billing_set_never_bill`, `platform_billing_set_founding` (fresh password),
+  `platform_billing_overview()`, `platform_billing_collected_by_month(months)`; either staff level
+  `platform_billing_statuses()` (status words only); service role `billing_service_*`; any member
+  `company_billing_notice()` (read-only for everyone; failed payment and grace end for owners).
+- Read-only guard (`20261120025710`): trigger `a_billing_read_only` (before insert/update/delete, each row) on every
+  public table with `company_id`, function `private.billing_write_guard()`; `private.billing_guard_attach()` adds it to
+  any company table without it (**a migration that creates a company table calls it**; `tests/db/billing-read-only.test.ts`
+  fails otherwise). Open while read-only: no signed-in person (service role), personal and bookkeeping tables
+  (`private.billing_open_table`), changes that only remove access (membership turned off or ended now, portal account
+  revoked, tracking link revoked; `private.billing_only_changed`), and the entry points in `private.billing_open_path`
+  (drivers' day for people who drive; for everyone: safety reports, messages and alerts, unassigning and cancelling
+  loads, and a few personal actions), read from PostgREST's
+  `request.path`.
+
+Rollbacks: `supabase/rollbacks/20261120025710_billing_read_only.down.sql` first, then
+`20261120025700_taviron_billing.down.sql` (removes the billing records; Stripe keeps its own).
+
+## Financial bundle hooks (20261120026000; FIN1 + PT1 + RO1 + PAY1 merged)
+
+- `private.money_permissions()` is the union of FIN1's and PAY1's additions (`costs.view`, `costs.manage`,
+  `taviron_billing.manage`), the same list as `MONEY_PERMISSIONS` in src/lib/permissions.ts. `costs.*` also stays
+  money through `private.is_money_permission`'s `costs.%` prefix rule (20261120025200).
+- `private.pit_costs_ok()` (pit prices, PT1 decision 4) is `costs.view` ("Costs and profit"; was billing.view);
+  the app's mirror is `canSeePitCosts()`.
+- Repeat order and standing jobs (RO1) call FIN1's `cost_warnings` before a draft is confirmed (the draft's page and
+  Standing jobs to confirm; src/server/data/repeat-costs.ts): each copied material line with the source order's rate
+  date (its quote's date, else its order date) and today's cost. Costs and profit sees the cost wording, everyone else
+  "Price to be checked", and a check that cannot be read says "Could not check costs". Nothing is repriced.
+
+Rollback: `supabase/rollbacks/20261120026000_fin_bundle_hooks.down.sql` (before the PAY1 or PT1 rollbacks).
+## Two-step reset (20261120025900, MFA2)
+
+- `private.mfa_resets` (RLS on, no grants): one row per reset. `user_id` (whose), `company_id`, `actor_id` (who),
+  `by_platform` (a Taviron Admin), `note` (the Admin's identity check, ≤300), `status` (`started`, `done`, `failed`),
+  `factors_removed`, `signed_out`, `email_status` (`pending`, `sent`, `test`, `not_sent`) and `email_note`, `created_at`,
+  `finished_at`. Read by these functions and operators only.
+- `private.mfa_move_tickets` (RLS on, no grants): `user_id` (primary key), `factor_id` (the new, not yet verified
+  authenticator), `started_at`, `expires_at` (15 minutes).
+- Functions: `private.mfa_reset_refusal(company, user, platform)`; owner `public.mfa_reset_member_check(user)`,
+  `public.mfa_reset_member_begin(user)` (real owner of the current company, aal2, fresh password and code, refusals,
+  10 per company per hour; `audit_events` `security.mfa_reset`); Taviron Admin `public.platform_mfa_reset_targets(company)`,
+  `public.platform_mfa_reset_begin(company, user, note)` (`platform_audit` `mfa_reset` with the note; company
+  `audit_events` `security.mfa_reset`); `public.mfa_reset_finish(reset, ok, removed, email_status, email_note)` (the
+  actor, within 15 minutes, once: deletes the person's `auth.sessions`, `private.mfa_recovery_codes`,
+  `mfa_recovery_confirmations` and move tickets; `security_events` `mfa.reset`; a `comm_notifications` notice, category
+  `membership`); move `public.mfa_move_begin(factor)`, `public.mfa_move_finish(factor)` (old factor ids, nothing
+  removed), `public.mfa_move_complete(factor)` (`mfa.moved`). `public.mfa_record_event` accepts `mfa.move_failed`
+  (counted in `mfa_attempts`).
+- `private.mfa_remove_permits` (`user_id`, `expires_at`, 2 minutes) and `private.mfa_known_factors` (`user_id`,
+  `factor_ids` sorted, `updated_at`), RLS on, no grants. Trigger `taviron_mfa_factor_guard` (before delete on
+  `auth.mfa_factors`, where the database allows it) refuses removing a verified factor outside a covered flow.
+  `public.mfa_policy` (latest definition) adds `factors_changed` and `factors_unrecorded`;
+  `public.mfa_factor_change_ack()` reports a change once; `public.mfa_remove_permit()`; service role
+  `public.mfa_service_permit(user)` and `public.mfa_service_sync(user)`. `mfa_move_begin` requires the password check
+  after this session started (`auth.sessions.created_at` of the token's `session_id`) and the second proof at or after it.
 
 ## Planned tables (later phases)
 

@@ -19,6 +19,8 @@ import { effectivePresence } from "@/lib/communications";
 import { can } from "@/lib/permissions";
 import { platformStaffLevel } from "@/server/platform";
 import { SupportBanner } from "@/components/layout/support-banner";
+import { BillingBanner } from "@/components/layout/billing-banner";
+import { getBillingNotice } from "@/server/payments/notice";
 import { createClient } from "@/server/supabase/server";
 import { autoRefreshDemo } from "@/server/demo/auto-refresh";
 import { isAppMode } from "@/server/app-mode";
@@ -30,7 +32,10 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const access = await requireAccess();
-  const [companies, staffLevel, profile, persona, branding, accessibility, appMode] = await Promise.all([
+  // Own employee avatar (fallback when there is no profile photo) and whether this login drives.
+  const supabase = await createClient();
+  // Everything the shell shows, read together after the access check (one round trip, not two in a row).
+  const [companies, staffLevel, profile, persona, branding, accessibility, appMode, billingNotice, ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
     myCompanies(),
     platformStaffLevel(),
     getMyProfile(),
@@ -43,15 +48,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     getMyAccessibility(),
     // The Taviron store app (APP1): its own tabs and no website menu. It only narrows what is shown.
     isAppMode(),
-  ]);
-  // The Taviron team (either staff level) is always shown as itself.
-  const platformAdmin = staffLevel !== null;
-  // Own employee avatar (fallback when there is no profile photo) and whether this login drives.
-  const supabase = await createClient();
-  // Demos refresh their sample data themselves, after the page is sent (once per deployment and per day; the database
-  // decides and only for the demo's owner). Never in a real company.
-  if (access.isDemo) after(() => autoRefreshDemo(supabase).catch(() => undefined));
-  const [ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
+    // Taviron billing (PAY1): a failed payment for the owner; read-only for everyone (20261120025710).
+    getBillingNotice(),
     supabase.from("employees").select("avatar_key").eq("user_id", access.userId).maybeSingle(),
     supabase.from("drivers").select("id").eq("user_id", access.userId).eq("active", true).maybeSingle(),
     // Own presence for the dot on the profile picture (Communications; absent until it is installed).
@@ -62,6 +60,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     // Companies inviting this sign-in (M1, 20261120009100; none before it is installed).
     access.support ? Promise.resolve({ data: [] }) : supabase.rpc("my_membership_invitations").then((r) => ({ data: r.error ? [] : r.data ?? [] })),
   ]);
+  // The Taviron team (either staff level) is always shown as itself.
+  const platformAdmin = staffLevel !== null;
+  // Demos refresh their sample data themselves, after the page is sent (once per deployment and per day; the database
+  // decides and only for the demo's owner). Never in a real company.
+  if (access.isDemo) after(() => autoRefreshDemo(supabase).catch(() => undefined));
   const presence = can(access, "comms.message") && !ownPresence.error
     ? effectivePresence(ownPresence.data as { manual_status: string | null; last_active_at: string | null } | null,
         (commSettings.data as { away_after_minutes?: number } | null)?.away_after_minutes ?? 15)
@@ -85,5 +88,5 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const shownPersona = platformAdmin ? null : persona;
   const picture = platformAdmin ? personPhoto(access.userId, profile?.photoUpdatedAt, "") : personPhoto(access.userId, profile?.photoUpdatedAt, persona?.avatarKey || ownAvatarKey);
   const me = shownPersona || profile ? { name: shownPersona?.name || profile?.displayName || profile?.fullName || access.fullName || "", photo: picture.src, fallbackPhoto: picture.fallbackSrc, presence } : null;
-  return <AppShell access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} />{children}</AppShell>;
+  return <AppShell access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} /><BillingBanner notice={billingNotice} />{children}</AppShell>;
 }

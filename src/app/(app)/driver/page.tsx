@@ -269,8 +269,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
 export default async function DriverHomePage({ searchParams }: { searchParams: Promise<{ sent?: string; saved?: string; error?: string }> }) {
   const access = await requirePagePermission("driver.portal");
   const sp = await searchParams;
-  const home = await loadDriverHome();
-  const [shown, platformAdmin] = await Promise.all([shownName(access), isPlatformAdmin()]);
+  const [home, shown, platformAdmin] = await Promise.all([loadDriverHome(), shownName(access), isPlatformAdmin()]);
   const hello = greeting(shown || (home.ok ? home.data.driver.name : ""));
 
   // An owner or office user who does not drive has no My Day: send them to their own home.
@@ -299,9 +298,31 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const today = h.assignments.filter((a) => a.load.date === h.today);
   const later = h.assignments.filter((a) => a.load.date > h.today);
   const reminders = qualificationReminders(h.qualifications, h.today);
-  // These three are independent: read them together. Each is empty before its update is installed.
+  // Everything below needs only the driver's day: read it together (it was four steps in a row). Each part is empty
+  // before its update is installed, and each is read with the driver's own session (row-level security).
   const sb = await createClient();
-  const [fuelTrucksRes, inspRes, payRes, pickupRes, routeRes, truckDayRes, proofRes] = await Promise.all([sb.rpc("fuel_my_trucks", { p_day: h.today }), sb.rpc("inspection_my_trucks"), sb.rpc("my_pay_statements"), sb.rpc("driver_load_pickups"), sb.rpc("driver_load_stops"), sb.rpc("driver_truck_days"), sb.rpc("driver_stop_proofs")]);
+  const [fuelTrucksRes, inspRes, payRes, pickupRes, routeRes, truckDayRes, proofRes, settings, homeStateCode, inspTodayRes, shop, updates, offers, score, sitePhotos, shifts, shiftOffers, stopTimes, history] = await Promise.all([
+    sb.rpc("fuel_my_trucks", { p_day: h.today }), sb.rpc("inspection_my_trucks"), sb.rpc("my_pay_statements"), sb.rpc("driver_load_pickups"), sb.rpc("driver_load_stops"), sb.rpc("driver_truck_days"), sb.rpc("driver_stop_proofs"),
+    // Ticket or BOL wording (MK1): from the company's "What you haul"; aggregate wording when it can't be read.
+    getSettings().catch(() => null),
+    // The fuel form's home state (used only when there are trucks to fuel).
+    homeState(),
+    // Trucks not to drive: a safety defect on today's own inspection (used only when the driver has trucks to inspect).
+    sb.from("vehicle_inspections").select("truck_id, safety_defect, created_at").eq("inspected_on", h.today),
+    loadMaintenanceNotices(), loadDispatchUpdates(), myOffers(),
+    // The driver's own last 30 days (B96); missing update or failure: the card is simply left out.
+    loadScorecard(addDays(h.today, -(SCORECARD_DAYS - 1)), h.today, true).catch(() => null),
+    // Job-site photos customers sent and the office applied (B94); none before the update is installed.
+    (async () => { const r = await (await createClient()).rpc("driver_site_photos"); return (r.error ? {} : (r.data ?? {})) as Record<string, string[]>; })(),
+    // Their own schedule today and tomorrow (SCH-1); left out without a schedule or before the update is installed.
+    getMyShifts(access.userId, h.today, 2).catch(() => null),
+    // Extra shifts offered to them (B102); none before the update is installed.
+    myShiftOffers("drivers").catch(() => null),
+    // Arrived / Left at pickup and site (B111) for today's and earlier loads; none before the update is installed.
+    stopTimesForLoads([...earlier, ...today].map((a) => a.load.id)),
+    // Their own finished stops over the last 60 days (B121), for "you usually wait about N min here".
+    listStopTimes(addDays(h.today, -60), addDays(h.today, -1), h.timezone).catch(() => null),
+  ]);
   // Proof of delivery at a stop (MK2): the driver's own, keyed by load then stop; no button before 20261120020800.
   const proofsByLoad = proofRes.error ? null : ((proofRes.data ?? {}) as Record<string, Record<string, SentProof[]>>);
   const proofsFor = (loadId: string) => (proofsByLoad ? proofsByLoad[loadId] ?? {} : undefined);
@@ -311,11 +332,9 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const pickups = (pickupRes.error ? {} : (pickupRes.data ?? {})) as Record<string, LoadPickup>;
   // Stops (MK2): absent before 20261120007800 is applied, so the card keeps the pickup and job site.
   const routes = (routeRes.error ? {} : (routeRes.data ?? {})) as Record<string, DriverStop[]>;
-  // Ticket or BOL wording (MK1): from the company's "What you haul"; aggregate wording when it can't be read.
-  const settings = await getSettings().catch(() => null);
   const words = vocabulary(settings?.industry);
   const fuelTrucks = fuelTrucksRes.error ? [] : ((fuelTrucksRes.data ?? []) as Array<{ id: string; unit: string; sheet_done: boolean }>);
-  const fuelHome = fuelTrucks.length ? await homeState() : "IA";
+  const fuelHome = fuelTrucks.length ? homeStateCode : "IA";
   // Inspections (B132): the trucks this driver may inspect today and what is still due; empty before that update.
   const inspRows = inspRes.error ? [] : ((inspRes.data ?? []) as Array<{ id: string; unit: string; pre_trip: boolean; post_trip: boolean; dump?: boolean }>);
   const inspTrucks = inspRows
@@ -331,24 +350,9 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const preTripDue = preTripText !== null;
   // Trucks not to drive: a safety defect on today's own inspection, or open safety-critical shop work. Read from the
   // driver's own inspections (row-level security) and the shop notices below; nothing is read from the fleet registry.
-  const inspToday = inspRows.length ? await sb.from("vehicle_inspections").select("truck_id, safety_defect, created_at").eq("inspected_on", h.today) : null;
+  const inspToday = inspRows.length ? inspTodayRes : null;
   // Pay statements (B131): the driver's own, for approved periods only; empty before that update is installed.
   const pay = payRes.error ? [] : ((payRes.data ?? []) as Array<{ period_id: string; starts_on: string; ends_on: string; total_cents: number }>).slice(0, 4);
-  const [shop, updates, offers, score, sitePhotos, shifts, shiftOffers, stopTimes, history] = await Promise.all([
-    loadMaintenanceNotices(), loadDispatchUpdates(), myOffers(),
-    // The driver's own last 30 days (B96); missing update or failure: the card is simply left out.
-    loadScorecard(addDays(h.today, -(SCORECARD_DAYS - 1)), h.today, true).catch(() => null),
-    // Job-site photos customers sent and the office applied (B94); none before the update is installed.
-    (async () => { const r = await (await createClient()).rpc("driver_site_photos"); return (r.error ? {} : (r.data ?? {})) as Record<string, string[]>; })(),
-    // Their own schedule today and tomorrow (SCH-1); left out without a schedule or before the update is installed.
-    getMyShifts(access.userId, h.today, 2).catch(() => null),
-    // Extra shifts offered to them (B102); none before the update is installed.
-    myShiftOffers("drivers").catch(() => null),
-    // Arrived / Left at pickup and site (B111) for today's and earlier loads; none before the update is installed.
-    stopTimesForLoads([...earlier, ...today].map((a) => a.load.id)),
-    // Their own finished stops over the last 60 days (B121), for "you usually wait about N min here".
-    listStopTimes(addDays(h.today, -60), addDays(h.today, -1), h.timezone).catch(() => null),
-  ]);
   const stopsFor = (loadId: string) => stopTimes.filter((t) => t.loadId === loadId);
   const siteLabel = (a: DriverAssignment) => a.site.label || [a.site.line1, a.site.city].filter(Boolean).join(", ");
   const usualWait = (a: DriverAssignment): number | null => {

@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { HaulerDoc, PayTicket, RateUnit } from "@/lib/hired-trucks";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
@@ -153,13 +154,20 @@ export async function myOffers(): Promise<MyOffer[]> {
  * they are assigned only through a confirmed offer. Empty when the hired trucks update is not installed.
  */
 export async function hiredIds(): Promise<{ trucks: Set<string>; drivers: Set<string> }> {
+  // Read once per request (the board and Smart Dispatch both need it); each caller gets its own copy.
+  const ids = await hiredIdsOnce();
+  return { trucks: new Set(ids.trucks), drivers: new Set(ids.drivers) };
+}
+
+// React cache: scoped to one request, never shared between requests or people.
+const hiredIdsOnce = cache(async (): Promise<{ trucks: string[]; drivers: string[] }> => {
   const supabase = await createClient();
   const [t, d] = await Promise.all([
     supabase.from("trucks").select("id").not("hauler_id", "is", null),
     supabase.from("drivers").select("id").not("hauler_id", "is", null),
   ]);
   return {
-    trucks: new Set(t.error ? [] : ((t.data ?? []) as Array<{ id: string }>).map((r) => r.id)),
-    drivers: new Set(d.error ? [] : ((d.data ?? []) as Array<{ id: string }>).map((r) => r.id)),
+    trucks: t.error ? [] : ((t.data ?? []) as Array<{ id: string }>).map((r) => r.id),
+    drivers: d.error ? [] : ((d.data ?? []) as Array<{ id: string }>).map((r) => r.id),
   };
-}
+});

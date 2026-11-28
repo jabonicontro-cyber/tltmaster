@@ -13,9 +13,12 @@ import { formatBp, formatCents } from "@/lib/money";
 import { buildOrderTimeline } from "@/lib/orders/history";
 import { formatScheduleDates, formatTime, formatWindow, isPastRequested } from "@/lib/orders/schedule";
 import { canEditOrderLines, ORDER_STATUS_LABELS } from "@/lib/orders/status";
-import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, isOwnDirectOrder } from "@/lib/permissions";
+import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, canCreateOrders, isOwnDirectOrder } from "@/lib/permissions";
 import { correctableLines, lastPriceCorrection, priceCheckPending, typedPriceLines } from "@/lib/orders/price-check";
 import { PriceCheckNotice } from "@/components/orders/price-check";
+import { orderCostIncreases } from "@/server/data/costs";
+import { repeatCostChecks } from "@/server/data/repeat-costs";
+import { RepeatCostCheckList } from "@/components/orders/repeat-cost-check";
 import { requirePagePermission } from "@/server/auth";
 import { getOrderDispatch } from "@/server/data/dispatch";
 import { liveTicketsForLoads, orderLineTickets } from "@/server/data/tickets";
@@ -44,29 +47,49 @@ import { baseOptions, recordBase } from "@/server/data/bases";
 import { OrderTrackingCard } from "@/components/portal/order-tracking-card";
 import { getSay } from "@/server/industry";
 import { getModulesOff } from "@/server/modules";
+import { RepeatOrder } from "@/components/orders/repeat-order";
+import { getOrderOrigin } from "@/server/data/standing-jobs";
+import { weekdayName, isoWeekday } from "@/lib/orders/standing-jobs";
 
 export const metadata = { title: "Order" };
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ back?: string; base_saved?: string; base_error?: string; pickup_saved?: string; pickup_error?: string }> }) {
-  const say = await getSay();
-  const access = await requirePagePermission("orders.view");
+  const [say, access] = await Promise.all([getSay(), requirePagePermission("orders.view")]);
   const { id } = await params;
   const { back, base_saved: baseSaved, base_error: baseError, pickup_saved: pickupSaved, pickup_error: pickupError } = await searchParams;
-  const [bases, orderBase, pickup, stops, companySettings, jobType, docs] = await Promise.all([baseOptions(), recordBase("orders", id), getOrderPickup(id), getOrderStops(id), getSettings().catch(() => null), getOrderJobType(id), getOrderDocuments(id)]);
-  // Documents (MK2): shown where stops are (freight), or whenever an order already has some.
-  const docNames = docs.documents.length ? await getUserNames() : {};
-  // Stops (MK2): shown for companies that haul freight, and on any order that already lists stops.
-  const showStops = stops.installed && (industryOf(companySettings?.industry) !== "aggregate" || stops.stops.length > 0);
-  const detail = await getOrderDetail(id);
-  if (!detail) notFound();
-  const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
-  const [{ timezone, today }, dispatch] = await Promise.all([businessToday(), getOrderDispatch(id)]);
-  const [loadTickets, readiness, urgency] = await Promise.all([
-    liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
+  // Everything that needs only the order's id is read together (each reader still applies row-level security and the
+  // permission checks below); what depends on the order or its loads follows in one more step.
+  const [bases, orderBase, pickup, stops, companySettings, jobType, docs, detail, { timezone, today }, dispatch, readiness, urgency, origin] = await Promise.all([
+    baseOptions(), recordBase("orders", id), getOrderPickup(id), getOrderStops(id), getSettings().catch(() => null), getOrderJobType(id), getOrderDocuments(id),
+    getOrderDetail(id),
+    businessToday(),
+    getOrderDispatch(id),
     can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
     getOrderUrgency(id),
+    getOrderOrigin(id),
   ]);
-  const lineTickets = can(access, "tickets.view") && order.status !== "draft" ? await orderLineTickets(id) : null;
+  // Stops (MK2): shown for companies that haul freight, and on any order that already lists stops.
+  const showStops = stops.installed && (industryOf(companySettings?.industry) !== "aggregate" || stops.stops.length > 0);
+  if (!detail) notFound();
+  const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
+  const [docNames, loadTickets, lineTickets] = await Promise.all([
+    // Documents (MK2): shown where stops are (freight), or whenever an order already has some.
+    docs.documents.length ? getUserNames() : Promise.resolve({} as Record<string, string>),
+    liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
+    can(access, "tickets.view") && order.status !== "draft" ? orderLineTickets(id) : Promise.resolve(null),
+  ]);
+  // Repeat this order / Make this a standing job (RO1): for people who can start orders, once the update is installed.
+  // Only a settled order is repeated (security review RO1): never a draft, a canceled order or one with a price to be checked.
+  const canRepeat = origin.installed && canCreateOrders(access) && lines.length > 0 && order.status !== "draft" && order.status !== "canceled" && !priceCheckPending(order);
+  // FIN1: lines priced before a material cost went up and now below cost + markup (Costs and profit only; nothing repriced).
+  // RO1 with FIN1: a repeated order or a standing job's draft is checked against today's costs before it is confirmed,
+  // each copied line with the rate date of the order it came from (the source's quote date, else its order date).
+  const checkRepeat = order.status === "draft" && Boolean(origin.repeatedFrom) && canCreateOrders(access);
+  const [repeatChecks, costIncreases] = await Promise.all([
+    checkRepeat ? repeatCostChecks(access, [order.id], today) : Promise.resolve(null),
+    checkRepeat ? Promise.resolve(null) : orderCostIncreases(access, order, lines, today).catch(() => null),
+  ]);
+  const repeatCheck = repeatChecks?.get(order.id);
   const now = new Date();
   const plannedLoads = dispatch.loads.filter((l) => l.status === "planned");
   const completionCheck = {
@@ -167,6 +190,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               ownNewOrder: ownOrder,
             }}
             completionCheck={completionCheck}
+            extra={canRepeat ? (
+              <RepeatOrder orderId={order.id} orderNumber={order.order_number} today={today} poRequired={Boolean(customer.po_required)}
+                standingHref={origin.standingJob ? undefined : `/orders/standing/new?from=${order.id}`} />
+            ) : undefined}
           />
         }
       />
@@ -177,6 +204,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {order.status_note}
           </Notice>
         )}
+        {costIncreases && costIncreases.length > 0 && (
+          <div data-testid="order-cost-increase">
+            <Notice tone="warning" title="Below your markup after a cost increase">
+              <ul className="list-disc pl-5" aria-label="Lines below your markup">
+                {costIncreases.map((c) => <li key={c.lineNo}>Line {c.lineNo}, {c.description}: {c.text}</li>)}
+              </ul>
+              <p className="mt-1">Nothing is repriced automatically. Change the rate on the order if you decide to; the customer&apos;s agreed rate stays until then.</p>
+            </Notice>
+          </div>
+        )}
         {priceCheckPending(order) && order.status !== "canceled" && (
           <PriceCheckNotice
             check={{
@@ -186,6 +223,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               typedAt: formatDateTime(order.price_check_requested_at!, timezone),
               lines: typedPriceLines(lines),
               correctable: correctableLines(lines),
+              copiedFrom: origin.repeatedFrom ? origin.repeatedFrom.order_number : lines.some((l) => l.price_entered_by && l.price_source === "override") ? "an earlier order" : null,
             }}
             canConfirm={canConfirmPrices(access)}
             canCorrect={can(access, "billing.manage")}
@@ -196,6 +234,14 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {who(order.price_checked_by ?? null)} {priceCorrection ? "corrected and confirmed" : "confirmed"} the typed price on {formatDateTime(order.price_checked_at, timezone)}{order.price_check_note ? `: ${order.price_check_note}` : "."}
           </Notice>
         )}
+        {(origin.repeatedFrom || origin.standingJob) && (
+          <Notice title={origin.standingJob ? `From standing job ${origin.standingJob.name}` : `Repeated from ${origin.repeatedFrom!.order_number}`}>
+            {origin.standingJob && origin.standingDate ? `Prepared for ${weekdayName(isoWeekday(origin.standingDate))}, ${formatDate(origin.standingDate)}. ` : ""}
+            {origin.repeatedFrom ? <>Customer, job site, contact, instructions, materials and rates were copied from <Link href={`/orders/${origin.repeatedFrom.id}`} className="font-semibold underline">{origin.repeatedFrom.order_number}</Link>; the PO was left empty. </> : null}
+            {order.status === "draft" ? (origin.standingJob ? <>Check it, then confirm it here or on <Link href="/orders/standing/confirm" className="font-semibold underline">Standing jobs to confirm</Link>.</> : "Check it, then confirm it.") : null}
+          </Notice>
+        )}
+        {checkRepeat && <RepeatCostCheckList check={repeatCheck} />}
         {order.status === "draft" && (
           <Notice title="Draft: not confirmed yet">
             Lines, prices and terms can be changed until the order is confirmed. After that they are locked; details and the schedule can still be updated.
