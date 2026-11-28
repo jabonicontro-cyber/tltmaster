@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/server/env";
+import { createClient as createServerClient } from "@/server/supabase/server";
 
 /**
  * Re-authentication for high-impact platform actions (Go Live Now): the signed-in person enters their password again.
@@ -40,4 +41,21 @@ export async function confirmPasswordAndCode(email: string, password: string, co
   } finally {
     await client.auth.signOut({ scope: "local" });
   }
+}
+
+/**
+ * The signed-in person's own sign-in address (the Auth email, which for username sign-ins is the internal username
+ * address), from the verified session token. Used to check their password again; never shown.
+ */
+export async function myAuthEmail(): Promise<string> {
+  const { data } = await (await createServerClient()).auth.getClaims();
+  return String(data?.claims?.email ?? "");
+}
+
+/** Password and authenticator code again, as a form result: null when both are right, else the refusal to return. */
+export async function reauthRefusal(email: string, password: string, code: string): Promise<{ ok: false; error: string; fieldErrors?: Record<string, string> } | null> {
+  const r = await confirmPasswordAndCode(email, password, code.replace(/\s/g, ""));
+  if (r === "password") return { ok: false, error: "That password is not correct. Nothing was changed.", fieldErrors: { password: "Not correct." } };
+  if (r === "code") return { ok: false, error: "That code is not correct or has expired. Nothing was changed.", fieldErrors: { code: "Not correct." } };
+  return null;
 }

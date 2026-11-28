@@ -54,6 +54,12 @@ const TENANT_TABLES = [
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
+  // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
+  // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);
+  // the move functions act on the caller's own factors only; mfa_reset_refusal is internal (who may be reset).
+  "private.mfa_reset_refusal", "public.mfa_reset_member_check", "public.mfa_reset_member_begin", "public.platform_mfa_reset_targets",
+  "public.platform_mfa_reset_begin", "public.mfa_reset_finish", "public.mfa_move_begin", "public.mfa_move_finish", "public.mfa_move_complete",
   // Driver QR sign-in and passkeys (20261120017000, DS1): issue/status/cancel need users.manage in the caller's company
   // (require_company) and refuse demos and support visits; the driver is looked up with company_id = v_company and the
   // target must pass account_issue_allowed and signin_qr_refusal (this company's active driver username sign-in only);
@@ -491,7 +497,9 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   // PC1: the company the staff member picked (health, usage, timeline) or filters by (audit log); staff levels checked in each.
   "public.platform_company_health", "public.platform_company_timeline", "public.platform_company_usage", "public.platform_audit_search",
   // PC2: the company the Admin invites a first owner for, or whose invitations they read (Admin level checked in each).
-  "public.platform_owner_invite", "public.platform_owner_invites"]; // delivery_proof_issue: service role only (L2)
+  "public.platform_owner_invite", "public.platform_owner_invites",
+  // MFA2: the company whose owner a Taviron Admin resets (Admin level checked in each; the owner must belong to it).
+  "public.platform_mfa_reset_targets", "public.platform_mfa_reset_begin"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;
