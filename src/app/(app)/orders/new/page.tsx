@@ -1,6 +1,6 @@
 import { QuoteEditor } from "@/components/quotes/quote-editor";
 import { PageHeader } from "@/components/ui/page-header";
-import { can, canSeeSalesTotals, typedPriceChecked } from "@/lib/permissions";
+import { can, canSeeCosts, canSeeSalesTotals, typedPriceChecked } from "@/lib/permissions";
 import { uuid } from "@/lib/schemas/common";
 import { isIsoDate } from "@/lib/dates";
 import { requireAnyPagePermission } from "@/server/auth";
@@ -47,6 +47,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
         canOverride={can(access, "pricing.override")}
         taxLocked={!can(access, "orders.edit")}
         showTotals={canSeeSalesTotals(access)}
+        seesCosts={canSeeCosts(access)}
         canSetTaxDefault={can(access, "settings.manage")}
         typedPriceChecked={typedPriceChecked(access)}
         canEditCustomers={can(access, "customers.edit")}

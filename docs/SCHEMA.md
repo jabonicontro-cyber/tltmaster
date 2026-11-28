@@ -946,6 +946,67 @@ A push delivers an in-app notice that already exists (`comm_notifications`); not
 
 Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger first; notices keep working in the app).
 
+## Costs, markup and profit (20261120025200–20261120025430, FIN1)
+
+Owner decisions 2026-11-28 (master plan §12 FIN1). Financial data: its own permission on the server and in the
+database, never widened, no AI tool, audited.
+
+- **Permissions** `costs.view` ("Costs and profit") and `costs.manage`: owners by default (defaults and every existing
+  company), grantable in Settings → Roles and permissions; money permissions (`private.money_permissions()` and every
+  `costs.*` through `private.is_money_permission`: two-step verification, no QR or face sign-in). The accountant role
+  can never hold them. `private.costs_ok()` (costs.view), `private.require_costs_view()`,
+  `private.require_costs_manage()` (costs.view and costs.manage, never during a Taviron support visit). A support visit
+  reads what the owner role may read, never changes costs. A demo role preview narrows in the app only
+  (`canSeeCosts` / `canManageCosts`, src/lib/permissions.ts); the server asks for costs only when the preview has them.
+- **Moved behind costs.view** (before: billing.view): `company_cost_rates` (read), `report_profit`, the cost per empty
+  mile in Smart Dispatch, the cost per load in quote pricing help; `set_cost_rates` / `set_empty_mile_cost` need
+  costs.manage (before: billing.manage). Audit entries whose action is `costs.*` or `cost_rates.*` are readable only
+  with costs.view, also for audit.view (`private.cost_audit_action`, policy `audit_read`).
+- `material_costs`: `material_id`, `location_id` (a `company_locations` pit or supplier; null = every location without
+  its own cost), `unit_code`, `cost_cents` (0–$100,000), `effective_from`, `note`, `entered_by/at`; a correction or a
+  second cost for the same day marks the earlier row removed (`removed_at/by/reason`), so the history stays. One live
+  row per material, location, unit and day. Read: costs.view (RLS); no direct writes (`set_material_cost`,
+  `remove_material_cost` with a reason; costs.manage; audited `costs.material_cost.*`).
+- `markup_entries`: append-only; `material_id` / `customer_id` both optional (company default, material, customer,
+  customer + material), `markup_bp` (0–1000%; null removes that level). The latest entry per scope is in force. Read:
+  costs.view; written by `set_markup` (costs.manage; audited `costs.markup.set`).
+- `fuel_price_entries`: `price_mills` per gallon (null = back to the receipts' average), `effective_from`, `note`.
+  `truck_mpg_entries`: typed miles per gallon per own truck (null = back to receipts). Read: costs.view; written by
+  `set_fuel_price` / `set_truck_mpg` (costs.manage; audited `costs.fuel_price.set`, `costs.truck_mpg.set`).
+- Rules (internal, not granted): `private.material_cost_at(company, material, unit, location, day)` (the latest entry
+  on or before the day at the location, else the every-location entry; without a location the every-location entry or
+  the only location with a cost, else none: `choose_pit`); `private.markup_at` (customer + material, customer, material,
+  company); `private.calc_price_cents(cost, bp)` = `(cost × (10000 + bp) + 5000) / 10000` (to the cent, halves up);
+  `private.fuel_price_at` (latest entered price, else total dollars ÷ gallons of the company's non-void receipts of the
+  14 days ending that day, minimum one receipt, else not known); `private.truck_mpg_at` (latest typed value, else
+  (last − first odometer) ÷ gallons after the first fill over the truck's receipts of 90 days, at least two receipts,
+  readings never going backwards, else not known with the reason); `private.fuel_cost_cents(miles, mills, mpg)`;
+  `private.straight_miles` (great circle, 3958.8-mile radius, as src/lib/routing/route.ts).
+- `material_prices(lines)`: quotes.edit, orders.create or orders.edit: the calculated price and `calculated` only.
+  `cost_warnings(lines)`: with costs.view each line's cost, basis, markup, price, margin, below cost / below markup,
+  the cost when the rate was set and the increase (`cost_increase`: rate set before an increase and now below cost +
+  markup); without costs.view (people who make quotes or orders) only `price_to_check`. Lines are jsonb
+  `{key, material_id, unit_code, unit_rate_cents, rate_date, customer_id, pickup_location_id, on}`; up to 200; a
+  customer or location of another company is ignored. This is the check Repeat order and standing jobs (RO1) call.
+- `orders_below_markup(limit)`: costs.view; open orders (draft to on hold) whose material line's rate, set on the
+  quote's date (order from a quote) or the order date, is now below cost + markup after a cost increase, at the order's
+  pickup location, the caller's bases only; newest orders first. The Command Center item and the Profit page.
+- `profit_loads(from, to)` (costs.view, up to a year; read in pages by the app): one row per delivered load (accepted
+  tickets by delivery day in the company's time zone): revenue, material cost (ticket quantity × the cost in effect that
+  day at the order's pickup location; a ticket without a material costs nothing to buy), planned hours × truck and
+  driver rates, the fixed cost per load, miles (GPS from a connected feed while the truck was on the load, else
+  straight-line pickup → job site → the truck's next pickup that day or back to the yard; `miles_source`, `miles_note`),
+  fuel price and miles per gallon with their sources, fuel, profit, margin, `complete` and `missing` (`revenue`,
+  `unpriced_ticket`, `material_cost`, `hired_truck`, `cost_rates`, `hours`, `miles`, `fuel_price`, `mpg`). An
+  incomplete load has no profit. `report_profit` (replaced) sums complete loads only and adds the new parts and counts.
+- `demo_cost_samples()`: demo owner only, once per part (see DEMO_TENANTS §5).
+- Data download (EX1): `material_costs`, `markup_entries`, `fuel_price_entries`, `truck_mpg_entries` are part of the
+  owner's download only with costs.view (`private.data_export_cost_table`; summary leaves them out, rows refuse them).
+
+Rollbacks, newest first: `supabase/rollbacks/20261120025430_export_costs.down.sql`, `…025420_demo_cost_samples`,
+`…025410_profit_with_costs` (report_profit back to 20261120023100), `…025400_fuel_costs`, `…025300_material_costs_markups`,
+`…025200_costs_permission` (rates and profit back to billing.view / billing.manage).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

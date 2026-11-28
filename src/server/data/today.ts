@@ -2,7 +2,9 @@ import "server-only";
 import type { CommandSummary, ExceptionItem } from "@/lib/command-center/rules";
 import type { LoadCoverage, OutlookDay } from "@/lib/live/outlook";
 import { permissionModuleOn } from "@/lib/modules";
-import { can, type Access, type Permission } from "@/lib/permissions";
+import { can, canSeeCosts, type Access, type Permission } from "@/lib/permissions";
+import { profitTotals, weekStart } from "@/lib/costs/calc";
+import { profitLoads } from "@/server/data/costs";
 import { loadQueue, loadSummary, type Loaded } from "@/server/data/command-center";
 import { getDispatchDay } from "@/server/data/dispatch";
 import { listFieldReports, type FieldReportRow } from "@/server/data/field-reports";
@@ -45,6 +47,11 @@ export interface TodayFigures {
   fleet: Shown<FleetToday>;
   /** Money owed (billing.view only). */
   money: Shown<MoneyToday>;
+  /**
+   * Profit this week (FIN1, owner 2026-11-28): Monday to today, complete loads only, for people with Costs and profit;
+   * the Profit page's own rule and figures (src/lib/costs/calc.ts profitTotals).
+   */
+  profit: Shown<{ from: string; profitCents: number; marginBp: number | null; complete: number; loads: number }>;
   /** Time off waiting for this person's decision (time_off.approve). */
   timeOff: Array<{ id: string; name: string; when: string }> | null;
   /** What this person may do from Today (the server actions and the database check again). */
@@ -62,7 +69,8 @@ async function scope(access: Access) {
 export async function loadToday(access: Access): Promise<TodayFigures> {
   const { off, has, uses, ops } = await scope(access);
   const { today, timezone } = await businessToday();
-  const [summary, loads, fleet, money, timeOff] = await Promise.all([
+  const week = weekStart(today);
+  const [summary, loads, fleet, money, timeOff, profit] = await Promise.all([
     ops ? loadSummary() : Promise.resolve(null),
     // The same day as the Command Center's "Loads today" tile and the briefing (owner 2026-11-09, WK1).
     uses("dispatch.view") ? settle(loadOutlook(today, false, 1).then((o) => o.days[0] ?? null)) : Promise.resolve(null),
@@ -71,9 +79,17 @@ export async function loadToday(access: Access): Promise<TodayFigures> {
     // Money owed only with billing access (owner 2026-11-27, SEC7): the Command Center's own figure.
     uses("billing.view") ? loadMoneyOwed(today).then((m): Loaded<MoneyToday> => (m ? { ok: true, data: m } : { ok: false, error: "Could not be loaded." })) : Promise.resolve(null),
     ops && !off.includes("time_off") ? timeOffWaitingForMe(access).catch(() => null) : Promise.resolve(null),
+    // Profit this week only with Costs and profit (FIN1): the Profit page's loads and totals.
+    canSeeCosts(access) && !off.includes("reports")
+      ? profitLoads(access, week, today).then((r): Loaded<{ from: string; profitCents: number; marginBp: number | null; complete: number; loads: number }> => {
+          if (r.state !== "ok") return { ok: false, error: "Could not be loaded." };
+          const t = profitTotals(r.data);
+          return { ok: true, data: { from: week, profitCents: t.profitCents, marginBp: t.marginBp, complete: t.complete, loads: t.loads } };
+        }, () => ({ ok: false as const, error: "Could not be loaded." }))
+      : Promise.resolve(null),
   ]);
   return {
-    today, timezone, readAt: Date.now(), ops, summary, loads, fleet, money, timeOff,
+    today, timezone, readAt: Date.now(), ops, summary, loads, fleet, money, timeOff, profit,
     can: { acknowledgeUrgent: uses("dispatch.edit"), markReportSeen: has("field_reports.manage") },
   };
 }

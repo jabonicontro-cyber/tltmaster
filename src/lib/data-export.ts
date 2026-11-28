@@ -4,8 +4,11 @@ import { csvCell } from "@/lib/portal-tickets";
 // written. Pure helpers; the server streams the zip (src/server/data-export/) and the database decides who may read it
 // (public.data_export_*, migration 20261120024500: the company's owner, two-step verified, never a support visit).
 
-/** One spreadsheet per table, in this order. The table names are the database's (the only ones it lets the export read). */
-export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: string }> = [
+/**
+ * One spreadsheet per table, in this order. `costs`: only in the download of an owner with Costs and profit (FIN1,
+ * 20261120025430); the database leaves them out of the counts and refuses their rows otherwise.
+ */
+export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: string; costs?: true }> = [
   { table: "customers", file: "customers.csv", label: "Customers" },
   { table: "customer_contacts", file: "customer-contacts.csv", label: "Customer contacts" },
   { table: "customer_sites", file: "job-sites.csv", label: "Job sites" },
@@ -40,7 +43,16 @@ export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: 
   { table: "fuel_purchases", file: "fuel.csv", label: "Fuel purchases" },
   { table: "time_off_requests", file: "time-off.csv", label: "Time off requests" },
   { table: "pto_ledger", file: "time-off-balances.csv", label: "Time off balance changes" },
+  { table: "material_costs", file: "material-costs.csv", label: "Material costs (history)", costs: true },
+  { table: "markup_entries", file: "markups.csv", label: "Markups (history)", costs: true },
+  { table: "fuel_price_entries", file: "fuel-prices.csv", label: "Entered fuel prices", costs: true },
+  { table: "truck_mpg_entries", file: "truck-miles-per-gallon.csv", label: "Typed miles per gallon", costs: true },
 ];
+
+/** The sheets a download writes: the cost sheets only when the database counted them (the owner holds Costs and profit). */
+export function sheetsFor(counts: Record<string, number> | null): typeof EXPORT_SHEETS {
+  return EXPORT_SHEETS.filter((s) => !s.costs || Boolean(counts && s.table in counts));
+}
 
 /** Photos and documents per download, so a big company gets several smaller zips instead of one that times out. */
 export const FILES_PER_PART = 200;
@@ -98,7 +110,7 @@ export function readme(company: string, day: string, counts: Record<string, numb
     "Ticket photos and order documents are in separate downloads (Settings, Download your data).",
     "",
     "Spreadsheets:",
-    ...EXPORT_SHEETS.map((s) => `  ${s.file.padEnd(28)} ${s.label}${counts && s.table in counts ? ` (${counts[s.table]})` : ""}`),
+    ...EXPORT_SHEETS.map((s) => `  ${s.file.padEnd(28)} ${s.label}${counts && s.table in counts ? ` (${counts[s.table]})` : s.costs && counts ? " (not included: only with Costs and profit)" : ""}`),
     "",
   ];
   return lines.join("\r\n");

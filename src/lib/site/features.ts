@@ -164,6 +164,33 @@ export const FEATURES: Feature[] = [
     verified: "2026-11-04",
   },
   {
+    // FIN1 (owner 2026-11-28). Not published: publishing is the owner's decision, and the database update
+    // (20261120025200 .. 025430) is not on the hosted database yet.
+    id: "costs-markup-profit",
+    name: "Costs, markup and profit",
+    category: "insight",
+    problem: "Quotes are priced from memory, a supplier raises the price and old rates keep being honored, and nobody sees which loads lose money once the stone and the fuel are paid for.",
+    how: "The owner enters what each material costs at each pit (with dates), a markup and the fuel price or receipts. Quotes fill cost + markup as the price; the editor, repeat orders and the Command Center warn when a rate set before a cost increase is now below the markup; Reports → Profit shows every load's revenue, material, truck and driver time, fuel and margin.",
+    value: "Prices follow costs, cost increases are caught before the load runs, and profit per load is shown with what is actual and what is estimated.",
+    points: [
+      "Material cost per pit with a dated history; markups by company, material and customer",
+      "Calculated price in quotes without showing the cost to the person quoting",
+      "Warnings when an old rate is honored after a cost increase; nothing is repriced automatically",
+      "Profit per load by customer, material, truck, driver and week, lowest margins first",
+      "Costs and profit only for people the owner allows",
+    ],
+    limitations: [
+      "Miles are straight-line estimates until the Route Planner's road distances or a GPS provider are connected",
+      "Truck and driver time come from planned hours and flat rates; hauler pay for hired trucks is not included",
+    ],
+    status: "in_demo",
+    published: false,
+    routes: ["/reports/profit", "/settings"],
+    screenshots: [],
+    related: ["load-profit", "pricing-help", "orders"],
+    verified: "2026-11-28",
+  },
+  {
     id: "parts-inventory",
     name: "Shop parts",
     category: "fleet",

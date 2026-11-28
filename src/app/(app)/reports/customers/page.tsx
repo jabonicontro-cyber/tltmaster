@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import { addDays, formatDate } from "@/lib/dates";
 import { cashForecast, orderingLess, payingSlower, type OpenInvoice, type OrderPoint, type PaidInvoice } from "@/lib/insights/customers";
 import { formatCents } from "@/lib/money";
-import { can, canSeeSalesTotals } from "@/lib/permissions";
+import { can, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
 import { orderTotals } from "@/server/data/sales-money";
 import { requireAccess } from "@/server/auth";
 import { listInvoices } from "@/server/data/invoices";
@@ -41,8 +41,9 @@ export default async function CustomerInsightsPage() {
       : Promise.resolve([]),
     billing ? listInvoices().catch(() => null) : Promise.resolve(null),
   ]);
-  // Most profitable customers (owner 2026-11-02): profit per customer over the last 90 days (B104 cost rates).
-  const profit = billing
+  // Most profitable customers (owner 2026-11-02): profit per customer over the last 90 days (B104 cost rates; material
+  // and fuel since FIN1). Only with Costs and profit (owner 2026-11-28).
+  const profit = canSeeCosts(access)
     ? await supabase.rpc("report_profit", { p_from: addDays(today, -90), p_to: addDays(today, -1) })
         .then((r) => (r.error ? null : (r.data as { has_rates: boolean; by_customer: Array<{ name: string; loads: number; revenue_cents: number; cost_cents: number; profit_cents: number }> })))
     : null;
@@ -97,11 +98,11 @@ export default async function CustomerInsightsPage() {
         </Card>
       )}
 
-      {billing && profit && (
+      {profit && (
         <Card className="mb-5">
           <CardHeader
             title="Most profitable customers"
-            description={profit.has_rates ? "Last 90 days: revenue from delivered tickets minus your cost rates on each load's hours. An estimate." : "Last 90 days by revenue. Add cost rates (Settings → Cost rates) to rank by profit."}
+            description={profit.has_rates ? "Last 90 days: revenue from delivered tickets minus material, truck and driver time, the cost per load and fuel, on loads where every figure is known. An estimate." : "Last 90 days by revenue. Add cost rates (Settings → Cost rates) to rank by profit."}
           />
           {topProfit.length === 0 ? <CardBody><EmptyState title="No priced deliveries in the last 90 days" /></CardBody> : (
             <ol className="divide-y divide-line border-t border-line" aria-label="Most profitable customers">

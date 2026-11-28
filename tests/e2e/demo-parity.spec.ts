@@ -254,6 +254,25 @@ test("every demo mode opens its pages and each feature shows sample data", async
         // The presenter's own driver report (the seed's delay; demo_field_report_samples gives an owner without one theirs).
         await expect(page.getByRole("list", { name: "My reports" }).getByRole("listitem").first(), `${role} My reports`).toBeVisible();
       }
+      // Costs, markup and profit (FIN1, samples.ts demo_cost_samples): only the Owner mode has Costs and profit. It sees
+      // profit per load with sample costs (and an incomplete load), the material costs, and the Command Center item for
+      // open orders below the markup after the sample cost increase; every other mode is refused and sees no cost.
+      await visit(page, "/reports/profit");
+      if (role === "owner") {
+        await expect(page.getByRole("heading", { level: 1, name: "Profit" }), "owner Profit page").toBeVisible();
+        await expect(page.getByTestId("profit-load").first(), "owner profit per load").toBeVisible();
+        await expect(page.locator("[data-testid=profit-load][data-complete=yes]").first(), "owner complete load").toBeVisible();
+        await expect(page.getByRole("table", { name: "Orders below markup" }).getByRole("row").nth(1), "owner orders below markup").toBeVisible();
+        await visit(page, "/settings?tab=material-costs");
+        await expect(page.getByRole("table", { name: "Material costs in effect today" }).getByRole("row").nth(1), "owner material costs").toBeVisible();
+      } else {
+        await expect(page, `${role} has no Profit page`).toHaveURL(/no-access/);
+        await visit(page, "/settings?tab=material-costs");
+        await expect(page.getByRole("table", { name: "Material costs in effect today" }), `${role} no material costs`).toHaveCount(0);
+      }
+      await visit(page, "/command-center");
+      if (role === "owner") await expect(page.getByRole("listitem", { name: "Open orders below your markup after a cost increase" }), "owner cost-increase item").toBeVisible();
+      else await expect(page.getByText("Open orders below your markup after a cost increase"), `${role} no cost item`).toHaveCount(0);
       // Money owed (Command Center, billing permission): the demo's issued sample invoices (one 45 days past due,
       // samples.ts demo_invoice_samples) show as owed and overdue; roles without billing never see the tile.
       await visit(page, "/command-center");
@@ -274,6 +293,9 @@ test("every demo mode opens its pages and each feature shows sample data", async
         await expect(page.getByTestId("today-reports"), `${role} Today has the sample driver reports`).not.toHaveAttribute("data-value", "0");
         if (role === "owner" || role === "office") await expect(page.getByText("Money owed", { exact: true }), `${role} Today money owed`).toBeVisible();
         else await expect(page.getByText("Money owed", { exact: true }), `${role} Today has no billing`).toHaveCount(0);
+        // Profit this week (FIN1): the Owner mode only.
+        if (role === "owner") await expect(page.getByText("Profit this week", { exact: true }), "owner Today profit").toBeVisible();
+        else await expect(page.getByText("Profit this week", { exact: true }), `${role} Today has no profit`).toHaveCount(0);
         await visit(page, "/today/loads");
         await expect(page.getByRole("list", { name: "Loads today" }).getByRole("listitem").first(), `${role} Today loads list`).toBeVisible();
         await visit(page, "/today/reports");

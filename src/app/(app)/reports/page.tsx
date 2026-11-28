@@ -13,7 +13,7 @@ import { addDays, formatDate, isIsoDate } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
 import { requireAccess } from "@/server/auth";
-import { can, canSeeSalesTotals } from "@/lib/permissions";
+import { can, canManageCosts, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
 import { ProfitSection, type ProfitReport } from "@/components/reports/profit-section";
 import { QuoteOutcomesSection } from "@/components/reports/quote-outcomes";
 import { loadQuoteOutcomes } from "@/server/data/quote-outcomes";
@@ -167,8 +167,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const quoteOutcomes = can(access, "quotes.view") && !off.includes("quotes") ? await loadQuoteOutcomes(from, to, timezone).catch(() => null) : null;
   // Driver scorecard (B96): every driver, for people with dispatch or employee access (the database checks it again).
   const scorecard = can(access, "dispatch.view") || can(access, "employees.view") ? await loadScorecard(from, to).catch(() => null) : null;
-  // Profit per load (B104) for people who see billing; missing before the update is installed.
-  const profit = can(access, "billing.view") ? await supabase.rpc("report_profit", { p_from: from, p_to: to }).then((x) => (x.error ? null : (x.data as ProfitReport))) : null;
+  // Profit per load (B104; material and fuel since FIN1) only with Costs and profit (owner 2026-11-28).
+  const profit = canSeeCosts(access) ? await supabase.rpc("report_profit", { p_from: from, p_to: to }).then((x) => (x.error ? null : (x.data as ProfitReport))) : null;
   const byBase = bases && bases.length > 1 ? await baseSummary(from, to) : [];
   const short = (d: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`));
   const trend = series.map((x, i) => ({
@@ -186,7 +186,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title="Reports"
         description={`Measured from your own records, ${formatDate(from)} – ${formatDate(to)}. Nothing here is estimated; where data is missing, the report says so.`}
-        actions={<span className="flex flex-wrap gap-2"><ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
+        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}<ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
       />
       <form className="mb-6 flex flex-wrap items-end gap-x-3 gap-y-4" aria-label="Period">
         <nav aria-label="Periods" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">
@@ -363,7 +363,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           {profit ? (
             <>
               <h2 className="pt-2 text-lg font-semibold tracking-[-0.015em]">Profit</h2>
-              <ProfitSection data={profit} canEditRates={can(access, "billing.manage")} />
+              <ProfitSection data={profit} canEditRates={canManageCosts(access)} />
             </>
           ) : null}
         </div>

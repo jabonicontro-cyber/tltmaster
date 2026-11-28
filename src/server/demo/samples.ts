@@ -203,6 +203,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Pickups (UX7): open orders load at one of the demo's quarries or plants, so drivers see "Load at" with Navigate.
   // Orders numbered …5 are left without one (the "Not set" case). An existing pickup is never changed.
   note("order pickups", await orderPickups(db));
+  // Costs, markup and profit (FIN1, 20261120025420), after the pickups: fictional material costs (one that went up two
+  // days ago, so open orders priced before show the cost-increase warning), markups, an entered fuel price and typed miles
+  // per gallon for all but one truck (its loads read "fuel cost not known"). Each part once per demo.
+  note("costs, markups and fuel", await rpcCount(db, "demo_cost_samples"));
   // Stops (MK2): one of today's assigned orders makes two deliveries from its pickup, with appointment windows and
   // reference numbers, so the order page, the board and the driver's card show stops. Once per demo.
   note("order stops", await orderStopSamples(db, today));

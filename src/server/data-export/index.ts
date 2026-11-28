@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { EXPORT_SHEETS, FILES_PER_PART, csvLine, csvRows, exportFolder, extensionOf, readme, safeName } from "@/lib/data-export";
+import { FILES_PER_PART, csvLine, csvRows, exportFolder, extensionOf, readme, safeName, sheetsFor } from "@/lib/data-export";
 import { ZIP_LIMIT, ZipWriter } from "./zip";
 
 // "Download all your data" (owner 2026-11-17; master plan §12 EX1). The zips are produced while they download: each
@@ -58,7 +58,7 @@ export async function* spreadsheetsZip(db: Db, company: string, day: string, cou
   const folder = exportFolder(company, day);
   const problems: string[] = [];
   yield* zip.deflated(`${folder}/README.txt`, once(readme(company, day, counts)));
-  for (const s of EXPORT_SHEETS) yield* zip.deflated(`${folder}/${s.file}`, sheet(db, s.table, problems, s.file));
+  for (const s of sheetsFor(counts)) yield* zip.deflated(`${folder}/${s.file}`, sheet(db, s.table, problems, s.file));
   if (problems.length) yield* zip.deflated(`${folder}/NOT-COMPLETE.txt`, once(["Some records could not be read; download again to get them:", ...problems, ""].join("\r\n")));
   yield* zip.finish();
 }

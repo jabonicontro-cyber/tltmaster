@@ -27,7 +27,9 @@ import { urgentSummary } from "@/lib/command-center/urgent";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate, formatDateTime, isIsoDate } from "@/lib/dates";
 import { formatTime } from "@/lib/orders/schedule";
-import { can, canConfirmPrices, type Permission } from "@/lib/permissions";
+import { can, canConfirmPrices, canSeeCosts, type Permission } from "@/lib/permissions";
+import { costIncreaseRow } from "@/lib/costs/command-center";
+import { ordersBelowMarkup } from "@/server/data/costs";
 import { pendingPriceChecks } from "@/server/data/orders";
 import { priceCheckRow } from "@/lib/orders/price-check";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
@@ -127,6 +129,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // Time off waiting for this person's decision (O1): an app-level row in the queue for time_off.approve holders (the
   // database-built queue has no such kind); nothing shown if it cannot be read, or while Time Off is switched off.
   const timeOffP = ops && !off.includes("time_off") ? timeOffWaitingForMe(access).catch(() => null) : Promise.resolve(null);
+  // Open orders below the markup after a cost increase (FIN1): an app-level row for people with Costs and profit only
+  // (the database refuses everyone else); nothing shown if it cannot be read, or while Orders is switched off.
+  const costsP = ops && canSeeCosts(access) && !off.includes("orders") ? ordersBelowMarkup(access, 1).then((r) => (r.state === "ok" ? r.data : null)).catch(() => null) : Promise.resolve(null);
   const [attention, activity, people, names, layout, quotes, customers, fleet, driver, outlook, speed, weather, leaks, support, money] = await Promise.all([
     ops ? loadOverview({ kind, mine, page, hidden, mineLimit: 5 }) : Promise.resolve(null),
     loadActivity(access, activityPage),
@@ -270,7 +275,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   if (ops) {
     const priceRow = priceCheckRow(await priceChecksP);
     const timeOffRow = timeOffWaitingRow((await timeOffP) ?? []);
-    const appRows = [priceRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
+    const costRow = costIncreaseRow(await costsP);
+    const appRows = [priceRow, costRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
     const kindRows: AttentionKindRow[] = s
       ? EXCEPTION_KINDS.filter((k) => (s.by_kind[k] ?? 0) > 0)
           .map((k): AttentionKindRow => {

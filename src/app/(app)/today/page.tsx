@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { CalendarOff, ChevronRight, ClipboardCheck, MessageSquareWarning, Siren, Truck, UserCheck, Wallet } from "lucide-react";
+import { CalendarOff, ChevronRight, ClipboardCheck, MessageSquareWarning, Siren, TrendingUp, Truck, UserCheck, Wallet } from "lucide-react";
+import { percentLabel } from "@/lib/costs/calc";
 import type { ReactNode } from "react";
 import { Freshness } from "@/components/companion/freshness";
 import { RefreshButton } from "@/components/command-center/refresh-button";
@@ -100,6 +101,8 @@ export default async function TodayPage() {
   }
   // Money owed only with billing access (the loader asks for it only then): the Command Center's own figure.
   if (t.money) tiles.push(<MoneyFigure key="money" money={t.money.ok ? t.money.data : null} />);
+  // Profit this week only with Costs and profit (FIN1, owner 2026-11-28): the Profit page's own figure.
+  if (t.profit) tiles.push(<ProfitFigure key="profit" profit={t.profit.ok ? t.profit.data : null} />);
 
   const waiting = t.timeOff ?? [];
   const summaryFailed = t.summary !== null && !t.summary.ok;
@@ -115,7 +118,7 @@ export default async function TodayPage() {
         </div>
       </div>
 
-      {!t.ops && !t.money ? (
+      {!t.ops && !t.money && !t.profit ? (
         <div className="rounded-panel border border-line/70 bg-card shadow-card">
           <EmptyState
             as="h2"
@@ -184,6 +187,32 @@ function Unreadable({ label }: { label: string }) {
     <StatTile icon={<Truck />} label={label} value="–" muted>
       <span className="text-muted">Could not be loaded. Refresh in a moment.</span>
     </StatTile>
+  );
+}
+
+/**
+ * Profit this week (Costs and profit only): complete loads from Monday to today; incomplete loads are counted beside it
+ * and never guessed. The Profit page itself is on the full website.
+ */
+function ProfitFigure({ profit }: { profit: { from: string; profitCents: number; marginBp: number | null; complete: number; loads: number } | null }) {
+  const wide = "col-span-2";
+  if (!profit) return <StatTile icon={<TrendingUp />} label="Profit this week" value="–" muted className={wide}><span className="text-muted">Could not be loaded. Refresh in a moment.</span></StatTile>;
+  const left = profit.loads - profit.complete;
+  return (
+    <div className={cn(wide, "min-w-0")} data-testid="today-profit" data-value={profit.profitCents}>
+      <StatTile icon={<TrendingUp />} tone={profit.complete === 0 ? "neutral" : profit.profitCents < 0 ? "critical" : "green"} label="Profit this week" value={profit.complete === 0 ? "–" : dollars(profit.profitCents)} muted={profit.complete === 0} className="h-full">
+        {profit.loads === 0 ? (
+          <span className="text-muted">No delivered loads since Monday yet</span>
+        ) : profit.complete === 0 ? (
+          <span className="text-muted">{profit.loads} load{profit.loads === 1 ? "" : "s"} delivered, each missing a figure (material, fuel or rates): see Profit on the website</span>
+        ) : (
+          <span className="flex flex-col">
+            <span className="text-muted">Estimated, {profit.complete} of {profit.loads} load{profit.loads === 1 ? "" : "s"} since Monday{profit.marginBp !== null ? ` · margin ${percentLabel(profit.marginBp)}` : ""}</span>
+            {left > 0 && <span className="text-amber-700">{left} incomplete, left out</span>}
+          </span>
+        )}
+      </StatTile>
+    </div>
   );
 }
 

@@ -15,6 +15,8 @@ const SERVICE_ONLY_TABLES = new Set(["accounting_connection_secrets", "telematic
 
 const TENANT_TABLES = [
   "haulers", "hauler_documents", "hauler_offers",
+  // FIN1 (20261120025300, 20261120025400): costs.view only.
+  "material_costs", "markup_entries", "fuel_price_entries", "truck_mpg_entries",
   "dispatch_bases", "base_members", "customer_activities", "crm_opportunities", "crm_opportunity_events", "customer_tasks",
   "comm_settings", "conversations", "conversation_members", "messages", "message_revisions", "conversation_events",
   "user_presence", "comm_preferences", "comm_notifications", "announcements", "announcement_revisions", "announcement_receipts",
@@ -80,7 +82,8 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "private.safety_incident_for_manage", "private.safety_log", "public.safety_report", "public.safety_investigate",
   "public.safety_add_witness", "public.safety_add_action", "public.safety_complete_action", "public.safety_close",
   "public.safety_photo_begin", "public.safety_photo_path", "public.my_safety_reports", "public.demo_safety_samples",
-  // Profit per load (20261120004400): set_cost_rates needs billing.manage; report_profit needs billing.view and reads
+  // Profit per load (20261120004400): set_cost_rates needs costs.manage (billing.manage before FIN1, 20261120025200);
+  // report_profit needs costs.view (billing.view before FIN1) and reads
   // only the caller's company; demo_cost_rates needs the demo owner.
   "public.set_cost_rates", "public.report_profit", "public.demo_cost_rates",
   // Parts inventory (20261120004500): stock changes need maintenance.manage on the caller's company; costs are kept
@@ -114,7 +117,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // B111 wait times (20261120005200): the load's own driver or dispatch.edit marks Arrived / Left; office corrections
   // dispatch.edit; free time settings.manage. Track only: nothing is billed.
   "public.wait_time_save_settings", "private.stop_time_writer", "private.is_my_load", "public.load_stop_mark", "public.load_stop_mark_at", "public.load_stop_set", "public.demo_wait_time_samples",
-  // B113 cost per empty mile (20261120005300): billing.manage; demo sample for demo owners only.
+  // B113 cost per empty mile (20261120005300): costs.manage since FIN1 (billing.manage before); demo sample for demo owners only.
   "public.set_empty_mile_cost", "public.demo_empty_mile_cost",
   // Priority customers (20261120005400): customers.edit; demo sample for demo owners only.
   "public.set_customer_priority", "public.demo_priority_customer",
@@ -476,6 +479,17 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // companies. Claim, report and housekeeping are for the service role only (authenticated cannot execute them).
   "public.push_register_device", "public.push_unregister_device", "public.push_claim", "public.push_report", "public.push_housekeeping",
   "private.push_from_notification", "private.push_queue_deliveries", "private.push_release_holds", "private.push_time_label",
+  // Costs, markup and profit (FIN1, 20261120025200 .. 20261120025420). costs_ok answers for the caller's own permission
+  // only; require_costs_view / require_costs_manage return private.require_company() after costs.view (and costs.manage,
+  // never during a support visit). The lookups (material_cost_at, markup_at, cost_line_check, order_rate_date,
+  // fuel_price_at, truck_mpg_at, profit_load_rows) take a company id but are private, not granted, and called only with
+  // require_company()'s company. Writers: costs.manage on the caller's company (materials, locations, customers and
+  // trucks checked in that company); readers: costs.view (material_prices: quotes.edit / orders.create / orders.edit,
+  // the price only; cost_warnings without costs.view: "price to be checked" only); demo samples: the demo owner only.
+  "private.costs_ok", "private.require_costs_view", "private.require_costs_manage", "private.material_cost_at", "private.markup_at",
+  "private.cost_line_check", "private.order_rate_date", "private.fuel_price_at", "private.truck_mpg_at", "private.profit_load_rows",
+  "public.material_prices", "public.cost_warnings", "public.orders_below_markup", "public.set_material_cost", "public.remove_material_cost",
+  "public.set_markup", "public.set_fuel_price", "public.set_truck_mpg", "public.fuel_cost_status", "public.profit_loads", "public.demo_cost_samples",
 ];
 
 /**
