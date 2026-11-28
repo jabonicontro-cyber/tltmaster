@@ -12,6 +12,8 @@ import { createClient } from "@/server/supabase/server";
 import { businessToday } from "./settings";
 import { hiredIds } from "./hired-trucks";
 import { creditHolds } from "@/server/credit";
+import { canSeeCosts } from "@/lib/permissions";
+import { getAccess } from "@/server/auth";
 
 export const DISPATCHABLE = ["scheduled", "dispatched", "in_progress", "partially_completed"];
 
@@ -181,11 +183,12 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
   }
 
   const hired = await hiredIds();
-  // Empty miles (B113): the yard where trucks start, and the cost per mile for people who see billing (RLS hides the
+  // Empty miles (B113): the yard where trucks start, and the cost per mile for people with Costs and profit (FIN1; RLS hides the
   // rates from everyone else, so they see miles only). Missing either: miles without a cost, or no miles.
   const [yardRow, rateRow] = await Promise.all([
     supabase.from("company_settings").select("yard_latitude, yard_longitude").maybeSingle(),
-    supabase.from("company_cost_rates").select("empty_mile_cents").maybeSingle(),
+    // A demo role preview without Costs and profit gets no cost, even though the database answers for the real person.
+    canSeeCosts(await getAccess()) ? supabase.from("company_cost_rates").select("empty_mile_cents").maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
   const y = yardRow.data as { yard_latitude: number | string | null; yard_longitude: number | string | null } | null;
   const yard = y && y.yard_latitude != null && y.yard_longitude != null ? { lat: Number(y.yard_latitude), lng: Number(y.yard_longitude) } : null;

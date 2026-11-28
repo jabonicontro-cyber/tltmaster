@@ -24,7 +24,7 @@ export function CostRatesForm({ rates, canEdit, mileSupported = false }: { rates
   return (
     <form onSubmit={onSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3" noValidate data-guard-unsaved aria-label="Cost rates">
       <div className="sm:col-span-3"><FormError message={formError} /></div>
-      <Field label="Truck cost per hour ($)" htmlFor="cr-truck" hint="Fuel, payments, insurance, maintenance: your own figure.">
+      <Field label="Truck cost per hour ($)" htmlFor="cr-truck" hint="Payments, insurance, maintenance: your own figure. Fuel is counted separately (Fuel cost).">
         <Input id="cr-truck" name="truck_hour" inputMode="decimal" defaultValue={dollars(rates?.truck_hour_cents ?? null)} disabled={!canEdit} />
       </Field>
       <Field label="Driver cost per hour ($)" htmlFor="cr-driver" hint="Wages and payroll costs.">

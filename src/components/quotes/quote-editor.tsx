@@ -27,6 +27,9 @@ import type { ChargeItemRow, ContactRow, EffectivePrice, MaterialRow, SiteRow, U
 import { quickCreateCustomer } from "@/app/(app)/customers/actions";
 import { loadOrderCustomerContext, saveOrderDraft } from "@/app/(app)/orders/actions";
 import { loadCustomerContext, saveQuoteDraft } from "@/app/(app)/quotes/actions";
+import { priceMaterialLines } from "@/app/(app)/quotes/pricing-actions";
+import { lineWarning, noPriceReason, percentLabel } from "@/lib/costs/calc";
+import type { LinePricing } from "@/lib/costs/calc";
 import { haulsAggregate, vocabulary } from "@/lib/industry";
 import { defaultLineUnit } from "@/lib/line-defaults";
 
@@ -44,6 +47,15 @@ export interface EditorLine {
   taxable: boolean;
   /** A free-form line (no configured charge). */
   isCustom?: boolean;
+  /**
+   * When this line's rate was set (FIN1): undefined = as loaded (the document's rate date), null = set now in this
+   * editor (typed, filled from the price list or calculated).
+   */
+  rateDate?: string | null;
+  /** The rate was filled with the calculated price (cost + markup) and not changed since. */
+  calculated?: boolean;
+  /** The calculated price that was filled, to refill an untouched line when the customer or date changes. */
+  calcCents?: number | null;
 }
 
 export interface EditorState {
@@ -124,6 +136,16 @@ interface Props {
    * sees and types the per-unit rates; the amounts and totals are left out.
    */
   showTotals?: boolean;
+  /**
+   * Costs and profit (FIN1, owner 2026-11-28): the person (as the app shows them, a demo role preview included) sees the
+   * cost and markup behind a calculated price and the below-cost, below-markup and cost-increase warnings. Everyone else
+   * gets the calculated price only, and "price to be checked" when a rate is below it.
+   */
+  seesCosts?: boolean;
+  /** When the loaded lines' rates were set: the quote's date, or for an order its quote's date or the order date. */
+  rateDate?: string | null;
+  /** The order's pickup location (the material cost depends on it); quotes have none. */
+  pickupLocationId?: string | null;
 }
 
 let keySeq = 0;
@@ -144,7 +166,7 @@ function toCalcLine(l: EditorLine): CalcLine {
   };
 }
 
-export function QuoteEditor({ industry, initial, initialContext, customers: initialCustomers, materials, charges, units, defaultTaxRateBp, validityDays, canOverride, canEditCustomers, priceLists, revisionReason, mode = "quote", taxLocked = false, typedPriceChecked = false, canSetTaxDefault = false, heldCustomers = [], showTotals = true }: Props) {
+export function QuoteEditor({ industry, initial, initialContext, customers: initialCustomers, materials, charges, units, defaultTaxRateBp, validityDays, canOverride, canEditCustomers, priceLists, revisionReason, mode = "quote", taxLocked = false, typedPriceChecked = false, canSetTaxDefault = false, heldCustomers = [], showTotals = true, seesCosts = false, rateDate = null, pickupLocationId = null }: Props) {
   const router = useRouter();
   const isOrder = mode === "order";
   const words = vocabulary(industry);
@@ -205,6 +227,49 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
     if (l.calcMethod === "per_unit") return parseMoneyToCents(l.rate) !== cat.rate_cents;
     return parsePercentToBp(l.percent) !== cat.percent_bp;
   }
+
+  // Calculated prices (FIN1): cost + markup for material lines, read from the server whenever a material, unit, customer
+  // or date changes. A material line without a price-list rate and with no rate yet is filled with it (marked
+  // "Calculated price"); a rate the person typed is never replaced. With Costs and profit the cost and markup come too.
+  const [pricing, setPricing] = useState<Record<string, LinePricing>>({});
+  const effectiveRateDate = (l: EditorLine) => (l.rateDate === undefined ? (l.rate ? rateDate : null) : l.rateDate);
+  const pricingKey = JSON.stringify([
+    state.customerId, state.quoteDate,
+    state.lines.filter((l) => l.kind === "material" && l.calcMethod === "per_unit" && l.materialId && l.unitCode).map((l) => [l.key, l.materialId, l.unitCode, effectiveRateDate(l)]),
+  ]);
+  const pricingKeyRef = useRef("");
+  useEffect(() => {
+    pricingKeyRef.current = pricingKey;
+    const [customerId, on, lines] = JSON.parse(pricingKey) as [string, string, Array<[string, string, string, string | null]>];
+    if (!customerId || !on || lines.length === 0) {
+      // Nothing to price (stale entries are keyed by line and simply unused).
+      return;
+    }
+    const timer = setTimeout(async () => {
+      const r = await priceMaterialLines({
+        customerId, pickupLocationId, on,
+        lines: lines.map(([key, materialId, unitCode, rd]) => ({ key, materialId, unitCode, rateDate: rd })),
+      }).catch(() => null);
+      if (!r?.ok || pricingKeyRef.current !== pricingKey) return;
+      const map = Object.fromEntries(r.data.map((p) => [p.key, p]));
+      setPricing(map);
+      setState((s) => {
+        let changed = false;
+        const next = s.lines.map((l) => {
+          const p = map[l.key];
+          if (!p || p.priceCents === null || l.kind !== "material" || catalogFor(l)) return l;
+          const untouched = l.rate === "" || (l.calculated && l.calcCents !== null && l.calcCents !== undefined && parseMoneyToCents(l.rate) === l.calcCents);
+          if (!untouched || (l.calculated && l.calcCents === p.priceCents)) return l;
+          changed = true;
+          return { ...l, rate: centsToInput(p.priceCents), calculated: true, calcCents: p.priceCents, rateDate: null };
+        });
+        return changed ? { ...s, lines: next } : s;
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+    // catalogFor reads the current price list; the key above captures everything that changes the prices.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pricingKey, pickupLocationId]);
 
   function update(patch: Partial<EditorState>) {
     setState((s) => ({ ...s, ...patch }));
@@ -298,6 +363,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
       quantity: type === "custom" ? "1" : "",
       rate: "",
       percent: "",
+      rateDate: null,
       taxable: false,
     };
     update({ lines: [...state.lines, line] });
@@ -316,6 +382,9 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
       description: m.name,
       unitCode: m.default_unit_code,
       rate: p ? centsToInput(p.rate_cents) : "",
+      rateDate: null,
+      calculated: false,
+      calcCents: null,
       taxable: m.taxable_default,
     });
   }
@@ -354,7 +423,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
     const p = catalogFor({ ...l, unitCode });
     const oldP = catalogFor(l);
     const untouched = !l.rate || (oldP && parseMoneyToCents(l.rate) === oldP.rate_cents);
-    updateLine(l.key, { unitCode, ...(untouched ? { rate: p ? centsToInput(p.rate_cents) : "" } : {}) });
+    updateLine(l.key, { unitCode, ...(untouched || l.calculated ? { rate: p ? centsToInput(p.rate_cents) : "", rateDate: null, calculated: false, calcCents: null } : {}) });
   }
 
   function moveLine(index: number, delta: number) {
@@ -681,6 +750,12 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
                   ? [...state.lines.slice(0, i)].reverse().find((x) => x.kind === "material" && x.unitCode === l.unitCode && parseQuantityToMilli(x.quantity) !== null)
                   : undefined;
                 const haulDiffers = Boolean(material && parseQuantityToMilli(l.quantity) !== null && parseQuantityToMilli(material.quantity) !== parseQuantityToMilli(l.quantity));
+                // FIN1: the calculated price and the cost warnings of a material line.
+                const pr = l.kind === "material" && l.calcMethod === "per_unit" ? pricing[l.key] : undefined;
+                const rateCents = parseMoneyToCents(l.rate);
+                const calcShown = Boolean(l.calculated && pr && pr.priceCents !== null && rateCents === pr.priceCents);
+                const warning = pr ? lineWarning({ rateCents, unit: unitPer(l.unitCode), detail: seesCosts ? pr.detail : null, priceCents: pr.priceCents }) : { kind: "none" as const };
+                const why = seesCosts && pr?.detail && pr.priceCents === null && !cat ? noPriceReason(pr.detail) : null;
                 return (
                   <li key={l.key} className="grid grid-cols-12 gap-x-3 gap-y-2 px-5 py-4 sm:px-6" aria-label={`Line ${i + 1}`}>
                     <div className="col-span-12 flex items-center gap-2 text-sm font-semibold text-muted lg:hidden">Line {i + 1}</div>
@@ -771,7 +846,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
                             className="text-right tabular"
                             value={l.rate}
                             aria-invalid={Boolean(lineError(i, "rate")) || (l.rate !== "" && parseMoneyToCents(l.rate) === null) || undefined}
-                            onChange={(e) => updateLine(l.key, { rate: e.target.value })}
+                            onChange={(e) => updateLine(l.key, { rate: e.target.value, rateDate: null, calculated: false })}
                           />
                           {lineError(i, "rate") && <p className="mt-1 text-sm text-red-700">{lineError(i, "rate")}</p>}
                         </div>
@@ -808,6 +883,24 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
                       </p>
                     )}
 
+                    {/* FIN1: warnings only; the line still saves at the rate shown and nothing is repriced. */}
+                    {warning.kind === "check" && (
+                      <p className="col-span-12 text-sm text-amber-800" role="status" data-testid="price-to-check">
+                        Price to be checked: this rate is below the company&apos;s calculated price. Someone who sets prices decides.
+                      </p>
+                    )}
+                    {(warning.kind === "below_cost" || warning.kind === "below_markup" || warning.kind === "cost_increase") && (
+                      <p className={cn("col-span-12 flex flex-wrap items-center gap-x-2 text-sm", warning.kind === "below_cost" ? "text-critical" : "text-amber-800")} role="status" data-testid="cost-warning" data-kind={warning.kind}>
+                        <span>{warning.text}</span>
+                        {pr?.priceCents !== null && pr?.priceCents !== undefined && (
+                          <button type="button" className="font-semibold underline" onClick={() => updateLine(l.key, { rate: centsToInput(pr.priceCents), rateDate: null, calculated: true, calcCents: pr.priceCents })}>
+                            Use {formatCents(pr.priceCents)}
+                          </button>
+                        )}
+                      </p>
+                    )}
+                    {why && <p className="col-span-12 text-sm text-muted" data-testid="no-calculated-price">{why}</p>}
+
                     <div className="col-span-12 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                       <Checkbox checked={l.taxable} disabled={taxLocked} onChange={(e) => updateLine(l.key, { taxable: e.target.checked })} label="Taxable" />
                       {taxLocked && <span className="text-xs text-muted">Tax comes from the customer&apos;s setting; the office changes it.</span>}
@@ -839,7 +932,12 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
                           Override: configured {cat?.rate_cents !== null && cat?.rate_cents !== undefined ? formatCents(cat.rate_cents) : formatBp(cat?.percent_bp ?? 0)}
                         </Badge>
                       )}
-                      {!cat && (l.materialId || l.chargeItemId || l.isCustom) && (typedPriceChecked
+                      {calcShown && (
+                        <span className="text-muted" data-testid="calculated-price">
+                          Calculated price{seesCosts && pr?.detail?.costCents !== null && pr?.detail?.costCents !== undefined ? `: cost ${formatCents(pr.detail.costCents)} + ${percentLabel(pr.detail.markupBp)} markup` : " (cost + markup)"}
+                        </span>
+                      )}
+                      {!cat && !calcShown && (l.materialId || l.chargeItemId || l.isCustom) && (typedPriceChecked
                         ? <span className="text-muted">No price-list rate: type the price. The office checks it before billing.</span>
                         : (l.materialId || l.chargeItemId) && <span className="text-muted">No configured rate: enter manually</span>)}
                       <div className="ml-auto flex gap-1">

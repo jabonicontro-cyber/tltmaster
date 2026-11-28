@@ -8,8 +8,8 @@ import { companySettingsSchema, inviteSchema, sequenceSchema, userAccessSchema }
 import { uuid } from "@/lib/schemas/common";
 import { INDUSTRIES, INDUSTRY_LABELS, type Industry } from "@/lib/industry";
 import { MODULE_KEYS, dependencyProblem, modulesOff, moduleInfo, type ModuleKey } from "@/lib/modules";
-import { PERMISSIONS, ROLES, type AppRole } from "@/lib/permissions";
-import { assertPermission } from "@/server/auth";
+import { PERMISSIONS, ROLES, canManageCosts, type AppRole } from "@/lib/permissions";
+import { assertPermission, PermissionError } from "@/server/auth";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
 import { inviteMember } from "@/server/people/invite";
@@ -218,10 +218,12 @@ export async function saveDailySummary(formData: FormData): Promise<ActionResult
 }
 
 
-/** The company's own cost rates for profit per load (B104; billing.manage, checked again by the database). Empty = not set. */
+/** The company's own cost rates for profit per load (B104; costs.manage since FIN1, checked again by the database). Empty = not set. */
 export async function saveCostRates(formData: FormData): Promise<ActionResult> {
   return guard(async () => {
-    await assertPermission("billing.manage");
+    // Costs and profit (FIN1, 20261120025200): costs.manage with costs.view, never during a support visit.
+    const access = await assertPermission("costs.manage");
+    if (!canManageCosts(access)) throw new PermissionError("costs.manage");
     const cents = (k: string): number | null | "bad" => {
       const v = String(formData.get(k) ?? "").trim();
       if (!v) return null;

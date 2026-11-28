@@ -14,7 +14,7 @@ import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatBp, formatCents } from "@/lib/money";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { can } from "@/lib/permissions";
+import { can, canSeeCosts } from "@/lib/permissions";
 import { isPastExpiration, QUOTE_STATUS_LABELS } from "@/lib/quotes/status";
 import { quoteHistory } from "@/lib/quotes/history";
 import { requirePagePermission } from "@/server/auth";
@@ -44,7 +44,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
   const quotesOnly = !ordersOn;
   // Pricing help (B114) while the price can still change: drafts and quotes waiting on the customer.
   const pricing = quote.status === "draft" || quote.status === "sent"
-    ? await loadPricingHelp(lines, current.site_id, today, timezone, can(access, "billing.view")).catch(() => null)
+    ? await loadPricingHelp(lines, current.site_id, today, timezone, canSeeCosts(access)).catch(() => null)
     : null;
   const pastExpiration = isPastExpiration(quote.status, current.valid_until, today);
   const who = (uid: string | null) => (uid ? names[uid] ?? "Former user" : "System");

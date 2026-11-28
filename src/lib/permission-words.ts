@@ -59,6 +59,8 @@ export const PERMISSION_WORDS: Record<Permission, string> = {
   "safety.view": "seeing safety incidents",
   "safety.manage": "handling safety incidents",
   "accounting.view": "the accountant view",
+  "costs.view": "seeing costs, markups and profit",
+  "costs.manage": "changing material costs, markups and fuel figures",
 };
 
 /** Plain words for a permission code; a generic phrase for an unknown one (never the code itself). */

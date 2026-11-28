@@ -16,6 +16,7 @@ import { canEditOrderLines, ORDER_STATUS_LABELS } from "@/lib/orders/status";
 import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, isOwnDirectOrder } from "@/lib/permissions";
 import { correctableLines, lastPriceCorrection, priceCheckPending, typedPriceLines } from "@/lib/orders/price-check";
 import { PriceCheckNotice } from "@/components/orders/price-check";
+import { orderCostIncreases } from "@/server/data/costs";
 import { requirePagePermission } from "@/server/auth";
 import { getOrderDispatch } from "@/server/data/dispatch";
 import { liveTicketsForLoads, orderLineTickets } from "@/server/data/tickets";
@@ -67,6 +68,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     getOrderUrgency(id),
   ]);
   const lineTickets = can(access, "tickets.view") && order.status !== "draft" ? await orderLineTickets(id) : null;
+  // FIN1: lines priced before a material cost went up and now below cost + markup (Costs and profit only; nothing repriced).
+  const costIncreases = await orderCostIncreases(access, order, lines, today).catch(() => null);
   const now = new Date();
   const plannedLoads = dispatch.loads.filter((l) => l.status === "planned");
   const completionCheck = {
@@ -176,6 +179,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <Notice tone="warning" title={order.status === "canceled" ? "Canceled" : "On hold"}>
             {order.status_note}
           </Notice>
+        )}
+        {costIncreases && costIncreases.length > 0 && (
+          <div data-testid="order-cost-increase">
+            <Notice tone="warning" title="Below your markup after a cost increase">
+              <ul className="list-disc pl-5" aria-label="Lines below your markup">
+                {costIncreases.map((c) => <li key={c.lineNo}>Line {c.lineNo}, {c.description}: {c.text}</li>)}
+              </ul>
+              <p className="mt-1">Nothing is repriced automatically. Change the rate on the order if you decide to; the customer&apos;s agreed rate stays until then.</p>
+            </Notice>
+          </div>
         )}
         {priceCheckPending(order) && order.status !== "canceled" && (
           <PriceCheckNotice

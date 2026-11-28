@@ -71,6 +71,19 @@ async function counts(company: string) {
   };
 }
 
+/** FIN1 demo cost samples of a company (20261120025420). */
+async function costSamples(company: string) {
+  const r = (await q<Record<string, string>>(
+    `select (select count(*) from public.markup_entries where company_id = $1 and material_id is null and customer_id is null) defaults,
+            (select count(*) from public.fuel_price_entries where company_id = $1) fuel,
+            (select count(*) from public.truck_mpg_entries where company_id = $1) mpg,
+            (select count(*) from public.trucks where company_id = $1 and active and hauler_id is null) trucks,
+            (select count(*) from public.material_costs where company_id = $1) material_costs,
+            (select count(distinct l.material_id) from public.order_lines l join public.materials m on m.id = l.material_id and m.active
+              where l.company_id = $1 and l.unit_code = m.default_unit_code and l.calc_method = 'per_unit' and l.unit_rate_cents > 0) priced`, [company])).rows[0];
+  return { defaults: Number(r.defaults), fuel: Number(r.fuel), mpg: Number(r.mpg), trucks: Number(r.trucks), materialCosts: Number(r.material_costs), pricedMaterials: Number(r.priced) };
+}
+
 /** A copy of one row (stored columns only), with some values replaced by SQL expressions over the original `o`. */
 async function copyRow(table: string, where: string, params: unknown[], set: Record<string, string>): Promise<string[]> {
   const cols = (await q<{ attname: string }>(
@@ -457,6 +470,13 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(Number(fuel.rows[0].sheets)).toBeGreaterThan(20);
     expect(Number(fuel.rows[0].states)).toBe(2);
     expect(Number(fuel.rows[0].buys)).toBeGreaterThan(5);
+    // Costs, markup and profit (FIN1, 20261120025420): a company default markup, an entered fuel price, typed miles per
+    // gallon for every own truck but one, and material costs when the demo sells priced materials.
+    const costs = await costSamples(w.company);
+    expect(costs.defaults).toBe(1);
+    expect(costs.fuel).toBe(1);
+    expect(costs.mpg).toBe(Math.max(0, costs.trucks - 1));
+    expect(costs.materialCosts > 0).toBe(costs.pricedMaterials > 0);
     // Inspections (B132): pre-trips on past weekdays, none today, one minor defect with its inspection work order.
     const insp = await q<{ n: string; today: string; defects: string; wo: string }>(
       `select count(*) n, count(*) filter (where inspected_on = (now() at time zone coalesce((select timezone from public.company_settings where company_id = $1), 'America/Chicago'))::date) today,
@@ -564,6 +584,9 @@ describe.skipIf(!available)("demo feature samples", () => {
     await ensureFeatureSamples(as(w.owner), todayIn(TZ));
     expect(await sampleReports()).toHaveLength(4); // and no second set of driver reports
     expect((await samplePhotos()).map((p) => p.path).sort()).toEqual(photos.map((p) => p.path).sort()); // no second photo
+    const costsBefore = await costSamples(w.company);
+    await ensureFeatureSamples(as(w.owner), todayIn(TZ));
+    expect(await costSamples(w.company)).toEqual(costsBefore); // FIN1 cost samples: added once
     const partCostAgain = await q<{ n: string }>("select count(*) n from public.work_order_costs where company_id = $1 and kind = 'part'", [w.company]);
     expect(Number(partCostAgain.rows[0].n)).toBe(1);
     const onceEach = await q<{ price: string; drafts: string; limits: string }>(

@@ -1,7 +1,7 @@
 import "server-only";
 import type { CommandSummary, ExceptionItem, ExceptionKind } from "@/lib/command-center/rules";
 import type { Access } from "@/lib/permissions";
-import { can } from "@/lib/permissions";
+import { can, canSeeCosts } from "@/lib/permissions";
 import { createClient } from "@/server/supabase/server";
 import { itemsForModules, summaryForModules } from "@/lib/command-center/modules";
 import { getModulesOff } from "@/server/modules";
@@ -134,6 +134,9 @@ export async function loadActivity(access: Access, page: number): Promise<Loaded
     audit = audit.in("entity_type", OPERATIONS_TYPES);
     if (!can(access, "billing.view")) audit = audit.not("action", "like", "billing.*");
   }
+  // Cost entries only with Costs and profit (FIN1): the database hides them from people without it, and a demo role
+  // preview without it is narrowed here (security review L2).
+  if (!canSeeCosts(access)) audit = audit.not("action", "like", "costs.*").not("action", "like", "cost_rates.*");
   const quotes = !fullAudit && can(access, "quotes.view")
     ? supabase.from("quote_status_events").select("id, occurred_at, actor_id, quote_id, to_status, note, quotes(quote_number)").order("occurred_at", { ascending: false }).limit(upto)
     : null;
