@@ -1,7 +1,7 @@
 import "server-only";
 import { inflateRawSync } from "node:zlib";
 import { decodeSpreadsheet, notCsvProblem, readSheet, type Sheet } from "@/lib/platform/imports";
-import { looksLikeXlsx, readXlsx, rowsToCsv, XlsxError } from "@/lib/files/xlsx";
+import { looksLikeXlsx, readXlsx, rowsToCsv, XLSX_MAX_PART_BYTES, XlsxError } from "@/lib/files/xlsx";
 import type { PitState } from "@/lib/tickets/pit";
 import { createClient } from "@/server/supabase/server";
 
@@ -159,7 +159,15 @@ export async function readPitFile(bytes: Uint8Array, fileName: string): Promise<
   }
   if (looksLikeXlsx(bytes)) {
     try {
-      const rows = await readXlsx(bytes, async (d) => new Uint8Array(inflateRawSync(d, { maxOutputLength: 40 * 1024 * 1024 })));
+      // Inflating stops at the part cap (a "zip bomb" is refused without holding it in memory).
+      const rows = await readXlsx(bytes, async (d) => {
+        try {
+          return new Uint8Array(inflateRawSync(d, { maxOutputLength: XLSX_MAX_PART_BYTES }));
+        } catch (e) {
+          if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw new XlsxError("The spreadsheet is too large to read. Split it into smaller files.");
+          throw e;
+        }
+      });
       return { ok: true, sheet: readSheet(rowsToCsv(rows)) };
     } catch (e) {
       return { ok: false, error: e instanceof XlsxError ? e.message : "The Excel file could not be read. Save it again in Excel, or save it as CSV UTF-8, and choose it again." };

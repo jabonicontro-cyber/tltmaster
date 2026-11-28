@@ -2,7 +2,7 @@
 // The database repeats the checks and decides matching (tests/db/pit-tickets.test.ts).
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { excelSerialText, looksLikeXlsx, readXlsx, rowsToCsv, XlsxError } from "@/lib/files/xlsx";
+import { excelSerialText, looksLikeXlsx, readXlsx, rowsToCsv, sheetRows, XLSX_MAX_ROWS, XlsxError } from "@/lib/files/xlsx";
 import { readSheet } from "@/lib/platform/imports";
 import {
   canSeePitCosts, differenceText, guessPitMapping, layoutOf, mappingFromLayout, parsePitPrice, parsePitQuantity, parsePitTime, pitKey,
@@ -68,6 +68,37 @@ describe("reading an Excel workbook (.xlsx)", () => {
   it("refuses what it cannot read, in plain words", async () => {
     await expect(readXlsx(new TextEncoder().encode("Ticket,Truck\n1,2"), inflate)).rejects.toBeInstanceOf(XlsxError);
     await expect(readXlsx(xlsx({ "docProps/app.xml": "<x/>" }), inflate)).rejects.toThrow(/no Excel sheet/);
+  });
+
+  it("refuses unclosed tags in linear time (security review 2026-11-28: no lazy regular expressions)", () => {
+    const size = 200 * 1024;
+    const hostile = [
+      "<row>".repeat(size / 5),
+      `<row r="1">${"<c r=\"A1\"><v>1".repeat(size / 16)}`,
+      `<row r="1"><c r="A1" t="inlineStr"><is>${"<t>x".repeat(size / 4)}</is></c></row>`,
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>a</t>${"<rPh>".repeat(size / 5)}</is></c></row>`,
+    ];
+    for (const xml of hostile) {
+      const started = performance.now();
+      expect(() => sheetRows(xml)).toThrow(XlsxError);
+      expect(performance.now() - started, xml.slice(0, 30)).toBeLessThan(100);
+    }
+  });
+
+  it("reads self-closing rows without swallowing the next row", () => {
+    const xml = `<sheetData><row r="1"/><row r="2" spans="1:2"><c r="A2" t="inlineStr"><is><t>x</t></is></c><c r="B2"><v>3</v></c></row><row r="3" spans="1:2" /><row r="4"><c r="C4" t="b"><v>1</v></c></row></sheetData>`;
+    expect(sheetRows(xml)).toEqual([[], ["x", "3"], [], ["", "", "TRUE"]]);
+    // A <rowBreaks> element is not a row.
+    expect(sheetRows(`<rowBreaks count="1"><brk id="5"/></rowBreaks><row r="1"><c r="A1"><v>7</v></c></row>`)).toEqual([["7"]]);
+  });
+
+  it("enforces the row limit on the rows read, not only on their numbers", () => {
+    expect(sheetRows("<row/>".repeat(XLSX_MAX_ROWS))).toHaveLength(XLSX_MAX_ROWS);
+    // Rows without numbers (or all numbered 1) still count.
+    expect(() => sheetRows("<row/>".repeat(XLSX_MAX_ROWS + 1))).toThrow(/more than 20,000 rows/);
+    expect(() => sheetRows(`<row r="1"/>`.repeat(XLSX_MAX_ROWS + 1))).toThrow(/more than 20,000 rows/);
+    // A row number far ahead is refused before blank rows are added for it.
+    expect(() => sheetRows(`<row r="5000000"><c r="A5000000"><v>1</v></c></row>`)).toThrow(/more than 20,000 rows/);
   });
 
   it("turns Excel date numbers into calendar dates and times", () => {

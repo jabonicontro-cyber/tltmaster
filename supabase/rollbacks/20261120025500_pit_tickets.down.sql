@@ -22,6 +22,7 @@ drop function if exists private.pit_row_json(uuid, uuid, text, uuid, text, jsonb
 drop function if exists private.pit_person(uuid, uuid);
 drop function if exists private.pit_ticket_brief(uuid, uuid);
 drop function if exists private.pit_ticket_states(uuid, uuid, uuid, date, date);
+drop function if exists private.pit_same_load(text, uuid, date, uuid, timestamptz);
 
 drop table if exists public.pit_ticket_rejections;
 drop table if exists public.pit_ticket_prices;

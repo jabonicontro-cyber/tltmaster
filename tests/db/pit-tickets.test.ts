@@ -269,6 +269,45 @@ describe("pit ticket uploads (PT1)", () => {
     });
   });
 
+  it("a match by number needs the same load: two pits with the same number never cross-match (security review)", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      await s.asAdmin();
+      const pitB = (await s.query<{ id: string }>("insert into public.company_locations (company_id, kind, name) values ($1, 'quarry', $2) returning id", [TOP_LINE, `South Pit ${randomUUID().slice(0, 6)} (test)`])).rows[0].id;
+      // The order loads at pit A.
+      await s.query("update public.orders set pickup_location_id = $2 where id = $1", [w.order.id, w.pit]);
+      await s.as(w.office);
+      const t = await w.ticket(w.loads[0], w.f.t1, w.f.d1, "22", "X-1001");
+      // Pit B's own ticket 1001 the same day: not this load (the order loads at pit A), so only a suggestion.
+      await upload(s, { location_id: pitB, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "X1001", "zz", "22", w.yesterday)] });
+      const b = (await stateOf(s, pitB, "X1001"))!;
+      expect(b).toMatchObject({ state: "suggested", ticket: null, matched_by: null });
+      expect(b.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number" })]);
+      // Pit A's report: the match. Pit B then has nothing suggested (the ticket is pit A's) and cannot take it.
+      await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "X-1001", "zz", "22", w.yesterday)] });
+      expect(await stateOf(s, w.pit, "X-1001")).toMatchObject({ state: "matched", matched_by: "number", ticket: { id: t.ticket_id } });
+      expect(await stateOf(s, pitB, "X1001")).toMatchObject({ state: "not_ticketed", candidates: [] });
+      expect((await pgError(s.query("select public.pit_ticket_confirm($1, $2)", [b.id, t.ticket_id]))).code).toBe("22023");
+    });
+  });
+
+  it("a match by number needs the same day (within a day): the same number a year earlier is only a suggestion", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const t = await w.ticket(w.loads[0], w.f.t1, w.f.d1, "22", "Y-77");
+      const yearAgo = addDays(w.yesterday, -365);
+      await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "Y77", "zz", "22", yearAgo)] });
+      const old = (await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y77")!;
+      expect(old).toMatchObject({ state: "suggested", ticket: null });
+      expect(old.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number" })]);
+      // A day apart (weighed late, delivered after midnight) still matches.
+      await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "Y-77", "zz", "22", addDays(w.yesterday, -1))] });
+      expect((await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y-77")).toMatchObject({ state: "matched", matched_by: "number", ticket: { id: t.ticket_id } });
+      // The year-old pit ticket no longer suggests it (the matching pit ticket has it).
+      expect((await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y77")).toMatchObject({ state: "not_ticketed" });
+    });
+  });
+
   it("normalization, units and the suggestion tolerance agree with the app", async () => {
     await withSession(async (s) => {
       await s.asAdmin();

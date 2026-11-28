@@ -6,14 +6,22 @@
 // cell texts row by row, as the spreadsheet shows them: dates as YYYY-MM-DD (with " HH:MM" when the cell has a time),
 // times as HH:MM, numbers as written. Formulas give their saved result. Anything it cannot read is an error with a plain
 // message; it never guesses.
+//
+// The XML is read with a forward-only scanner (indexOf), never with lazy regular expressions over the part: a damaged
+// or hostile file with unclosed tags is refused in time proportional to its size (security review 2026-11-28).
 
 export type Inflate = (data: Uint8Array) => Promise<Uint8Array>;
 
 export class XlsxError extends Error {}
 
-const MAX_PART_BYTES = 40 * 1024 * 1024; // an inflated part larger than this is refused (a "zip bomb" or a huge sheet)
-const MAX_ROWS = 20000;
+/** An inflated part larger than this is refused (a "zip bomb" or a huge sheet). The server's inflate uses the same cap. */
+export const XLSX_MAX_PART_BYTES = 8 * 1024 * 1024;
+/** Rows read from the sheet, counted as they are read (the blank rows kept for row numbers count too). */
+export const XLSX_MAX_ROWS = 20000;
 const MAX_COLS = 200;
+
+const DAMAGED = "The Excel file is damaged. Save it again in Excel and choose it again.";
+const TOO_LARGE = "The spreadsheet is too large to read. Split it into smaller files.";
 
 interface Entry {
   name: string;
@@ -46,7 +54,7 @@ function entries(b: Uint8Array): Map<string, Entry> {
   const out = new Map<string, Entry>();
   const dec = new TextDecoder("utf-8");
   for (let i = 0; i < count; i++) {
-    if (p + 46 > b.length || u32(b, p) !== 0x02014b50) throw new XlsxError("The Excel file is damaged. Save it again in Excel and choose it again.");
+    if (p + 46 > b.length || u32(b, p) !== 0x02014b50) throw new XlsxError(DAMAGED);
     const method = u16(b, p + 10);
     const compressedSize = u32(b, p + 20);
     const size = u32(b, p + 24);
@@ -64,16 +72,17 @@ function entries(b: Uint8Array): Map<string, Entry> {
 async function readPart(b: Uint8Array, all: Map<string, Entry>, name: string, inflate: Inflate): Promise<string | null> {
   const e = all.get(name);
   if (!e) return null;
-  if (e.size > MAX_PART_BYTES) throw new XlsxError("The spreadsheet is too large to read. Split it into smaller files.");
+  if (e.size > XLSX_MAX_PART_BYTES) throw new XlsxError(TOO_LARGE);
   const h = e.offset;
-  if (u32(b, h) !== 0x04034b50) throw new XlsxError("The Excel file is damaged. Save it again in Excel and choose it again.");
+  if (u32(b, h) !== 0x04034b50) throw new XlsxError(DAMAGED);
   const start = h + 30 + u16(b, h + 26) + u16(b, h + 28);
   const raw = b.subarray(start, start + e.compressedSize);
   let data: Uint8Array;
   if (e.method === 0) data = raw;
   else if (e.method === 8) data = await inflate(raw);
   else throw new XlsxError("This Excel file uses a format Taviron cannot read. Save it as CSV UTF-8 and choose that file.");
-  if (data.length > MAX_PART_BYTES) throw new XlsxError("The spreadsheet is too large to read. Split it into smaller files.");
+  // The declared size can lie: the inflated size is checked too (and the inflate functions stop at the cap).
+  if (data.length > XLSX_MAX_PART_BYTES) throw new XlsxError(TOO_LARGE);
   return new TextDecoder("utf-8").decode(data);
 }
 
@@ -82,24 +91,77 @@ function unescapeXml(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => {
     if (e[0] === "#") {
       const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : "";
+      return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
     }
     return ENTITIES[e.toLowerCase()] ?? "";
   });
 }
 
+const isNameEnd = (c: number) => c === 62 /* > */ || c === 47 /* / */ || c === 32 || c === 9 || c === 10 || c === 13;
+
+/**
+ * Each `<name …>…</name>` or `<name …/>` in xml, in order, scanning forward once (linear time, no backtracking).
+ * `attrs` is the text between the name and the end of the start tag; `body` is null for a self-closing element. A start
+ * tag or element left open is an error. Elements of the same name are never nested in the parts read here.
+ */
+export function* xmlElements(xml: string, name: string): Generator<{ attrs: string; body: string | null }> {
+  const open = `<${name}`;
+  const close = `</${name}>`;
+  let i = xml.indexOf(open);
+  while (i >= 0) {
+    // A longer name (<rowBreaks>, <cols>, <sheetData>) is another element.
+    if (!isNameEnd(xml.charCodeAt(i + open.length))) {
+      i = xml.indexOf(open, i + open.length);
+      continue;
+    }
+    const gt = xml.indexOf(">", i + open.length);
+    if (gt < 0) throw new XlsxError(DAMAGED);
+    if (xml.charCodeAt(gt - 1) === 47) {
+      yield { attrs: xml.slice(i + open.length, gt - 1), body: null };
+      i = xml.indexOf(open, gt + 1);
+      continue;
+    }
+    const end = xml.indexOf(close, gt + 1);
+    if (end < 0) throw new XlsxError(DAMAGED);
+    yield { attrs: xml.slice(i + open.length, gt), body: xml.slice(gt + 1, end) };
+    i = xml.indexOf(open, end + close.length);
+  }
+}
+
+/** The first element's body ("" when self-closing), or undefined when there is none. */
+function firstBody(xml: string, name: string): string | undefined {
+  for (const e of xmlElements(xml, name)) return e.body ?? "";
+  return undefined;
+}
+
 /** The text of every <t> inside an element (rich text runs joined), without phonetic hints (<rPh>). */
 function textOf(xml: string): string {
-  const clean = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
+  let clean = "";
+  let i = 0;
+  for (;;) {
+    let at = xml.indexOf("<rPh", i);
+    while (at >= 0 && !isNameEnd(xml.charCodeAt(at + 4))) at = xml.indexOf("<rPh", at + 4);
+    if (at < 0) break;
+    const end = xml.indexOf("</rPh>", at);
+    if (end < 0) throw new XlsxError(DAMAGED);
+    clean += xml.slice(i, at);
+    i = end + 6;
+  }
+  clean += xml.slice(i);
   let out = "";
-  for (const m of clean.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)) out += m[1];
+  for (const t of xmlElements(clean, "t")) out += t.body ?? "";
   return unescapeXml(out);
 }
 
-const attr = (tag: string, name: string): string | null => {
-  const m = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
-  return m ? unescapeXml(m[1]) : null;
-};
+/** An attribute's value from a start tag's attribute text: ` r="A1" t="s"` → r is "A1" (never matches "ref" or "xr"). */
+function attr(attrs: string, name: string): string | null {
+  const key = `${name}="`;
+  let i = attrs.indexOf(key);
+  while (i > 0 && !/\s/.test(attrs[i - 1])) i = attrs.indexOf(key, i + key.length);
+  if (i <= 0) return null;
+  const end = attrs.indexOf('"', i + key.length);
+  return end < 0 ? null : unescapeXml(attrs.slice(i + key.length, end));
+}
 
 // Excel's built-in number formats that show a date or a time.
 const BUILTIN_DATE = new Set([14, 15, 16, 17, 22, 27, 30, 36, 50, 57]);
@@ -110,16 +172,15 @@ type CellKind = "date" | "time" | "datetime" | null;
 function styleKinds(stylesXml: string | null): CellKind[] {
   if (!stylesXml) return [];
   const custom = new Map<number, CellKind>();
-  for (const m of stylesXml.matchAll(/<numFmt\b[^>]*>/g)) {
-    const id = Number(attr(m[0], "numFmtId"));
-    const code = (attr(m[0], "formatCode") ?? "").toLowerCase().replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
+  for (const f of xmlElements(stylesXml, "numFmt")) {
+    const id = Number(attr(f.attrs, "numFmtId"));
+    const code = (attr(f.attrs, "formatCode") ?? "").toLowerCase().replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
     const hasDate = /[dy]/.test(code) || /m{3,}/.test(code);
     const hasTime = /h|s/.test(code);
     custom.set(id, hasDate && hasTime ? "datetime" : hasDate ? "date" : hasTime ? "time" : null);
   }
-  const xfs = stylesXml.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/)?.[0] ?? "";
-  return [...xfs.matchAll(/<xf\b[^>]*>/g)].map((m) => {
-    const id = Number(attr(m[0], "numFmtId") ?? "0");
+  return [...xmlElements(firstBody(stylesXml, "cellXfs") ?? "", "xf")].map((x) => {
+    const id = Number(attr(x.attrs, "numFmtId") ?? "0");
     if (custom.has(id)) return custom.get(id) ?? null;
     if (id === 22) return "datetime";
     if (BUILTIN_DATE.has(id)) return "date";
@@ -146,14 +207,17 @@ export function excelSerialText(serial: number, kind: Exclude<CellKind, null>, d
 }
 
 function columnIndex(ref: string): number {
-  const letters = ref.match(/^[A-Z]+/)?.[0] ?? "";
   let n = 0;
-  for (const c of letters) n = n * 26 + (c.charCodeAt(0) - 64);
+  for (let i = 0; i < ref.length && i < 4; i++) {
+    const c = ref.charCodeAt(i);
+    if (c < 65 || c > 90) break;
+    n = n * 26 + (c - 64);
+  }
   return n - 1;
 }
 
 function trimNumber(v: string): string {
-  // Excel saves 22.4 as 22.399999999999999 at times: show what the cell shows (up to 10 significant decimals).
+  // Excel saves 22.4 as 22.399999999999999 at times: show what the cell shows (up to 15 significant digits).
   if (!/^-?\d+(\.\d+)?(E[+-]?\d+)?$/i.test(v)) return v;
   const n = Number(v);
   if (!Number.isFinite(n)) return v;
@@ -167,45 +231,58 @@ export async function readXlsx(bytes: Uint8Array, inflate: Inflate): Promise<str
   const all = entries(bytes);
   const workbook = await readPart(bytes, all, "xl/workbook.xml", inflate);
   if (!workbook) throw new XlsxError("This file has no Excel sheet. Choose the pit's Excel or CSV file.");
-  const date1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook);
-  const firstSheet = workbook.match(/<sheet\b[^>]*>/)?.[0];
-  const rid = firstSheet ? attr(firstSheet, "r:id") : null;
+  let date1904 = false;
+  for (const w of xmlElements(workbook, "workbookPr")) date1904 = /^(1|true)$/.test(attr(w.attrs, "date1904") ?? "");
+  let rid: string | null = null;
+  for (const sh of xmlElements(workbook, "sheet")) {
+    rid = attr(sh.attrs, "r:id");
+    break;
+  }
   const rels = (await readPart(bytes, all, "xl/_rels/workbook.xml.rels", inflate)) ?? "";
   let target = "worksheets/sheet1.xml";
   if (rid) {
-    const rel = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]).find((t) => attr(t, "Id") === rid);
-    const t = rel ? attr(rel, "Target") : null;
-    if (t) target = t.replace(/^\/?xl\//, "").replace(/^\//, "");
+    for (const rel of xmlElements(rels, "Relationship")) {
+      if (attr(rel.attrs, "Id") !== rid) continue;
+      const t = attr(rel.attrs, "Target");
+      if (t) target = t.replace(/^\/?xl\//, "").replace(/^\//, "");
+      break;
+    }
   }
   const sheet = await readPart(bytes, all, `xl/${target}`, inflate);
   if (!sheet) throw new XlsxError("The first sheet of the workbook could not be found. Save it again in Excel and choose it again.");
   const sharedXml = await readPart(bytes, all, "xl/sharedStrings.xml", inflate);
-  const shared = sharedXml ? [...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1])) : [];
+  const shared = sharedXml ? [...xmlElements(sharedXml, "si")].map((si) => textOf(si.body ?? "")) : [];
   const kinds = styleKinds(await readPart(bytes, all, "xl/styles.xml", inflate));
+  return sheetRows(sheet, shared, kinds, date1904);
+}
 
+/** The rows of a sheet's XML (exported for the tests: limits and malformed rows without building a workbook). */
+export function sheetRows(sheet: string, shared: string[] = [], kinds: CellKind[] = [], date1904 = false): string[][] {
   const rows: string[][] = [];
-  for (const rm of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
-    const rowAttrs = rm[1] ?? rm[3] ?? "";
-    const r = Number(attr(` ${rowAttrs}`, "r") ?? rows.length + 1);
-    if (r > MAX_ROWS) throw new XlsxError(`The sheet has more than ${MAX_ROWS.toLocaleString()} rows. Split it into smaller files.`);
-    while (rows.length < r - 1) rows.push([]);
+  const tooMany = () => new XlsxError(`The sheet has more than ${XLSX_MAX_ROWS.toLocaleString()} rows. Split it into smaller files.`);
+  for (const row of xmlElements(sheet, "row")) {
+    // Blank rows Excel leaves out are added back so row numbers match; every row read counts toward the limit.
+    const r = Number(attr(row.attrs, "r") ?? NaN);
+    if (Number.isInteger(r) && r > rows.length + 1) {
+      if (r - 1 > XLSX_MAX_ROWS) throw tooMany();
+      while (rows.length < r - 1) rows.push([]);
+    }
     const cells: string[] = [];
-    for (const cm of (rm[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const tag = `<c ${cm[1]}>`;
-      const ref = attr(tag, "r");
+    for (const c of row.body ? xmlElements(row.body, "c") : []) {
+      const ref = attr(c.attrs, "r");
       const at = ref ? columnIndex(ref) : cells.length;
       if (at < 0 || at >= MAX_COLS) continue;
-      const type = attr(tag, "t");
-      const body = cm[2] ?? "";
-      const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+      const type = attr(c.attrs, "t");
+      const body = c.body ?? "";
+      const v = firstBody(body, "v");
       let text = "";
       if (type === "s") text = v !== undefined ? shared[Number(v)] ?? "" : "";
-      else if (type === "inlineStr") text = textOf(body.match(/<is>([\s\S]*?)<\/is>/)?.[1] ?? "");
+      else if (type === "inlineStr") text = textOf(firstBody(body, "is") ?? "");
       else if (type === "str" || type === "e") text = v !== undefined ? unescapeXml(v) : "";
       else if (type === "b") text = v === "1" ? "TRUE" : v === "0" ? "FALSE" : "";
       else if (type === "d") text = v !== undefined ? unescapeXml(v).replace("T", " ").replace(/:\d{2}(\.\d+)?Z?$/, "") : "";
       else if (v !== undefined) {
-        const kind = kinds[Number(attr(tag, "s") ?? "0")] ?? null;
+        const kind = kinds[Number(attr(c.attrs, "s") ?? "0")] ?? null;
         const n = Number(v);
         text = kind && Number.isFinite(n) && n >= 0 && n < 2958466 ? excelSerialText(n, kind, date1904) : trimNumber(unescapeXml(v));
       }
@@ -213,6 +290,7 @@ export async function readXlsx(bytes: Uint8Array, inflate: Inflate): Promise<str
       cells[at] = text;
     }
     rows.push(cells);
+    if (rows.length > XLSX_MAX_ROWS) throw tooMany();
   }
   return rows;
 }
@@ -223,8 +301,26 @@ export function rowsToCsv(rows: string[][]): string {
   return rows.map((r) => r.map(cell).join(",")).join("\n");
 }
 
-/** The browser's inflate (deflate-raw), for reading .xlsx in the page. */
+/** The browser's inflate (deflate-raw), for reading .xlsx in the page; stops at the part cap. */
 export const browserInflate: Inflate = async (data) => {
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > XLSX_MAX_PART_BYTES) {
+      await reader.cancel();
+      throw new XlsxError(TOO_LARGE);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 };

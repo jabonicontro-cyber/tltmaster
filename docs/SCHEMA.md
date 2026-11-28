@@ -673,7 +673,10 @@ and when, `not_ours_reason` with who and when, `kept_quantity`/`kept_unit_code`/
 said is not this pit ticket). Read: tickets.review (prices also the costs check); written only through the functions.
 **Matching is derived on every read** (`private.pit_ticket_states`): matched = one live ticket (submitted, needs review or
 accepted, current revision) whose paper / scale number equals the pit's number (both `private.pit_key`: capitals, letters
-and digits only, as `ticket_ref_key`; index `delivery_tickets_pit_ref`), or the pair a person confirmed; difference = a
+and digits only, as `ticket_ref_key`; index `delivery_tickets_pit_ref`) for the same load (`private.pit_same_load`: the
+ticket's order loads at that pit or has no pickup, delivered within a day of the pit's date in the company's time zone;
+security review 2026-11-28; an equal number elsewhere is only a `same_number` suggestion), or the pair a person
+confirmed; difference = a
 match whose quantity or unit differs, not kept; suggested = no match, and live tickets of the same truck
 (`private.pit_truck_key`), same day (company time zone), same unit and quantity within `private.pit_suggest_tolerance()`
 (10 %, a display aid only), or more than one ticket with the number; not_ticketed = none of these; not_ours = marked.

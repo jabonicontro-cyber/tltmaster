@@ -6,8 +6,10 @@
 -- tickets with the company's own delivery tickets:
 --   (1) spreadsheets first (CSV or Excel; the app reads the file, this database checks every row again);
 --   (2) a match is the pit's ticket number equal to a ticket's paper / scale ticket number (both normalized: capitals,
---       letters and digits only, the same rule as ticket_ref_key), within the company. Otherwise Taviron only SUGGESTS
---       likely pairs (same truck unit, same day, same unit, quantity within private.pit_suggest_tolerance()), and a
+--       letters and digits only, the same rule as ticket_ref_key), within the company, for the same load: the ticket's
+--       order loads at that pit (or has no pickup recorded) and was delivered within a day of the pit's date
+--       (private.pit_same_load; security review 2026-11-28). An equal number elsewhere is only a suggestion. Otherwise
+--       Taviron only SUGGESTS likely pairs (same truck unit, same day, same unit, quantity within private.pit_suggest_tolerance()), and a
 --       person confirms or rejects each one. Nothing is ever paired on a suggestion alone;
 --   (3) nothing changes a ticket: a matched pair whose quantity (or unit) differs is listed in the office's ticket review
 --       ("Pit says 22.4 t, driver entered 21.4 t"); the office corrects the ticket with the usual correction, or keeps
@@ -264,11 +266,29 @@ $$;
 -- -----------------------------------------------------------------------------
 -- Matching, derived on every read
 -- -----------------------------------------------------------------------------
+-- An exact match by number must also be the same load (security review 2026-11-28): the ticket's order loads at this
+-- pit (or has no pickup recorded) and the ticket was delivered within a day of the pit's date, in the company's time
+-- zone. Equal numbers that fail this (another pit, another year) are only ever offered as a suggestion.
+create or replace function private.pit_same_load(p_zone text, p_location uuid, p_date date, p_pickup uuid, p_delivered timestamptz)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select (p_pickup is null or p_pickup = p_location)
+     and p_delivered >= ((p_date - 1)::timestamp at time zone p_zone)
+     and p_delivered < ((p_date + 2)::timestamp at time zone p_zone);
+$$;
+revoke all on function private.pit_same_load(text, uuid, date, uuid, timestamptz) from public, anon, authenticated;
+
 -- One row per pit ticket in scope (optionally one pit, one upload, a date range):
 --   state      not_ours | matched | difference | suggested | not_ticketed
 --   ticket_id  the matched ticket's current revision (matched / difference)
---   matched_by 'number' (the paper / scale number equals the pit's number, one ticket only) or 'confirmed' (a person)
---   candidates suggested tickets [{ticket_id, reason: same_number | same_truck_day}], best first (suggested only)
+--   matched_by 'number' (the paper / scale number equals the pit's number, one ticket only, and private.pit_same_load:
+--              the ticket's order loads at this pit or has no pickup, delivered within a day of the pit's date) or
+--              'confirmed' (a person)
+--   candidates suggested tickets [{ticket_id, reason: same_number | same_truck_day}], best first (suggested only); a ticket
+--              with the pit's number that is not the same load (another pit, another date) is only a same_number suggestion
 -- A ticket is live when it is submitted, waiting for review or accepted (not voided, not replaced by a correction).
 -- A person's "not this ticket" (pit_ticket_rejections) removes a ticket from this pit ticket's matches and suggestions.
 create or replace function private.pit_ticket_states(p_company uuid, p_location uuid, p_upload uuid, p_from date, p_to date)
@@ -288,7 +308,7 @@ as $$
        and (p_to is null or p.ticket_date <= p_to)
   ),
   m as (
-    select r.*, c.id as confirmed_id, coalesce(e.ids, '{}') as exact_ids
+    select r.*, c.id as confirmed_id, coalesce(e.ids, '{}') as exact_ids, coalesce(e.other_ids, '{}') as number_ids
       from r
       left join lateral (
         select t.id from public.delivery_tickets t
@@ -296,7 +316,11 @@ as $$
            and t.ticket_number = r.confirmed_ticket_number and t.status <> 'superseded' and t.status <> 'voided'
          limit 1) c on true
       left join lateral (
-        select array_agg(t.id order by t.created_at) as ids from public.delivery_tickets t
+        -- ids: same number and the same load (exact); other_ids: same number, another pit or date (suggestion only).
+        select array_agg(t.id order by t.created_at) filter (where private.pit_same_load((select zone from z), r.location_id, r.ticket_date, o.pickup_location_id, t.delivered_at)) as ids,
+               array_agg(t.id order by t.created_at) filter (where not private.pit_same_load((select zone from z), r.location_id, r.ticket_date, o.pickup_location_id, t.delivered_at)) as other_ids
+          from public.delivery_tickets t
+          join public.orders o on o.id = t.order_id and o.company_id = t.company_id
          where t.company_id = p_company and t.external_reference <> '' and t.status <> 'superseded' and t.status <> 'voided'
            and regexp_replace(upper(t.external_reference), '[^A-Z0-9]', '', 'g') = r.ticket_key
            and not exists (select 1 from public.pit_ticket_rejections j where j.pit_ticket_id = r.id and j.ticket_number = t.ticket_number)
@@ -324,14 +348,27 @@ as $$
     left join lateral (
       select jsonb_agg(jsonb_build_object('ticket_id', c.id, 'reason', c.reason) order by c.rank, c.gap, c.number) as cands
         from (
-          -- The same number on more than one live ticket: a person picks the right one.
+          -- The same number on more than one live ticket of this load: a person picks the right one.
           select x.id, 'same_number' as reason, 0 as rank, abs(x.quantity - k.quantity) as gap, x.ticket_number as number
             from public.delivery_tickets x
            where k.not_ours_at is null and k.ticket_id is null and cardinality(k.exact_ids) > 1 and x.id = any (k.exact_ids)
           union all
+          -- The same number, but another pit or another date: never a match, only a suggestion for a person, and not a
+          -- ticket another pit ticket already has.
+          select x.id, 'same_number', 0, abs(x.quantity - k.quantity), x.ticket_number
+            from public.delivery_tickets x
+            join public.orders xo on xo.id = x.order_id and xo.company_id = x.company_id
+           where k.not_ours_at is null and k.ticket_id is null and cardinality(k.exact_ids) = 0 and x.id = any (k.number_ids)
+             and not exists (select 1 from public.pit_tickets o where o.company_id = p_company and o.id <> k.id
+                               and o.confirmed_ticket_number = x.ticket_number)
+             and not exists (select 1 from public.pit_tickets o where o.company_id = p_company and o.id <> k.id and o.not_ours_at is null
+                               and o.ticket_key = k.ticket_key
+                               and private.pit_same_load((select zone from z), o.location_id, o.ticket_date, xo.pickup_location_id, x.delivered_at))
+          union all
           -- Same truck, same day, same unit, quantity within the tolerance; a ticket another pit ticket already has is left out.
           (select x.id, 'same_truck_day', 1, abs(x.quantity - k.quantity), x.ticket_number
              from public.delivery_tickets x
+             join public.orders xo on xo.id = x.order_id and xo.company_id = x.company_id
              left join public.trucks tr on tr.id = x.truck_id and tr.company_id = x.company_id
             where k.not_ours_at is null and k.ticket_id is null and cardinality(k.exact_ids) = 0
               and k.truck_key <> '' and k.unit_code is not null
@@ -346,7 +383,8 @@ as $$
                                  and o.confirmed_ticket_number = x.ticket_number)
               and not (x.external_reference <> '' and exists (
                          select 1 from public.pit_tickets o where o.company_id = p_company and o.id <> k.id and o.not_ours_at is null
-                            and o.ticket_key = regexp_replace(upper(x.external_reference), '[^A-Z0-9]', '', 'g')))
+                            and o.ticket_key = regexp_replace(upper(x.external_reference), '[^A-Z0-9]', '', 'g')
+                            and private.pit_same_load((select zone from z), o.location_id, o.ticket_date, xo.pickup_location_id, x.delivered_at)))
             order by abs(x.quantity - k.quantity), x.delivered_at
             limit 5)
         ) c
@@ -774,6 +812,10 @@ begin
      or (v_t.external_reference <> '' and exists (
            select 1 from public.pit_tickets o where o.company_id = v_row.company_id and o.id <> v_row.id and o.not_ours_at is null
               and o.ticket_key = private.pit_key(v_t.external_reference)
+              -- the other pit ticket matches it by number only when it is the same load (same pit, within a day)
+              and private.pit_same_load(private.business_timezone(v_row.company_id), o.location_id, o.ticket_date,
+                                        (select ord.pickup_location_id from public.orders ord where ord.id = v_t.order_id and ord.company_id = v_t.company_id),
+                                        v_t.delivered_at)
               and not exists (select 1 from public.pit_ticket_rejections j where j.pit_ticket_id = o.id and j.ticket_number = v_t.ticket_number))) then
     raise exception 'Ticket % is already matched to another pit ticket.', v_t.ticket_number using errcode = '22023';
   end if;
@@ -1020,6 +1062,9 @@ begin
       join public.trucks tr on tr.id = t.truck_id and tr.company_id = t.company_id
       left join public.materials m on m.id = t.material_id and m.company_id = t.company_id
       left join public.units_of_measure u on u.company_id = t.company_id and u.code = t.unit_code
+      -- Loads from this pit (or with no pickup recorded): the only ones a pit ticket matches by number.
+      join public.orders ord on ord.id = t.order_id and ord.company_id = t.company_id
+                            and (ord.pickup_location_id is null or ord.pickup_location_id = v_loc.id)
      where t.company_id = v_demo and t.status in ('submitted', 'needs_review', 'accepted') and t.external_reference <> ''
        and t.delivered_at > now() - interval '21 days' and (t.delivered_at at time zone v_tz)::date <= v_today
        and private.pit_key(t.external_reference) <> ''
