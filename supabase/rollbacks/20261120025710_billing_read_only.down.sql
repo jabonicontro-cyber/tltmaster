@@ -17,6 +17,7 @@ drop function if exists public.company_billing_notice();
 drop function if exists private.billing_guard_attach();
 drop function if exists private.billing_write_guard();
 drop function if exists private.billing_drives_for(uuid);
+drop function if exists private.billing_only_changed(jsonb, jsonb, text[]);
 drop function if exists private.billing_open_table(text);
 drop function if exists private.billing_open_path(text);
 

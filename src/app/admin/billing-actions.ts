@@ -36,10 +36,12 @@ export async function markAgreementSigned(formData: FormData) {
   go(path, "saved", "billing_signed");
 }
 
+/** Billing a company or not is a money decision: the Admin enters their password again (the database checks it too). */
 export async function setNeverBill(formData: FormData) {
   const { id, path } = companyPath(formData);
-  await assertPlatformAdmin();
+  const me = await requirePlatformAdmin();
   const never = formData.get("never") === "on";
+  if (!(await confirmPassword(me.email, String(formData.get("password") ?? "")))) go(path, "error", "That password is not correct. Nothing was changed.");
   const { error } = await (await createClient()).rpc("platform_billing_set_never_bill", { p_company: id, p_never: never, p_reason: String(formData.get("reason") ?? "") });
   if (error) go(path, "error", dbErrorMessage(error));
   revalidatePath(path);
@@ -82,8 +84,11 @@ export async function syncWithStripe(formData: FormData) {
   if (!stripe) go(path, "error", "Billing is not set up yet (no Stripe key).");
   const admin = createAdminClient();
   try {
-    const ctx = await serviceContext(admin, id);
-    if (ctx.stripe_subscription_id) await syncSubscription(admin, id, await stripe!.getSubscription(ctx.stripe_subscription_id));
+    const live = stripe!.config.mode === "live";
+    const ctx = await serviceContext(admin, id, live);
+    if (ctx.stripe_subscription_id) await syncSubscription(admin, id, await stripe!.getSubscription(ctx.stripe_subscription_id), live);
+    // A founding discount saved while Stripe was not set up, or when a Stripe call failed, is sent now.
+    if (ctx.founding_percent_off !== null && !ctx.exempt) await applyFounding(admin, stripe!, id);
     await startDueSubscriptions(admin, stripe!);
   } catch (e) {
     go(path, "error", e instanceof BillingError ? e.message : "Stripe could not be read.");

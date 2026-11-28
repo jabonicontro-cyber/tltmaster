@@ -27,7 +27,7 @@ export default async function RevenuePage({ searchParams }: { searchParams: Prom
     // Collected through Stripe (PAY1, 20261120025700): what the webhook recorded as paid. Hidden before that update.
     supabase.rpc("platform_billing_collected_by_month", { p_months: months }),
   ]);
-  const collected = collectedRes.error ? null : (collectedRes.data as Array<{ month: string; collected_cents: number; onboarding_cents: number }>);
+  const collected = collectedRes.error ? null : (collectedRes.data as Array<{ month: string; collected_cents: number; onboarding_cents: number; test_cents?: number }>);
   const header = <ConsolePageHeader eyebrow={groupOf("/admin/revenue")} title="Revenue over time" description={INTRO} badges={<Badge tone="amber">{AGREED}</Badge>} />;
   if (error) {
     const missing = ["PGRST202", "42883"].includes(error.code ?? "");
@@ -148,12 +148,13 @@ export default async function RevenuePage({ searchParams }: { searchParams: Prom
       {collected ? (
         <Panel className="mt-5" aria-label="Collected through Stripe">
           <PanelHeader title="Collected through Stripe" description="Money Stripe reported as paid (plan bills and onboarding fees), by the month it was paid. Separate from the agreed figures above: a company billed outside Stripe, or not yet billing, shows nothing here." />
-          <DataTable frame={false} aria-label="Collected by month" head={<><DataHead>Month</DataHead><DataHead align="right">Collected</DataHead><DataHead align="right">Of which onboarding fees</DataHead></>}>
+          <DataTable frame={false} aria-label="Collected by month" head={<><DataHead>Month</DataHead><DataHead align="right">Collected</DataHead><DataHead align="right">Of which onboarding fees</DataHead><DataHead align="right">Test payments (not counted)</DataHead></>}>
             {collected.map((m) => (
               <DataRow key={m.month}>
                 <DataCell primary>{monthLabel(m.month)}</DataCell>
                 <DataCell label="Collected" align="right">{usd(m.collected_cents)}</DataCell>
                 <DataCell label="Of which onboarding fees" align="right">{usd(m.onboarding_cents)}</DataCell>
+                <DataCell label="Test payments (not counted)" align="right">{m.test_cents ? `Test ${usd(m.test_cents)}` : "None"}</DataCell>
               </DataRow>
             ))}
           </DataTable>

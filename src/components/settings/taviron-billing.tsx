@@ -78,6 +78,7 @@ function Body({ state: s, configured, timeZone }: { state: BillingState; configu
   const starts = s.subscription_starts_at ?? s.billing_starts_at;
   return (
     <>
+      {s.stripe_mode === "test" ? <Notice title="Stripe test mode">Payments on this page are Stripe test payments: nothing real is charged.</Notice> : null}
       <NextStep s={s} configured={configured} planMonthly={planMonthly} prices={prices} starts={starts} timeZone={timeZone} />
       {s.plan ? (
         <dl className="divide-y divide-line rounded-2xl border border-line px-4" aria-label="Plan details">
@@ -85,7 +86,7 @@ function Body({ state: s, configured, timeZone }: { state: BillingState; configu
           <Row label="Monthly price">{prices ? <>{monthly(planMonthly)}{pct ? <span className="ml-2 text-xs text-muted">founding customer discount {pct}% off {usd(prices.monthlyCents)}</span> : null}</> : monthly(s.agreed_monthly_cents)}</Row>
           {s.plan.trucks ? <Row label="Covers">{`Up to ${s.plan.trucks} trucks and ${s.plan.bases} dispatch ${s.plan.bases === 1 ? "base" : "bases"}`}</Row> : null}
           {s.usage ? <Row label="You have">{`${s.usage.trucks} ${s.usage.trucks === 1 ? "truck" : "trucks"} and ${s.usage.bases} dispatch ${s.usage.bases === 1 ? "base" : "bases"}`}</Row> : null}
-          <Row label="Onboarding fee">{typeof s.onboarding_fee_cents === "number" ? `${usd(s.onboarding_fee_cents)}, ${s.onboarding_fee_status === "due" ? "due at signing" : s.onboarding_fee_status === "waived" ? "waived" : "paid"}` : "Not recorded"}</Row>
+          <Row label="Onboarding fee">{typeof s.onboarding_fee_cents === "number" ? `${usd(s.onboarding_fee_cents)}, ${s.onboarding_fee_status === "waived" ? "waived" : s.onboarding_fee_status === "paid" ? "paid" : s.onboarding_paid_at ? "paid (Stripe test mode)" : "due at signing"}` : "Not recorded"}</Row>
           <Row label="Service agreement">{s.agreement_signed_on ? `Signed ${formatDate(s.agreement_signed_on)}` : "Not signed yet"}</Row>
           {starts ? <Row label="Monthly plan starts">{formatDate(starts.slice(0, 10))}</Row> : null}
           {s.current_period_end && s.subscription_status === "active" ? <Row label="Next bill">{formatDate(s.current_period_end.slice(0, 10))}</Row> : null}

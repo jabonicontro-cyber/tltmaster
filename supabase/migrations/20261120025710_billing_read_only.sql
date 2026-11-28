@@ -19,9 +19,13 @@
 --     (the PostgREST path /rpc/<function> of the request, which a client cannot fake), so whatever the function writes
 --     on the way (orders, loads, work orders) is written; the same tables stay closed to direct writes and to every
 --     other function.
---   * Everyone: reporting a safety incident (safety first), marking notifications read, registering a phone for push,
---     personal preferences and presence, help and support requests, giving Taviron support access, deleting one's own
---     account, and turning a person's access OFF (a membership set inactive or removed: never block removing access).
+--   * Everyone (each function still checks its own permission): reporting a safety incident (safety first), messages
+--     and read marks, acknowledging and resolving alerts, unassigning a truck or cancelling a load (taking work off is
+--     not new work), marking notifications read, registering a phone for push, personal preferences and presence, help
+--     and support requests, giving Taviron support access, deleting one's own account.
+--   * Removing access always works (security first): a membership set inactive or removed, an accountant's or other
+--     membership's access ended now or earlier (role and payroll unchanged), a customer portal sign-in revoked, a
+--     tracking link turned off. Only changes that reduce access pass; anything else on those rows is refused.
 -- Everything else (new orders, dispatch, quotes, invoices, people, settings, prices) is refused with one message.
 -- Demo, practice, never-bill and free beta companies are never read-only (private.billing_read_only).
 -- Additive. Reversible: supabase/rollbacks/20261120025710_billing_read_only.down.sql.
@@ -44,6 +48,15 @@ returns text language sql immutable set search_path = '' as $$
     when 'load_stop_mark_at' then 'drivers'
     when 'load_stop_undo' then 'drivers'
     when 'truck_day_release' then 'drivers'
+    -- Taking a truck off work (unassign, cancel a load) is not new work; each function still checks its own
+    -- permission (security review 2026-11-28, decided on safety grounds).
+    when 'cancel_assignment' then 'everyone'
+    when 'cancel_order_load' then 'everyone'
+    -- People must be able to talk and handle alerts: messages, read marks, acknowledging and resolving alerts.
+    when 'comm_send_files' then 'everyone'
+    when 'comm_mark_read' then 'everyone'
+    when 'comm_alert_acknowledge' then 'everyone'
+    when 'comm_alert_resolve' then 'everyone'
     when 'safety_report' then 'everyone'
     when 'comm_mark_notifications_read' then 'everyone'
     when 'push_register_device' then 'everyone'
@@ -65,6 +78,14 @@ returns boolean language sql immutable set search_path = '' as $$
 $$;
 revoke all on function private.billing_open_table(text) from public, anon;
 grant execute on function private.billing_open_table(text) to authenticated;
+
+-- Only the listed columns changed between the old and the new row.
+create or replace function private.billing_only_changed(p_old jsonb, p_new jsonb, p_cols text[])
+returns boolean language sql immutable set search_path = '' as $$
+  select (p_old - p_cols) = (p_new - p_cols)
+$$;
+revoke all on function private.billing_only_changed(jsonb, jsonb, text[]) from public, anon;
+grant execute on function private.billing_only_changed(jsonb, jsonb, text[]) to authenticated;
 
 -- Does the signed-in person drive for this company?
 create or replace function private.billing_drives_for(p_company uuid)
@@ -91,11 +112,26 @@ begin
     if tg_op = 'DELETE' then return old; end if;
     return new;
   end if;
-  -- Turning a person's access off always works (security first); turning it on or changing a role does not.
+  -- Removing access always works (security first); giving or widening it does not.
   if tg_table_name = 'company_memberships' then
     if tg_op = 'DELETE' then return old; end if;
     if tg_op = 'UPDATE' then
-      if old.active and not new.active and new.role is not distinct from old.role then return new; end if;
+      -- Turned off, nothing else changed.
+      if old.active and not new.active and private.billing_only_changed(to_jsonb(old), to_jsonb(new), array['active', 'updated_at']) then return new; end if;
+      -- Access ended now or earlier than before (an accountant's End access now), role and payroll unchanged.
+      if new.access_ends_at is not null and new.access_ends_at <= now() + interval '1 minute'
+         and (old.access_ends_at is null or new.access_ends_at <= old.access_ends_at)
+         and private.billing_only_changed(to_jsonb(old), to_jsonb(new), array['access_ends_at', 'updated_at']) then return new; end if;
+    end if;
+  elsif tg_table_name = 'portal_accounts' and tg_op = 'UPDATE' then
+    -- A customer's portal sign-in revoked.
+    if new.status = 'revoked' and private.billing_only_changed(to_jsonb(old), to_jsonb(new), array['status', 'revoked_at', 'revoked_by', 'invite_hash', 'invite_expires_at']) then
+      return new;
+    end if;
+  elsif tg_table_name = 'portal_tracking_links' and tg_op = 'UPDATE' then
+    -- A tracking link turned off.
+    if old.revoked_at is null and new.revoked_at is not null and private.billing_only_changed(to_jsonb(old), to_jsonb(new), array['revoked_at']) then
+      return new;
     end if;
   end if;
   v_open := private.billing_open_path(current_setting('request.path', true));

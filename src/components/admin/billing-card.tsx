@@ -41,12 +41,14 @@ export function BillingCard({ companyId, state, configured, notConfigured }: { c
             Agreed {usd(state.agreed_monthly_cents ?? 0)} a month; Stripe charges {usd(stripeMonthly ?? 0)} ({state.plan?.name}, {state.terms}{pct ? `, ${pct}% founding discount` : ""}). Correct the plan or the discount before billing starts.
           </Notice>
         ) : null}
+        {state.duplicate_onboarding_at ? <Notice tone="warning" title="A second onboarding fee was paid">Stripe reported another onboarding payment on {formatDateTime(state.duplicate_onboarding_at)}. Check it in Stripe and refund it there if it is a duplicate; Taviron never refunds on its own.</Notice> : null}
+        {state.stripe_mode === "test" ? <Notice title="Stripe test mode">These Stripe records are from test mode (Preview). Test payments are labelled and never counted as collected; once live keys are used, they are set aside.</Notice> : null}
         {state.upgrade?.stripe_status === "failed" ? <Notice tone="warning" title="The owner's plan change did not reach Stripe">Use Sync with Stripe, or change the price in the Stripe dashboard.</Notice> : null}
         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
           <div><dt className="text-muted">Plan</dt><dd className="font-medium text-ink">{state.plan ? `${state.plan.name}, ${state.terms === "annual" ? "annual" : "monthly"}` : "No plan"}</dd></div>
           <div><dt className="text-muted">Agreed a month</dt><dd className="font-medium text-ink">{state.agreed_monthly_cents === null ? "Not recorded" : usd(state.agreed_monthly_cents)}</dd></div>
           <div><dt className="text-muted">Stripe charges a month</dt><dd className="font-medium text-ink">{stripeMonthly === null ? "Not billed through Stripe" : usd(stripeMonthly)}</dd></div>
-          <div><dt className="text-muted">Collected so far</dt><dd className="font-medium text-ink">{usd(state.collected?.total_cents ?? 0)} <span className="text-muted">({state.collected?.count ?? 0} payments)</span></dd></div>
+          <div><dt className="text-muted">Collected so far</dt><dd className="font-medium text-ink">{usd(state.collected?.total_cents ?? 0)} <span className="text-muted">({state.collected?.count ?? 0} payments{state.collected?.test_cents ? `; ${usd(state.collected.test_cents)} in test mode, not counted` : ""})</span></dd></div>
           <div><dt className="text-muted">Agreement</dt><dd className="font-medium text-ink">{state.agreement_signed_on ? `Signed ${formatDate(state.agreement_signed_on)} (${state.agreement_signed_via === "owner" ? "accepted by the owner" : "recorded by Taviron"})` : "Not signed"}</dd></div>
           <div><dt className="text-muted">Monthly plan starts</dt><dd className="font-medium text-ink">{state.subscription_starts_at ? formatDate(state.subscription_starts_at.slice(0, 10)) : state.billing_starts_on ? formatDate(state.billing_starts_on) : "After signing"}</dd></div>
           <div><dt className="text-muted">Stripe subscription</dt><dd className="font-medium text-ink">{state.subscription_status === "none" ? "None yet" : state.subscription_status}{state.current_period_end ? ` · period ends ${formatDate(state.current_period_end.slice(0, 10))}` : ""}</dd></div>
@@ -60,7 +62,7 @@ export function BillingCard({ companyId, state, configured, notConfigured }: { c
             <h3 className="mb-1 font-semibold text-ink">Payments Stripe reported</h3>
             <ul className="divide-y divide-line rounded-xl border border-line">
               {(state.payments ?? []).map((p) => (
-                <li key={p.ref} className="flex flex-wrap justify-between gap-2 px-3 py-2"><span>{p.kind === "onboarding" ? "Onboarding fee" : "Plan"} · {formatDateTime(p.paid_at)}</span><span className="font-medium">{usd(p.amount_paid_cents)}</span></li>
+                <li key={p.ref} className="flex flex-wrap justify-between gap-2 px-3 py-2"><span>{p.kind === "onboarding" ? "Onboarding fee" : "Plan"} · {formatDateTime(p.paid_at)}{p.livemode ? null : <> <Badge tone="gray">Test</Badge></>}</span><span className="font-medium">{usd(p.amount_paid_cents)}</span></li>
               ))}
             </ul>
           </div>
@@ -96,6 +98,7 @@ export function BillingCard({ companyId, state, configured, notConfigured }: { c
               <p className="text-muted">For a written arrangement such as Top Line&apos;s free beta. Every billing step is refused and the company is never read-only.</p>
               <div><Checkbox name="never" label="Never bill" defaultChecked={state.never_bill} /></div>
               <Field label="Reason" htmlFor="never_reason"><Input id="never_reason" name="reason" defaultValue={state.never_bill_reason ?? ""} required /></Field>
+              <Field label="Your password" htmlFor="never_password"><Input id="never_password" name="password" type="password" autoComplete="current-password" required /></Field>
               <SubmitButton size="sm" variant="secondary">Save</SubmitButton>
             </form>
             {configured ? (

@@ -59,16 +59,17 @@ export async function handleWebhook(admin: SupabaseClient, stripe: StripeBilling
   }
 }
 
-async function companyFor(admin: SupabaseClient, customer: string | null): Promise<string | null> {
+async function companyFor(admin: SupabaseClient, customer: string | null, live: boolean): Promise<string | null> {
   if (!customer) return null;
-  const { data, error } = await admin.rpc("billing_service_company_for_customer", { p_customer: customer });
+  const { data, error } = await admin.rpc("billing_service_company_for_customer", { p_customer: customer, p_live: live });
   if (error) throw new Error("Could not look up the customer.");
   return (data as string | null) ?? null;
 }
 
 async function apply(admin: SupabaseClient, stripe: StripeBilling, event: StripeEventFacts): Promise<{ company: string | null; outcome: string }> {
   if (!(HANDLED_EVENTS as readonly string[]).includes(event.type)) return { company: null, outcome: "ignored: not used by Taviron" };
-  const company = await companyFor(admin, customerOf(event.object));
+  const live = event.livemode;
+  const company = await companyFor(admin, customerOf(event.object), live);
   if (!company) return { company: null, outcome: "ignored: not a Taviron customer" };
   const at = new Date((event.created || Math.floor(Date.now() / 1000)) * 1000).toISOString();
 
@@ -77,21 +78,23 @@ async function apply(admin: SupabaseClient, stripe: StripeBilling, event: Stripe
     if (!c) return { company, outcome: "ignored: unreadable checkout" };
     if (c.companyId && c.companyId !== company) return { company, outcome: "ignored: company does not match the customer" };
     if (event.type === "checkout.session.async_payment_failed") {
-      await rpc(admin, "billing_service_onboarding_failed", { p_company: company, p_at: at });
+      await rpc(admin, "billing_service_onboarding_failed", { p_company: company, p_at: at, p_live: live });
       return { company, outcome: "onboarding payment failed" };
     }
     if (c.mode === "payment" && c.kind === "onboarding") {
       // Card: paid at once. ACH: "unpaid" until the bank debit clears (async_payment_succeeded follows).
       if (c.paymentStatus !== "paid" || !c.paymentIntent) return { company, outcome: "waiting for the bank debit" };
-      await rpc(admin, "billing_service_onboarding_paid", { p_company: company, p_ref: c.paymentIntent, p_amount_cents: c.amountTotal, p_paid_at: at });
+      const paid = await rpcData<string>(admin, "billing_service_onboarding_paid", { p_company: company, p_ref: c.paymentIntent, p_amount_cents: c.amountTotal, p_paid_at: at, p_live: live });
+      // A second onboarding payment: recorded and flagged for the team (refund decided by a person), nothing else.
+      if (paid === "duplicate") return { company, outcome: "second onboarding payment flagged for Taviron" };
       const pm = await stripe.paymentMethodOfPaymentIntent(c.paymentIntent);
       if (!pm) return { company, outcome: "onboarding paid; no saved payment method" };
-      return { company, outcome: `onboarding paid; ${await createSubscriptionIfNeeded(admin, stripe, company, pm, c.id)}` };
+      return { company, outcome: `onboarding paid; ${await createSubscriptionIfNeeded(admin, stripe, company, pm)}` };
     }
     if (c.mode === "setup" && c.kind === "setup" && c.setupIntent) {
       const pm = await stripe.paymentMethodOfSetupIntent(c.setupIntent);
       if (!pm) return { company, outcome: "no payment method saved" };
-      return { company, outcome: `payment method saved; ${await createSubscriptionIfNeeded(admin, stripe, company, pm, c.id)}` };
+      return { company, outcome: `payment method saved; ${await createSubscriptionIfNeeded(admin, stripe, company, pm)}` };
     }
     return { company, outcome: "ignored: not a Taviron checkout" };
   }
@@ -100,24 +103,38 @@ async function apply(admin: SupabaseClient, stripe: StripeBilling, event: Stripe
     const inv = invoiceFacts(event.object);
     if (!inv) return { company, outcome: "ignored: unreadable invoice" };
     if (!inv.subscription) return { company, outcome: "ignored: not a plan invoice" };
+    // Stripe's current subscription state first: a failure already recovered (paid meanwhile) starts no grace.
+    const current = await stripe.getSubscription(inv.subscription);
     if (event.type === "invoice.paid") {
-      await rpc(admin, "billing_service_invoice_paid", { p_company: company, p_invoice: inv.id, p_amount_cents: inv.amountPaid, p_paid_at: inv.paidAt ?? at });
-    } else {
-      await rpc(admin, "billing_service_invoice_failed", { p_company: company, p_invoice: inv.id, p_url: inv.hostedUrl ?? "", p_at: at });
+      await rpc(admin, "billing_service_invoice_paid", { p_company: company, p_invoice: inv.id, p_amount_cents: inv.amountPaid, p_paid_at: inv.paidAt ?? at, p_live: live });
+      await syncSubscription(admin, company, current, live);
+      return { company, outcome: "payment recorded" };
     }
-    await syncSubscription(admin, company, await stripe.getSubscription(inv.subscription));
-    return { company, outcome: event.type === "invoice.paid" ? "payment recorded" : "payment failure recorded" };
+    // A failure notice for an invoice that is paid or void by now, or while the subscription is in good standing,
+    // changes nothing (the 14 days must not start, or restart, by mistake).
+    if (inv.status === "paid" || inv.status === "void" || current.status === "active" || current.status === "trialing") {
+      await syncSubscription(admin, company, current, live);
+      return { company, outcome: "ignored: invoice paid, void or subscription in good standing" };
+    }
+    await rpc(admin, "billing_service_invoice_failed", { p_company: company, p_invoice: inv.id, p_url: inv.hostedUrl ?? "", p_at: at, p_live: live });
+    await syncSubscription(admin, company, current, live);
+    return { company, outcome: "payment failure recorded" };
   }
 
   // customer.subscription.*: read the current state back from Stripe (events can arrive out of order).
   const s = subscriptionFacts(event.object);
   if (!s) return { company, outcome: "ignored: unreadable subscription" };
   const current = event.type === "customer.subscription.deleted" ? s : await stripe.getSubscription(s.id);
-  await syncSubscription(admin, company, current);
+  await syncSubscription(admin, company, current, live);
   return { company, outcome: `subscription ${current.status}` };
 }
 
 async function rpc(admin: SupabaseClient, fn: string, args: Record<string, unknown>) {
-  const { error } = await admin.rpc(fn, args);
+  await rpcData(admin, fn, args);
+}
+
+async function rpcData<T>(admin: SupabaseClient, fn: string, args: Record<string, unknown>): Promise<T> {
+  const { data, error } = await admin.rpc(fn, args);
   if (error) throw new Error(`${fn} failed (${error.code ?? "error"})`);
+  return data as T;
 }

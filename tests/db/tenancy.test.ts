@@ -489,7 +489,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.billing_service_event_begin", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
   "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
   "public.billing_service_invoice_paid", "public.billing_service_starts_due", "public.billing_service_store_coupon",
-  "public.billing_service_upgrade_result", "public.company_billing_notice",
+  "public.billing_service_upgrade_result", "public.billing_service_set_checkout", "public.company_billing_notice", "private.billing_mode_reset",
   "private.billing_exempt", "private.billing_start_on", "private.company_day_start", "private.billing_row", "private.billing_read_only",
   "private.billing_status", "private.billing_next_plan", "private.billing_json", "private.billing_company_log", "private.require_billing_owner",
   "private.require_billable", "private.billing_drives_for",
@@ -514,7 +514,7 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   "public.platform_billing", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill", "public.platform_billing_set_founding",
   "public.billing_service_context", "public.billing_service_set_customer", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
   "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
-  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result"]; // delivery_proof_issue: service role only (L2)
+  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result", "public.billing_service_set_checkout"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;

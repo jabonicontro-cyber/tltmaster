@@ -26,6 +26,8 @@ export interface StripeBilling {
   checkoutOnboarding(input: { customer: string; priceId: string; companyId: string; successUrl: string; cancelUrl: string }): Promise<{ id: string; url: string }>;
   checkoutSetup(input: { customer: string; companyId: string; successUrl: string; cancelUrl: string }): Promise<{ id: string; url: string }>;
   portal(input: { customer: string; returnUrl: string }): Promise<string>;
+  getCheckout(id: string): Promise<{ id: string; status: "open" | "complete" | "expired"; url: string | null }>;
+  expireCheckout(id: string): Promise<"expired" | "complete">;
   getSubscription(id: string): Promise<SubscriptionFacts>;
   createSubscription(input: { customer: string; priceId: string; paymentMethod: string; trialEnd: number | null; coupon: string | null; companyId: string; idempotencyKey: string }): Promise<SubscriptionFacts>;
   endTrialNow(subscriptionId: string, idempotencyKey: string): Promise<SubscriptionFacts>;
@@ -101,6 +103,19 @@ export function stripeBilling(config: Configured, fetchImpl?: typeof fetch): Str
     async portal({ customer, returnUrl }) {
       const r = await call<{ url: string }>(client, "portal", "POST", "/v1/billing_portal/sessions", { customer, return_url: returnUrl });
       return r.url;
+    },
+    async getCheckout(id) {
+      const r = await call<{ id: string; status: string; url?: string | null }>(client, "checkout", "GET", `/v1/checkout/sessions/${ident(id, "cs")}`);
+      const status = r.status === "open" || r.status === "complete" ? r.status : "expired";
+      return { id: r.id, status, url: r.url ?? null };
+    },
+    async expireCheckout(id) {
+      const r = await client.request<{ status: string }>("POST", `/v1/checkout/sessions/${ident(id, "cs")}/expire`, {}, { idempotencyKey: `taviron-expire-${id}` });
+      if (r.ok) return r.data.status === "complete" ? "complete" : "expired";
+      // Already expired is fine; a completed session cannot be expired (it was paid).
+      if (r.error.status === 400 && /complete/i.test(r.error.message)) return "complete";
+      if (r.error.status === 400 || r.error.status === 404) return "expired";
+      return fail("checkout_expire", r.error);
     },
     async getSubscription(id) {
       return sub(await call(client, "subscription", "GET", `/v1/subscriptions/${ident(id, "sub")}`));

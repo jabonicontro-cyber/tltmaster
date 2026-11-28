@@ -174,6 +174,14 @@ test.describe("with Stripe mocked", () => {
     expect(checkout.params).toMatchObject({ mode: "payment", "line_items[0][price]": "price_taviron_starter_onboarding_9900", "payment_method_types[0]": "card",
       "payment_method_types[1]": "us_bank_account", "payment_intent_data[setup_future_usage]": "off_session", "metadata[kind]": "onboarding", "metadata[company_id]": companyId });
     expect(checkout.params).not.toHaveProperty("automatic_tax[enabled]");
+    // Going back and pressing Pay again reopens the same Stripe page: never a second payment page (no double fee).
+    const first = o.page.url();
+    await o.page.goto("/settings?tab=plan");
+    await expect(o.page.getByText("Payments on this page are Stripe test payments")).toBeVisible();
+    await o.page.getByRole("button", { name: "Pay with card or bank account" }).click();
+    await o.page.waitForURL(/127\.0\.0\.1:12111\/checkout\/cs_mock/);
+    expect(o.page.url()).toBe(first);
+    expect(mock!.calls.filter((c) => c.method === "POST" && c.path === "/v1/checkout/sessions")).toHaveLength(1);
 
     // Stripe calls the webhook: paid by card. A bad signature changes nothing.
     const { cus } = await billingRow();
@@ -184,6 +192,8 @@ test.describe("with Stripe mocked", () => {
     expect(await r.json()).toMatchObject({ received: true, outcome: "onboarding paid; subscription created, starts later" });
     const created = mock!.calls.find((c) => c.method === "POST" && c.path === "/v1/subscriptions")!;
     expect(created.params).toMatchObject({ "items[0][price]": "price_taviron_starter_monthly_24900", default_payment_method: "pm_mockcard1234", "metadata[company_id]": companyId });
+    // One subscription per company and signed agreement, whatever Checkout or retry led here.
+    expect(created.idempotencyKey).toMatch(new RegExp(`^taviron-subscription-${companyId}-\\d+$`));
     // Day 30 after signing (not live yet): trial_end about 30 days from now.
     expect(Number(created.params.trial_end) - Date.now() / 1000).toBeGreaterThan(28 * 86400);
     await o.page.goto("/settings?tab=plan");

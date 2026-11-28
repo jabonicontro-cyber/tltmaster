@@ -146,6 +146,8 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   billing_founding_set: "Founding price set",
   billing_founding_removed: "Founding price removed",
   billing_upgrade_confirmed: "Owner confirmed a move to the next plan",
+  billing_duplicate_onboarding: "A second onboarding fee was paid",
+  billing_mode_live: "Stripe test records set aside for live billing",
   onboarding_fee_waived: "Onboarding fee waived",
   go_live_scheduled: "Go-live date set",
   company_went_live: "Company went live",

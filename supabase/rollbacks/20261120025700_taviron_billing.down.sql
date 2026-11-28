@@ -11,12 +11,14 @@ declare
   f text;
 begin
   foreach f in array array[
-    'public.billing_service_context(uuid)', 'public.billing_service_company_for_customer(text)', 'public.billing_service_set_customer(uuid, text)',
+    'public.billing_service_context(uuid, boolean)', 'public.billing_service_company_for_customer(text, boolean)', 'public.billing_service_set_customer(uuid, text, boolean)',
+    'public.billing_service_set_checkout(uuid, text, text, boolean)',
     'public.billing_service_event_begin(text, text)', 'public.billing_service_event_finish(text, boolean, text, uuid)',
-    'public.billing_service_onboarding_paid(uuid, text, bigint, timestamptz)', 'public.billing_service_onboarding_failed(uuid, timestamptz)',
-    'public.billing_service_sync_subscription(uuid, jsonb)', 'public.billing_service_invoice_failed(uuid, text, text, timestamptz)',
-    'public.billing_service_invoice_paid(uuid, text, bigint, timestamptz)', 'public.billing_service_starts_due()',
-    'public.billing_service_store_coupon(uuid, text, numeric)', 'public.billing_service_upgrade_result(uuid, text)',
+    'public.billing_service_onboarding_paid(uuid, text, bigint, timestamptz, boolean)', 'public.billing_service_onboarding_failed(uuid, timestamptz, boolean)',
+    'public.billing_service_sync_subscription(uuid, jsonb, boolean)', 'public.billing_service_invoice_failed(uuid, text, text, timestamptz, boolean)',
+    'public.billing_service_invoice_paid(uuid, text, bigint, timestamptz, boolean)', 'public.billing_service_starts_due(boolean)',
+    'public.billing_service_store_coupon(uuid, text, numeric, boolean)', 'public.billing_service_upgrade_result(uuid, text)',
+    'private.billing_mode_reset(uuid, boolean)',
     'public.platform_billing_collected_by_month(integer)', 'public.platform_billing_overview()',
     'public.platform_billing_set_founding(uuid, numeric)', 'public.platform_billing_set_never_bill(uuid, boolean, text)',
     'public.platform_billing_mark_signed(uuid, date)', 'public.platform_billing_statuses()', 'public.platform_billing(uuid)',

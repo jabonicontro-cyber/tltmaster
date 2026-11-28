@@ -109,7 +109,8 @@ export async function createTrackingLink(formData: FormData): Promise<ActionResu
 }
 
 export async function revokeTrackingLink(formData: FormData): Promise<ActionResult> {
-  await assertPermission("orders.edit");
+  // Turning a link off always works, even while read-only for an overdue Taviron bill (PAY1, security first).
+  await assertPermission("orders.edit", { readOnlyOk: true });
   const supabase = await createClient();
   const { error } = await supabase.rpc("portal_tracking_revoke", { p_link: String(formData.get("link") ?? "") });
   if (error) return fail(message(error));

@@ -88,8 +88,9 @@ describe("the owner's billing", () => {
       expect((await pgError(s.query("select public.taviron_billing()"))).code).toBe("42501");
       // The Stripe writes are for the service role only.
       await s.as(c.owner);
-      for (const sql of ["select public.billing_service_context($1)", "select public.billing_service_set_customer($1, 'cus_fake123456')",
-        "select public.billing_service_invoice_paid($1, 'in_fake123456', 100, now())", "select public.billing_service_sync_subscription($1, '{}'::jsonb)"]) {
+      for (const sql of ["select public.billing_service_context($1, true)", "select public.billing_service_set_customer($1, 'cus_fake123456', true)",
+        "select public.billing_service_invoice_paid($1, 'in_fake123456', 100, now(), true)", "select public.billing_service_sync_subscription($1, '{}'::jsonb, true)",
+        "select public.billing_service_set_checkout($1, 'cs_fake123456', 'onboarding', true)"]) {
         expect((await pgError(s.query(sql, [c.company]))).code, sql).toBe("42501");
       }
       expect((await pgError(s.query("select public.billing_service_event_begin('evt_fake123456', 'invoice.paid')"))).code).toBe("42501");
@@ -145,8 +146,12 @@ describe("never billed", () => {
       await s.query("insert into private.company_billing (company_id, subscription_status, payment_failed_at) values ($1, 'past_due', now() - interval '40 days')", [beta.company]);
       expect(await one<boolean>(s, "select private.billing_read_only($1) r", [beta.company])).toBe(false);
 
-      // Never bill (an Admin, with a reason; audited).
+      // Never bill (an Admin, with a reason and the password again; audited).
       const nb = await customer(s);
+      await s.as(adm);
+      expect((await pgError(s.query("select public.platform_billing_set_never_bill($1, true, 'Written beta arrangement')", [nb.company]))).message).toMatch(/password again/);
+      await s.asAdmin();
+      await s.query("update auth.users set last_sign_in_at = now() where id = $1", [adm]);
       await s.as(adm);
       expect((await pgError(s.query("select public.platform_billing_set_never_bill($1, true, '')", [nb.company]))).code).toBe("22023");
       expect(await one<{ status: string; never_bill: boolean }>(s, "select public.platform_billing_set_never_bill($1, true, 'Written beta arrangement') r", [nb.company])).toMatchObject({ status: "exempt", never_bill: true });
@@ -155,7 +160,7 @@ describe("never billed", () => {
       expect((await pgError(s.query("select public.taviron_billing_accept_agreement('starter')"))).message).toMatch(/not billed through Taviron/);
       await s.asAdmin();
       expect((await s.query("select 1 from private.platform_audit where action = 'billing_never_bill_on' and target_id = $1", [nb.company])).rowCount).toBe(1);
-      expect(await service<string>(s, "select public.billing_service_set_customer($1, 'cus_never1234567') r", [nb.company]).catch((e: Error) => e.message)).toMatch(/not billed/);
+      expect(await service<string>(s, "select public.billing_service_set_customer($1, 'cus_never1234567', true) r", [nb.company]).catch((e: Error) => e.message)).toMatch(/not billed/);
     });
   });
 });
@@ -189,8 +194,8 @@ describe("the console", () => {
       expect((await pgError(s.query("select public.platform_billing_set_founding($1, 120)", [c.company]))).code).toBe("22023");
       expect(await one<{ founding_percent_off: number }>(s, "select public.platform_billing_set_founding($1, 20) r", [c.company])).toMatchObject({ founding_percent_off: 20 });
       // The coupon id is stored only by the service role, and only for the percent now recorded.
-      expect(await service<string>(s, "select public.billing_service_store_coupon($1, 'taviron_founding_x_1500', 15) r", [c.company]).catch((e: Error) => e.message)).toMatch(/changed meanwhile/);
-      await service(s, "select public.billing_service_store_coupon($1, 'taviron_founding_x_2000', 20) r", [c.company]);
+      expect(await service<string>(s, "select public.billing_service_store_coupon($1, 'taviron_founding_x_1500', 15, true) r", [c.company]).catch((e: Error) => e.message)).toMatch(/changed meanwhile/);
+      await service(s, "select public.billing_service_store_coupon($1, 'taviron_founding_x_2000', 20, true) r", [c.company]);
       await s.asAdmin();
       expect((await s.query("select action, detail ->> 'percent_off' p from private.platform_audit where target_id = $1 and action like 'billing_%' order by occurred_at", [c.company])).rows)
         .toEqual([{ action: "billing_agreement_signed", p: null }, { action: "billing_founding_set", p: "20" }]);
@@ -223,25 +228,29 @@ describe("Stripe events and payments (service role)", () => {
       await s.query("select public.taviron_billing_accept_agreement('starter')");
       const cus = `cus_test${randomUUID().replace(/-/g, "").slice(0, 12)}`;
       const sub = `sub_test${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-      await service(s, "select public.billing_service_set_customer($1, $2) r", [c.company, cus]);
-      expect(await service<string>(s, "select public.billing_service_company_for_customer($1) r", [cus])).toBe(c.company);
-      expect(await service<string>(s, "select public.billing_service_set_customer($1, 'cus_another12345') r", [c.company]).catch((e: Error) => e.message)).toMatch(/different Stripe customer/);
+      await service(s, "select public.billing_service_set_customer($1, $2, true) r", [c.company, cus]);
+      expect(await service<string>(s, "select public.billing_service_company_for_customer($1, true) r", [cus])).toBe(c.company);
+      // The same customer id is unknown to the other Stripe mode.
+      expect(await service<string | null>(s, "select public.billing_service_company_for_customer($1, false) r", [cus])).toBeNull();
+      expect(await service<string>(s, "select public.billing_service_set_customer($1, 'cus_another12345', true) r", [c.company]).catch((e: Error) => e.message)).toMatch(/different Stripe customer/);
 
-      for (let i = 0; i < 2; i++) await service(s, "select public.billing_service_onboarding_paid($1, 'pi_test_onboard1', 9900, now()) r", [c.company]);
+      expect(await service<string>(s, "select public.billing_service_onboarding_paid($1, 'pi_test_onboard1', 9900, now(), true) r", [c.company])).toBe("recorded");
+      expect(await service<string>(s, "select public.billing_service_onboarding_paid($1, 'pi_test_onboard1', 9900, now(), true) r", [c.company])).toBe("seen");
       await s.asAdmin();
       expect((await s.query("select count(*)::int n, sum(amount_paid_cents)::int c from private.billing_payments where company_id = $1", [c.company])).rows[0]).toEqual({ n: 1, c: 9900 });
       expect((await s.query("select stage, onboarding_fee_status from private.company_lifecycle where company_id = $1", [c.company])).rows[0]).toEqual({ stage: "onboarding", onboarding_fee_status: "paid" });
 
-      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb) r", [c.company, JSON.stringify({ id: sub, status: "trialing", lookup_key: "taviron_starter_monthly_24900", trial_end: new Date(Date.now() + 20 * 86_400_000).toISOString() })]);
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: sub, status: "trialing", lookup_key: "taviron_starter_monthly_24900", trial_end: new Date(Date.now() + 20 * 86_400_000).toISOString() })]);
       await s.as(c.owner);
       expect(await one<{ status: string }>(s, "select public.taviron_billing() r")).toMatchObject({ status: "scheduled" });
       // A second, different live subscription is refused.
-      expect(await service<string>(s, "select public.billing_service_sync_subscription($1, $2::jsonb) r", [c.company, JSON.stringify({ id: "sub_other123456", status: "active" })]).catch((e: Error) => e.message)).toMatch(/another live subscription/);
+      expect(await service<string>(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: "sub_other123456", status: "active" })]).catch((e: Error) => e.message)).toMatch(/another live subscription/);
 
       // Failed: normal use for 14 days (the grace starts at the first failure and does not move on retries).
-      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb) r", [c.company, JSON.stringify({ id: sub, status: "active" })]);
-      await service(s, "select public.billing_service_invoice_failed($1, 'in_test_fail01', 'https://invoice.stripe.com/i/test', now() - interval '3 days') r", [c.company]);
-      await service(s, "select public.billing_service_invoice_failed($1, 'in_test_fail01', 'https://evil.example/x', now()) r", [c.company]);
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: sub, status: "active" })]);
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: sub, status: "past_due" })]);
+      await service(s, "select public.billing_service_invoice_failed($1, 'in_test_fail01', 'https://invoice.stripe.com/i/test', now() - interval '3 days', true) r", [c.company]);
+      await service(s, "select public.billing_service_invoice_failed($1, 'in_test_fail01', 'https://evil.example/x', now(), true) r", [c.company]);
       await s.as(c.owner);
       const failed = await one<{ status: string; read_only: boolean; open_invoice_url: string; grace_ends_at: string; payment_failed_at: string }>(s, "select public.taviron_billing() r");
       expect(failed).toMatchObject({ status: "payment_failed", read_only: false, open_invoice_url: "https://invoice.stripe.com/i/test" });
@@ -259,8 +268,12 @@ describe("Stripe events and payments (service role)", () => {
       await s.as(c.dispatcher);
       expect(await one<{ read_only: boolean }>(s, "select public.company_billing_notice() r")).toMatchObject({ read_only: true });
 
-      // Paid: restored at once, recorded once as collected, audited.
-      for (let i = 0; i < 2; i++) await service(s, "select public.billing_service_invoice_paid($1, 'in_test_fail01', 24900, now()) r", [c.company]);
+      // A paid invoice alone records the money but does not lift anything: only Stripe's subscription state does.
+      for (let i = 0; i < 2; i++) await service(s, "select public.billing_service_invoice_paid($1, 'in_test_fail01', 24900, now(), true) r", [c.company]);
+      await s.as(c.owner);
+      expect(await one<{ read_only: boolean }>(s, "select public.taviron_billing() r")).toMatchObject({ read_only: true });
+      // Stripe says active again: restored at once, recorded once as collected, audited.
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: sub, status: "active" })]);
       await s.as(c.owner);
       expect(await one<{ status: string; read_only: boolean; payment_failed_at: string | null; open_invoice_url: string | null }>(s, "select public.taviron_billing() r"))
         .toMatchObject({ status: "active", read_only: false, payment_failed_at: null, open_invoice_url: null });
@@ -288,12 +301,12 @@ describe("Stripe events and payments (service role)", () => {
       await s.as(c.owner);
       await s.query("select public.taviron_billing_accept_agreement('starter')");
       const sub = `sub_test${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-      await service(s, "select public.billing_service_set_customer($1, $2) r", [c.company, `cus_t${randomUUID().replace(/-/g, "").slice(0, 12)}`]);
-      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb) r", [c.company, JSON.stringify({ id: sub, status: "trialing", trial_end: new Date(Date.now() + 29 * 86_400_000).toISOString() })]);
+      await service(s, "select public.billing_service_set_customer($1, $2, true) r", [c.company, `cus_t${randomUUID().replace(/-/g, "").slice(0, 12)}`]);
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: sub, status: "trialing", trial_end: new Date(Date.now() + 29 * 86_400_000).toISOString() })]);
       const due = async () => {
         await s.asAdmin();
         await s.query("set local role service_role");
-        const r = (await s.query<{ company_id: string }>("select company_id from public.billing_service_starts_due()")).rows.map((x) => x.company_id);
+        const r = (await s.query<{ company_id: string }>("select company_id from public.billing_service_starts_due(true)")).rows.map((x) => x.company_id);
         await s.asAdmin();
         return r;
       };
@@ -301,6 +314,60 @@ describe("Stripe events and payments (service role)", () => {
       await s.query("update private.company_lifecycle set stage = 'live', live_at = now() where company_id = $1", [c.company]);
       expect(await due()).toContain(c.company);
       expect(await one<string>(s, "select private.billing_start_on($1)::text r", [c.company])).toBe(await one<string>(s, "select private.company_today($1)::text r", [c.company]));
+    });
+  });
+});
+
+describe("test and live mode share one database", () => {
+  it("test payments never touch the lifecycle or the collected totals; live keys set test records aside", async () => {
+    await withSession(async (s) => {
+      const c = await customer(s);
+      const adm = await staff(s, "admin");
+      await s.as(c.owner);
+      await s.query("select public.taviron_billing_accept_agreement('starter')");
+      const testCus = `cus_test${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await service(s, "select public.billing_service_set_customer($1, $2, false) r", [c.company, testCus]);
+      expect(await service<string>(s, "select public.billing_service_onboarding_paid($1, 'pi_testmode00001', 9900, now(), false) r", [c.company])).toBe("recorded");
+      await s.asAdmin();
+      expect((await s.query("select stage, onboarding_fee_status from private.company_lifecycle where company_id = $1", [c.company])).rows[0]).toEqual({ stage: "fee_due", onboarding_fee_status: "due" });
+      expect((await s.query("select 1 from private.platform_audit where action = 'onboarding_fee_paid' and target_id = $1", [c.company])).rowCount).toBe(0);
+      await s.as(c.owner);
+      expect(await one<{ status: string; stripe_mode: string }>(s, "select public.taviron_billing() r")).toMatchObject({ status: "payment_setup_due", stripe_mode: "test" });
+      await s.as(adm);
+      const ov = await one<{ companies: Array<{ id: string; collected_total_cents: number; test_total_cents: number }> }>(s, "select public.platform_billing_overview() r");
+      expect(ov.companies.find((x) => x.id === c.company)).toMatchObject({ collected_total_cents: 0, test_total_cents: 9900 });
+      expect(await one<{ collected: { total_cents: number; test_cents: number }; payments: Array<{ livemode: boolean }> }>(s, "select public.platform_billing($1) r", [c.company]))
+        .toMatchObject({ collected: { total_cents: 0, test_cents: 9900 }, payments: [{ livemode: false }] });
+      // The first call with live keys treats the test customer as none.
+      const live = await service<{ stripe_customer_id: string | null; status: string; stripe_mode: string }>(s, "select public.billing_service_context($1, true) r", [c.company]);
+      expect(live).toMatchObject({ stripe_customer_id: null, status: "onboarding_fee_due", stripe_mode: "live" });
+      expect(await service<string | null>(s, "select public.billing_service_company_for_customer($1, false) r", [testCus])).toBeNull();
+      await s.asAdmin();
+      expect((await s.query("select 1 from private.platform_audit where action = 'billing_mode_live' and target_id = $1", [c.company])).rowCount).toBe(1);
+    });
+  });
+
+  it("a second onboarding payment is flagged for the team; an open Checkout is recorded and cleared once subscribed", async () => {
+    await withSession(async (s) => {
+      const c = await customer(s);
+      await s.as(c.owner);
+      await s.query("select public.taviron_billing_accept_agreement('starter')");
+      await service(s, "select public.billing_service_set_checkout($1, 'cs_test_open000001', 'onboarding', true) r", [c.company]);
+      const adm = await staff(s, "admin");
+      await s.as(adm);
+      expect(await one<{ checkout_session_id: string; checkout_kind: string }>(s, "select public.platform_billing($1) r", [c.company])).toMatchObject({ checkout_session_id: "cs_test_open000001", checkout_kind: "onboarding" });
+      expect(await service<string>(s, "select public.billing_service_onboarding_paid($1, 'pi_first0000001', 9900, now(), true) r", [c.company])).toBe("recorded");
+      expect(await service<string>(s, "select public.billing_service_onboarding_paid($1, 'pi_second000001', 9900, now(), true) r", [c.company])).toBe("duplicate");
+      await s.asAdmin();
+      expect((await s.query("select duplicate_onboarding_at is not null d from private.company_billing where company_id = $1", [c.company])).rows[0].d).toBe(true);
+      expect((await s.query("select 1 from private.platform_audit where action = 'billing_duplicate_onboarding' and target_id = $1", [c.company])).rowCount).toBe(1);
+      await service(s, "select public.billing_service_sync_subscription($1, $2::jsonb, true) r", [c.company, JSON.stringify({ id: `sub_t${randomUUID().replace(/-/g, "").slice(0, 12)}`, status: "trialing" })]);
+      await s.as(adm);
+      const after = await one<{ checkout_session_id: string | null; duplicate_onboarding_at: string | null }>(s, "select public.platform_billing($1) r", [c.company]);
+      expect(after.checkout_session_id).toBeNull();
+      expect(after.duplicate_onboarding_at).not.toBeNull();
+      const ov = await one<{ companies: Array<{ id: string; duplicate_onboarding_at: string | null }> }>(s, "select public.platform_billing_overview() r");
+      expect(ov.companies.find((x) => x.id === c.company)?.duplicate_onboarding_at).not.toBeNull();
     });
   });
 });

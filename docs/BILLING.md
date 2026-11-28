@@ -26,10 +26,13 @@ is not billed through Stripe here.
 **Founding price.** A Taviron Admin sets a percentage off per company on the console's company page (password entered
 again; audited in the platform audit). It becomes a Stripe coupon (`duration: forever`) on that company's subscription.
 The percentage lives in the database and in Stripe, never in site code; the company's owner sees it on their own page.
-It applies to the monthly plan, not to the onboarding fee.
+It applies to the monthly plan, not to the onboarding fee. A subscription is never created without it: when the
+percentage was saved before Stripe was set up, or a Stripe call failed then, the coupon is created and recorded first;
+if that fails, no subscription is created and the webhook fails so Stripe retries later. **Sync with Stripe** also
+sends a missing coupon.
 
 **Never billed.** Demo and practice companies, any company on the **Free beta** offer, and any company an Admin marks
-**Never bill** (with a reason; Top Line's beta arrangement). Every billing step is refused for them, in the database,
+**Never bill** (with a reason and the Admin's password entered again, both ways; Top Line's beta arrangement). Every billing step is refused for them, in the database,
 and they are never read-only. A company without a plan set by Taviron is never billed either.
 
 **Decision 1: onboarding fee at signing, plan from go-live or day 30.**
@@ -42,11 +45,15 @@ and they are never read-only. A company without a plan set by Taviron is never b
 3. The owner presses **Pay with card or bank account**: Stripe Checkout (Stripe's own page) charges the onboarding fee
    and saves the card or bank account for later (`setup_future_usage = off_session`; ACH collects the mandate there).
    When the fee was received outside Stripe or waived, the button is **Add card or bank account** (Checkout in setup
-   mode, nothing charged).
+   mode, nothing charged). Only one payment page exists at a time: an open one of the same kind is reopened, any
+   other open one is expired first, and one that was just paid stops a new attempt until the webhook has recorded it,
+   so the fee cannot be paid twice by pressing again. If Stripe still reports a second onboarding payment, it is
+   recorded, flagged on the company's billing card and under **Notes for the team**, and never refunded automatically.
 4. The webhook records the payment (the lifecycle's onboarding fee becomes paid, the stage moves to onboarding) and the
    server creates the subscription with that payment method and `trial_end` = the start date: **day 30 after signing**
    (company time zone, midnight). Stripe calls this a trial; it only means nothing is charged before that date, and the
-   billing cycle is anchored on it. There is no free trial beyond the demo.
+   billing cycle is anchored on it. There is no free trial beyond the demo. The subscription is created with one
+   idempotency key per company and signed agreement, so two Checkout sessions or a retried webhook cannot make two.
 5. When the company **goes live** before day 30 (Go Live Now in the console, or the scheduled go-live), the plan starts
    at once: the server ends the trial (`trial_end = now`). It runs right after Go Live Now, in the daily lifecycle job
    and from the console's **Sync with Stripe**; `public.billing_service_starts_due()` lists who is due.
@@ -54,7 +61,10 @@ and they are never read-only. A company without a plan set by Taviron is never b
 **Decision 2: a failed payment.** The owner sees a banner and the plan page says what happened. Stripe retries
 automatically (Smart Retries) and sends its own reminder emails; **Taviron sends no email for billing.** The first
 failure starts **14 days of normal use** (`private.billing_grace()`); after that the company is **read-only** until it
-is paid. A paid invoice clears the failure at once (webhook), so everything works again on the next click.
+is paid. Only Stripe's subscription state ends it: when the webhook reads the subscription back as active (or
+trialing), the failure is cleared at once and everything works again on the next click. A paid invoice alone records
+the money; a failure notice for an invoice already paid or void, or while the subscription is in good standing, is
+ignored, so the 14 days never start or restart by mistake.
 
 Read-only is enforced on the server (`assertPermission` / `assertAnyPermission` in `src/server/auth.ts` refuse
 anything but `*.view`, `driver.portal` and `taviron_billing.manage`) **and in the database**: a row trigger
@@ -70,9 +80,14 @@ REST writes and every SECURITY DEFINER function are covered. What stays open, an
   reports, vehicle inspections (with the work orders and out-of-service they raise), releasing a truck day. They are
   open per entry point: the trigger reads PostgREST's `request.path` (`/rpc/<function>`, which a client cannot fake),
   so whatever those functions write on the way is written, while the same tables stay closed to direct writes;
-- everyone: reporting a **safety incident**, marking notifications read, registering a phone for notifications,
-  personal preferences and presence, help and support requests, giving Taviron support access, deleting one's own
-  account, and **turning a person's access off** (never block removing access);
+- everyone (each function still checks its own permission; security review 2026-11-28, decided on safety grounds):
+  reporting a **safety incident**, **messages** (`comm_send_files`) and read marks, **acknowledging and resolving
+  alerts**, a dispatcher **unassigning a truck or cancelling a load** (taking work off is not new work; new assignments
+  and mechanics' work orders stay closed), marking notifications read, registering a phone for notifications, personal
+  preferences and presence, help and support requests, giving Taviron support access, deleting one's own account;
+- **removing access always works**: a sign-in turned off or removed, an accountant's access ended now (role and payroll
+  unchanged), a customer portal sign-in revoked, a tracking link turned off. Only changes that reduce access pass;
+  extending or giving access back is refused;
 - not covered by the guard: stored files (Supabase Storage) and the `companies` row itself (no `company_id` column).
 
 Everything else (orders, dispatch, quotes, invoices, people, settings, prices) answers: "Your Taviron account is
@@ -98,6 +113,15 @@ failed one is retried by Stripe), ignores live events on test keys, finds the co
 Taviron recorded, and reads the subscription back from Stripe so event order does not matter. Every Stripe call that
 creates or changes something carries an idempotency key. Taviron stores only Stripe ids, statuses, plan keys, dates
 and the amounts Stripe reported paid; card and bank details are only ever typed on Stripe's pages.
+
+**Test and live mode share one database.** Preview runs test keys and Production live keys against the same
+database. Every Stripe id is stored with its mode (`company_billing.stripe_mode`) and every payment with Stripe's
+`livemode`. A call from the other mode treats the stored customer, subscription, coupon and payment state as none and
+sets it aside (`private.billing_mode_reset`, noted in the platform audit). Only **live** payments mark the onboarding
+fee paid in the lifecycle and count as collected; test payments are labelled **Test** on the billing card, on
+`/admin/billing` and on Revenue over time, and the owner's page says it is Stripe test mode. Read-only and the payment
+banner follow the company's current billing record in either mode, so test only with a company made for testing
+(never a real customer) while Preview and Production share the database.
 
 **The console.** Admins: the company page's **Taviron billing** card (status, agreed against what Stripe charges,
 collected so far, payments, failed events, Record as signed, Founding price, Never bill, Sync with Stripe) and
@@ -133,12 +157,15 @@ see only the status words (payment failed, read-only) on the company access desk
 9. **Sales tax (later, after the accountant's advice):** register in the states the accountant names in Stripe → Tax,
    set the origin address, then set `STRIPE_TAX_ENABLED=yes` in Vercel and redeploy. New Checkout sessions and new
    subscriptions then collect tax; existing subscriptions are changed in Stripe (or ask Claude for a one-off update).
-10. **Going live (only after you approve it):** activate the Stripe account, create live products and prices with the
+10. **Before going live:** test only with a company made for testing. When the live keys are in, the first live
+    action for each company sets its test records aside (customer, subscription, coupon, test payments' effect); check
+    `/admin/billing` that no real company still shows **Test**, and keep Preview on test keys.
+11. **Going live (only after you approve it):** activate the Stripe account, create live products and prices with the
     live key (`STRIPE_LIVE_APPROVED=yes node scripts/stripe-setup.mjs --live --apply`), add the live webhook endpoint
     and secret, then set in Vercel *Production*: `STRIPE_SECRET_KEY` (live), `STRIPE_WEBHOOK_SECRET` (live) and
     `STRIPE_LIVE_APPROVED=yes`. **Only the owner sets `STRIPE_LIVE_APPROVED`.** Without it a live key is refused and the
     pages say billing is not set up; nothing is charged.
-11. Mark Top Line (and any other free arrangement) **Never bill** on its console company page, or keep it on the Free
+12. Mark Top Line (and any other free arrangement) **Never bill** on its console company page, or keep it on the Free
     beta offer.
 
 Without any Stripe key the owner's page says **Billing is not set up yet** (the plan is still shown, the agreement can

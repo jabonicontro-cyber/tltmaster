@@ -27,7 +27,8 @@ async function makeReadOnly(s: Session, company: string, failedDaysAgo = 15) {
 async function pay(s: Session, company: string) {
   await s.asAdmin();
   await s.query("set local role service_role");
-  await s.query("select public.billing_service_invoice_paid($1, $2, 24900, now())", [company, `in_test_${randomUUID().replace(/-/g, "").slice(0, 12)}`]);
+  await s.query("select public.billing_service_invoice_paid($1, $2, 24900, now(), true)", [company, `in_test_${randomUUID().replace(/-/g, "").slice(0, 12)}`]);
+  await s.query("select public.billing_service_sync_subscription($1, $2::jsonb, true)", [company, JSON.stringify({ id: `sub_test${randomUUID().replace(/-/g, "").slice(0, 12)}`, status: "active" })]);
   await s.asAdmin();
 }
 
@@ -141,6 +142,79 @@ describe("read-only after 14 days unpaid", () => {
       expect((await s.query("select active from public.company_memberships where company_id = $1 and user_id = $2", [TOP_LINE, leaver])).rows).toEqual([{ active: false }]);
       await s.as(owner);
       expect((await pgError(s.query("select public.set_user_access($1, 'office', true, 'Coming Back')", [away]))).code).toBe("42501");
+    });
+  });
+
+  it("removing access always works: portal sign-in revoked, tracking link off, accountant ended now; widening is refused", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const today = await businessToday(s);
+      const order = await scheduledOrder(s, owner, today);
+      await s.asAdmin();
+      const customer = (await s.query<{ id: string }>("select customer_id id from public.orders where id = $1", [order.id])).rows[0].id;
+      const acct = (await s.query<{ id: string }>("insert into public.portal_accounts (company_id, customer_id, email, status) values ($1, $2, $3, 'active') returning id", [TOP_LINE, customer, `ro-${randomUUID().slice(0, 6)}@test.example`])).rows[0].id;
+      const accountant = await s.createUser(null, { membership: false });
+      await s.asAdmin();
+      await s.query("insert into public.company_memberships (company_id, user_id, role, active, access_ends_at) values ($1, $2, 'accountant', true, now() + interval '30 days')", [TOP_LINE, accountant]);
+      await s.as(owner);
+      const link = (await s.query<{ r: { id: string } }>("select public.portal_tracking_create($1, 7) r", [order.id])).rows[0].r.id;
+      await makeReadOnly(s, TOP_LINE);
+      await s.as(owner);
+      await path(s, "/rpc/portal_revoke");
+      await s.query("select public.portal_revoke($1)", [acct]);
+      await path(s, "/rpc/portal_tracking_revoke");
+      await s.query("select public.portal_tracking_revoke($1)", [link]);
+      await path(s, "/rpc/accountant_set_access");
+      // Extending is refused; ending now works.
+      expect((await pgError(s.query("select public.accountant_set_access($1, $2::date, false, false)", [accountant, today]))).code).toBe("42501");
+      await s.query("select public.accountant_set_access($1, null, false, true)", [accountant]);
+      await s.asAdmin();
+      expect((await s.query("select status from public.portal_accounts where id = $1", [acct])).rows[0].status).toBe("revoked");
+      expect((await s.query("select revoked_at is not null r from public.portal_tracking_links where id = $1", [link])).rows[0].r).toBe(true);
+      expect((await s.query("select access_ends_at <= now() r from public.company_memberships where company_id = $1 and user_id = $2", [TOP_LINE, accountant])).rows[0].r).toBe(true);
+      // Giving access back, or changing anything else on those rows, is refused by the guard itself (row-level
+      // security already hides these tables from direct writes: the owner's identity is kept, RLS is bypassed here).
+      await s.asAdmin();
+      await s.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: owner, role: "authenticated", aal: "aal2" })]);
+      await path(s, "/portal_accounts");
+      expect((await pgError(s.query("update public.portal_accounts set status = 'active', revoked_at = null where id = $1", [acct]))).code).toBe("42501");
+      expect((await pgError(s.query("update public.portal_tracking_links set expires_at = now() + interval '90 days' where id = $1", [link]))).code).toBe("42501");
+    });
+  });
+
+  it("taking work off and talking stay open: unassign, cancel a load, messages; a new assignment is refused", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const dispatcher = await s.createUser("dispatcher");
+      const driverUser = await s.createUser("driver");
+      const today = await businessToday(s);
+      const f = await fleet(s, owner, today);
+      const order = await scheduledOrder(s, owner, today);
+      const l1 = await planLoad(s, order.id, today, "07:00", "09:00", { planned_quantity: "22", unit_code: "ton" });
+      const l2 = await planLoad(s, order.id, today, "10:00", "12:00", { planned_quantity: "22", unit_code: "ton" });
+      const l3 = await planLoad(s, order.id, today, "13:00", "15:00", { planned_quantity: "22", unit_code: "ton" });
+      await s.as(dispatcher);
+      const a1 = await assign(s, l1.load_id, f.t1, null, f.d1);
+      await s.as(owner);
+      const dm = (await s.query<{ id: string }>("select public.comm_open_direct($1) as id", [driverUser])).rows[0].id;
+      await makeReadOnly(s, TOP_LINE);
+
+      await s.as(dispatcher);
+      await path(s, "/rpc/cancel_assignment");
+      await s.query("select public.cancel_assignment($1, 'Truck broke down (test)')", [a1]);
+      await path(s, "/rpc/cancel_order_load");
+      await s.query("select public.cancel_order_load($1, 'Customer called off (test)')", [l2.load_id]);
+      await path(s, "/rpc/assign_load");
+      expect((await pgError(s.query("select public.assign_load($1, $2, null, $3, '', null)", [l3.load_id, f.t2, f.d2]))).code).toBe("42501");
+      await s.as(owner);
+      await path(s, "/rpc/comm_send_files");
+      await s.query("select public.comm_send_files($1, 'Stay safe out there (test)', null, null, '{}'::uuid[])", [dm]);
+      await s.as(driverUser);
+      await path(s, "/rpc/comm_mark_read");
+      await s.query("select public.comm_mark_read($1)", [dm]);
+      await s.asAdmin();
+      expect((await s.query("select private.billing_open_path('/rpc/comm_alert_acknowledge') a, private.billing_open_path('/rpc/comm_alert_resolve') b, private.billing_open_path('/rpc/assign_load') c")).rows[0])
+        .toEqual({ a: "everyone", b: "everyone", c: null });
     });
   });
 

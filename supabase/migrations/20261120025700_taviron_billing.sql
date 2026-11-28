@@ -30,6 +30,10 @@
 -- 9. Growing past the plan (decision 3): the owner confirms the next plan (audited); nothing is charged without it.
 --    Unconfirmed after 30 days, the existing SUB1 run (20261120008800) proposes it to the Taviron team (console note).
 -- Sales tax (decision 4) is a server setting (STRIPE_TAX_ENABLED), off by default; nothing here.
+-- Test and live mode (security review 2026-11-28): Preview (test keys) and Production (live keys) share one database.
+-- company_billing.stripe_mode says which Stripe mode its ids belong to; a call from the other mode treats them as none
+-- (private.billing_mode_reset). Payments record their mode; only live payments change the lifecycle (fee paid, stage)
+-- and count as collected; test payments are labelled "Test".
 -- Reversible: supabase/rollbacks/20261120025700_taviron_billing.down.sql (removes billing records; back up first).
 -- =============================================================================
 
@@ -104,6 +108,13 @@ create table private.company_billing (
   upgrade_confirmed_by   uuid references auth.users (id) on delete set null,
   upgrade_stripe_status  text check (upgrade_stripe_status in ('pending', 'applied', 'failed', 'not_needed')),
   stripe_synced_at       timestamptz,
+  -- Which Stripe mode the ids above belong to (null: none yet).
+  stripe_mode            text check (stripe_mode in ('test', 'live')),
+  -- The Checkout session the owner was last sent to: reused while open, expired before a new one (no double charge).
+  checkout_session_id    text check (checkout_session_id ~ '^cs_[A-Za-z0-9_]{6,200}$'),
+  checkout_kind          text check (checkout_kind in ('onboarding', 'setup')),
+  -- A second onboarding payment in the same mode: flagged for the Taviron team (never refunded automatically).
+  duplicate_onboarding_at timestamptz,
   updated_at             timestamptz not null default now(),
   check (not never_bill or length(btrim(never_bill_reason)) >= 3)
 );
@@ -129,6 +140,8 @@ create table private.billing_payments (
   amount_paid_cents bigint not null check (amount_paid_cents >= 0),
   currency          text not null default 'usd' check (currency ~ '^[a-z]{3}$'),
   paid_at           timestamptz not null,
+  -- Stripe's livemode: test payments are labelled "Test" and never counted as collected.
+  livemode          boolean not null default false,
   recorded_at       timestamptz not null default now()
 );
 create index billing_payments_company on private.billing_payments (company_id, paid_at);
@@ -218,7 +231,7 @@ returns text language sql stable security definer set search_path = '' as $$
     when b.subscription_status in ('trialing') then 'scheduled'
     when b.subscription_status = 'canceled' then 'canceled'
     when b.agreement_signed_on is null then 'awaiting_agreement'
-    when l.onboarding_fee_status = 'due' then 'onboarding_fee_due'
+    when l.onboarding_fee_status = 'due' and b.onboarding_paid_at is null then 'onboarding_fee_due'
     else 'payment_setup_due'
   end
   from (select 1) o
@@ -270,14 +283,17 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     'next_plan_key', private.billing_next_plan(c.id),
     'upgrade', case when b.upgrade_confirmed_at is not null then jsonb_build_object('plan_key', b.upgrade_plan_key, 'confirmed_at', b.upgrade_confirmed_at,
                     'stripe_status', b.upgrade_stripe_status) end,
-    'today', private.company_today(c.id)
+    'today', private.company_today(c.id),
+    'stripe_mode', b.stripe_mode
   ) || case when p_level in ('admin', 'service') then jsonb_build_object(
     'never_bill', coalesce(b.never_bill, false), 'never_bill_reason', coalesce(b.never_bill_reason, ''),
     'stripe_customer_id', b.stripe_customer_id, 'stripe_subscription_id', b.stripe_subscription_id,
     'founding_coupon_id', b.founding_coupon_id, 'stripe_synced_at', b.stripe_synced_at, 'agreement_signed_at', b.agreement_signed_at,
-    'collected', (select jsonb_build_object('total_cents', coalesce(sum(p.amount_paid_cents), 0), 'count', count(*), 'last_at', max(p.paid_at))
+    'collected', (select jsonb_build_object('total_cents', coalesce(sum(p.amount_paid_cents) filter (where p.livemode), 0), 'count', count(*) filter (where p.livemode),
+                                            'last_at', max(p.paid_at) filter (where p.livemode), 'test_cents', coalesce(sum(p.amount_paid_cents) filter (where not p.livemode), 0))
                   from private.billing_payments p where p.company_id = c.id),
-    'payments', (select coalesce(jsonb_agg(jsonb_build_object('ref', x.stripe_ref, 'kind', x.kind, 'amount_paid_cents', x.amount_paid_cents, 'paid_at', x.paid_at) order by x.paid_at desc), '[]')
+    'duplicate_onboarding_at', b.duplicate_onboarding_at, 'checkout_session_id', b.checkout_session_id, 'checkout_kind', b.checkout_kind,
+    'payments', (select coalesce(jsonb_agg(jsonb_build_object('ref', x.stripe_ref, 'kind', x.kind, 'amount_paid_cents', x.amount_paid_cents, 'paid_at', x.paid_at, 'livemode', x.livemode) order by x.paid_at desc), '[]')
                  from (select * from private.billing_payments p where p.company_id = c.id order by p.paid_at desc limit 12) x),
     'events', (select coalesce(jsonb_agg(jsonb_build_object('type', e.type, 'status', e.status, 'outcome', e.outcome, 'at', e.received_at) order by e.received_at desc), '[]')
                from (select * from private.stripe_events e where e.company_id = c.id order by e.received_at desc limit 12) e)
@@ -522,10 +538,17 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v private.company_billing;
   v_reason text := btrim(coalesce(p_reason, ''));
+  v_admin uuid;
+  v_signed timestamptz;
 begin
-  perform private.require_platform_admin();
+  v_admin := private.require_platform_admin();
   if not exists (select 1 from public.companies c where c.id = p_company and not c.is_demo) then
     raise exception 'Demo companies are never billed.' using errcode = 'P0001';
+  end if;
+  -- Billing or not billing a company is a money decision: password entered again in the last 5 minutes (both ways).
+  select u.last_sign_in_at into v_signed from auth.users u where u.id = v_admin;
+  if v_signed is null or v_signed < now() - interval '5 minutes' then
+    raise exception 'Enter your password again to change whether this company is billed.' using errcode = '42501';
   end if;
   if length(v_reason) < 3 then raise exception 'Enter the reason.' using errcode = '22023'; end if;
   v := private.billing_row(p_company);
@@ -584,8 +607,11 @@ begin
         'agreed_monthly_cents', l.agreed_monthly_cents, 'founding_percent_off', b.founding_percent_off,
         'subscription_status', coalesce(b.subscription_status, 'none'),
         'payment_failed_at', b.payment_failed_at,
-        'collected_this_month_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p where p.company_id = c.id and p.paid_at >= v_month),
-        'collected_total_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p where p.company_id = c.id),
+        'collected_this_month_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p where p.company_id = c.id and p.livemode and p.paid_at >= v_month),
+        'collected_total_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p where p.company_id = c.id and p.livemode),
+        'test_total_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p where p.company_id = c.id and not p.livemode),
+        'stripe_mode', b.stripe_mode,
+        'duplicate_onboarding_at', b.duplicate_onboarding_at,
         'last_payment_at', b.last_payment_at,
         'next_plan_key', private.billing_next_plan(c.id),
         -- Decision 3: over the plan for 30 days without the owner's yes (the SUB1 run proposed it to the team).
@@ -599,9 +625,11 @@ begin
     'totals', (select jsonb_build_object(
         'agreed_live_cents', coalesce(sum(l.agreed_monthly_cents) filter (where l.stage = 'live'), 0),
         'collected_this_month_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c2 on c2.id = p.company_id
-                                       where not c2.is_demo and p.paid_at >= v_month),
+                                       where not c2.is_demo and p.livemode and p.paid_at >= v_month),
         'collected_last_month_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c2 on c2.id = p.company_id
-                                       where not c2.is_demo and p.paid_at >= (v_month - interval '1 month') and p.paid_at < v_month),
+                                       where not c2.is_demo and p.livemode and p.paid_at >= (v_month - interval '1 month') and p.paid_at < v_month),
+        'test_this_month_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c2 on c2.id = p.company_id
+                                  where not c2.is_demo and not p.livemode and p.paid_at >= v_month),
         'payment_failed', count(*) filter (where b.payment_failed_at is not null),
         'read_only', count(*) filter (where private.billing_read_only(c.id)))
       from public.companies c left join private.company_lifecycle l on l.company_id = c.id left join private.company_billing b on b.company_id = c.id
@@ -624,9 +652,12 @@ begin
   if v_months < 1 or v_months > 36 then raise exception 'Choose between 1 and 36 months.' using errcode = '22023'; end if;
   return (select coalesce(jsonb_agg(jsonb_build_object('month', to_char(g, 'YYYY-MM'),
             'collected_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c on c.id = p.company_id
-                                where not c.is_demo and c.classification = 'production' and p.paid_at >= g and p.paid_at < g + interval '1 month'),
+                                where not c.is_demo and c.classification = 'production' and p.livemode and p.paid_at >= g and p.paid_at < g + interval '1 month'),
             'onboarding_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c on c.id = p.company_id
-                                 where not c.is_demo and c.classification = 'production' and p.kind = 'onboarding' and p.paid_at >= g and p.paid_at < g + interval '1 month'))
+                                 where not c.is_demo and c.classification = 'production' and p.livemode and p.kind = 'onboarding' and p.paid_at >= g and p.paid_at < g + interval '1 month'),
+            -- Stripe test mode (Preview): shown labelled "Test", never in the totals.
+            'test_cents', (select coalesce(sum(p.amount_paid_cents), 0) from private.billing_payments p join public.companies c on c.id = p.company_id
+                           where not c.is_demo and not p.livemode and p.paid_at >= g and p.paid_at < g + interval '1 month'))
           order by g), '[]')
           from generate_series(v_this - make_interval(months => v_months - 1), v_this::timestamp, interval '1 month') g);
 end;
@@ -635,26 +666,75 @@ revoke all on function public.platform_billing_collected_by_month(integer) from 
 grant execute on function public.platform_billing_collected_by_month(integer) to authenticated;
 
 -- 8. The service role (server after a Stripe call; the signature-verified webhook) ------------------------------------
+-- Every call says which Stripe mode it comes from (p_live: Stripe's livemode). Ids stored from the other mode are
+-- treated as none: private.billing_mode_reset clears the Stripe state (never the agreement, the founding percentage or
+-- never-bill) before anything is written for the new mode.
 
-create or replace function public.billing_service_context(p_company uuid)
-returns jsonb language sql stable security definer set search_path = '' as $$ select private.billing_json(p_company, 'service') $$;
+create or replace function private.billing_mode_reset(p_company uuid, p_live boolean)
+returns private.company_billing language plpgsql security definer set search_path = '' as $$
+declare
+  v private.company_billing;
+  v_mode text := case when p_live then 'live' else 'test' end;
+begin
+  if p_live is null then raise exception 'The Stripe mode is required.' using errcode = '22023'; end if;
+  v := private.billing_row(p_company);
+  if v.stripe_mode is null then
+    -- Nothing from Stripe stored yet: this mode it is.
+    update private.company_billing set stripe_mode = v_mode where company_id = p_company returning * into v;
+  elsif v.stripe_mode <> v_mode then
+    update private.company_billing
+       set stripe_customer_id = null, stripe_subscription_id = null, subscription_status = 'none', price_lookup_key = null,
+           billing_starts_at = null, current_period_end = null, cancel_at_period_end = false, onboarding_paid_at = null,
+           onboarding_failed_at = null, payment_failed_at = null, open_invoice_url = null, founding_coupon_id = null,
+           checkout_session_id = null, checkout_kind = null, duplicate_onboarding_at = null,
+           upgrade_stripe_status = case when upgrade_stripe_status in ('pending', 'failed') then 'not_needed' else upgrade_stripe_status end,
+           stripe_mode = v_mode, updated_at = now()
+     where company_id = p_company
+    returning * into v;
+    if v_mode = 'live' then
+      perform private.platform_log('billing_mode_live', 'company', p_company::text, 'Stripe test records set aside for live billing', jsonb_build_object('company_id', p_company));
+    end if;
+  end if;
+  return v;
+end;
+$$;
+revoke all on function private.billing_mode_reset(uuid, boolean) from public, anon, authenticated;
 
-create or replace function public.billing_service_company_for_customer(p_customer text)
-returns uuid language sql stable security definer set search_path = '' as $$
-  select b.company_id from private.company_billing b where b.stripe_customer_id = p_customer
+create or replace function public.billing_service_context(p_company uuid, p_live boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if private.billing_exempt(p_company) is null then perform private.billing_mode_reset(p_company, p_live); end if;
+  return private.billing_json(p_company, 'service');
+end;
 $$;
 
-create or replace function public.billing_service_set_customer(p_company uuid, p_customer text)
+create or replace function public.billing_service_company_for_customer(p_customer text, p_live boolean)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select b.company_id from private.company_billing b
+  where b.stripe_customer_id = p_customer and b.stripe_mode = case when p_live then 'live' else 'test' end
+$$;
+
+create or replace function public.billing_service_set_customer(p_company uuid, p_customer text, p_live boolean)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v private.company_billing;
 begin
   perform private.require_billable(p_company);
-  v := private.billing_row(p_company);
+  v := private.billing_mode_reset(p_company, p_live);
   if v.stripe_customer_id is not null and v.stripe_customer_id <> p_customer then
     raise exception 'This company already has a different Stripe customer.' using errcode = 'P0001';
   end if;
   update private.company_billing set stripe_customer_id = p_customer, updated_at = now() where company_id = p_company;
+end;
+$$;
+
+-- The Checkout session the owner was sent to (null clears it): reused while open, expired before a new one.
+create or replace function public.billing_service_set_checkout(p_company uuid, p_session text, p_kind text, p_live boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.billing_mode_reset(p_company, p_live);
+  update private.company_billing set checkout_session_id = p_session, checkout_kind = case when p_session is null then null else p_kind end, updated_at = now()
+   where company_id = p_company;
 end;
 $$;
 
@@ -682,21 +762,33 @@ returns void language sql security definer set search_path = '' as $$
    where id = p_id;
 $$;
 
--- The onboarding fee was paid through Stripe Checkout (card at once; ACH when the bank debit succeeded). Idempotent.
-create or replace function public.billing_service_onboarding_paid(p_company uuid, p_ref text, p_amount_cents bigint, p_paid_at timestamptz)
-returns jsonb language plpgsql security definer set search_path = '' as $$
+-- The onboarding fee was paid through Stripe Checkout (card at once; ACH when the bank debit succeeded). Idempotent per
+-- payment. Only a LIVE payment marks the lifecycle's fee paid. A second onboarding payment in the same mode is
+-- recorded and flagged for the Taviron team (never refunded automatically). Returns 'recorded', 'duplicate' or 'seen'.
+create or replace function public.billing_service_onboarding_paid(p_company uuid, p_ref text, p_amount_cents bigint, p_paid_at timestamptz, p_live boolean)
+returns text language plpgsql security definer set search_path = '' as $$
 declare
   v private.company_billing;
   l private.company_lifecycle;
+  v_dup boolean;
 begin
-  v := private.billing_row(p_company);
-  insert into private.billing_payments (stripe_ref, company_id, kind, amount_paid_cents, paid_at)
-  values (p_ref, p_company, 'onboarding', p_amount_cents, coalesce(p_paid_at, now()))
+  v := private.billing_mode_reset(p_company, p_live);
+  v_dup := exists (select 1 from private.billing_payments p where p.company_id = p_company and p.kind = 'onboarding' and p.livemode = p_live and p.stripe_ref <> p_ref);
+  insert into private.billing_payments (stripe_ref, company_id, kind, amount_paid_cents, paid_at, livemode)
+  values (p_ref, p_company, 'onboarding', p_amount_cents, coalesce(p_paid_at, now()), p_live)
   on conflict (stripe_ref) do nothing;
-  if found then
-    update private.company_billing set onboarding_paid_at = coalesce(onboarding_paid_at, p_paid_at, now()), onboarding_failed_at = null,
-           last_payment_at = greatest(coalesce(last_payment_at, '-infinity'), coalesce(p_paid_at, now())), updated_at = now()
-     where company_id = p_company;
+  if not found then return 'seen'; end if;
+  update private.company_billing set onboarding_paid_at = coalesce(onboarding_paid_at, p_paid_at, now()), onboarding_failed_at = null,
+         duplicate_onboarding_at = case when v_dup then now() else duplicate_onboarding_at end,
+         last_payment_at = greatest(coalesce(last_payment_at, '-infinity'), coalesce(p_paid_at, now())), updated_at = now()
+   where company_id = p_company;
+  if v_dup then
+    perform private.platform_log('billing_duplicate_onboarding', 'company', p_company::text, 'A second onboarding fee was paid: check and refund in Stripe',
+      jsonb_build_object('company_id', p_company, 'ref', p_ref, 'amount_cents', p_amount_cents, 'live', p_live));
+    perform private.billing_company_log(p_company, 'billing.onboarding_paid_twice', 'A second onboarding payment was received; Taviron was told', jsonb_build_object('amount_cents', p_amount_cents));
+    return 'duplicate';
+  end if;
+  if p_live then
     select * into l from private.company_lifecycle where company_id = p_company for update;
     if l.onboarding_fee_status = 'due' then
       update private.company_lifecycle set onboarding_fee_status = 'paid', onboarding_fee_note = left('Paid through Stripe (' || p_ref || ')', 300),
@@ -704,33 +796,35 @@ begin
        where company_id = p_company;
       perform private.platform_log('onboarding_fee_paid', 'company', p_company::text, 'Paid through Stripe', jsonb_build_object('company_id', p_company, 'amount_cents', p_amount_cents, 'stripe', true));
     end if;
-    perform private.billing_company_log(p_company, 'billing.onboarding_paid', 'Onboarding fee paid', jsonb_build_object('amount_cents', p_amount_cents));
   end if;
-  return private.billing_json(p_company, 'service');
+  perform private.billing_company_log(p_company, 'billing.onboarding_paid', case when p_live then 'Onboarding fee paid' else 'Onboarding fee paid (Stripe test mode)' end,
+    jsonb_build_object('amount_cents', p_amount_cents, 'live', p_live));
+  return 'recorded';
 end;
 $$;
 
-create or replace function public.billing_service_onboarding_failed(p_company uuid, p_at timestamptz)
+create or replace function public.billing_service_onboarding_failed(p_company uuid, p_at timestamptz, p_live boolean)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
-  perform private.billing_row(p_company);
+  perform private.billing_mode_reset(p_company, p_live);
   update private.company_billing set onboarding_failed_at = coalesce(p_at, now()), updated_at = now() where company_id = p_company and onboarding_paid_at is null;
   perform private.billing_company_log(p_company, 'billing.onboarding_failed', 'The onboarding payment did not go through', '{}');
 end;
 $$;
 
--- The subscription as Stripe has it now (the server reads it from Stripe, so event order does not matter).
-create or replace function public.billing_service_sync_subscription(p_company uuid, p jsonb)
+-- The subscription as Stripe has it now (the server reads it from Stripe, so event order does not matter). The ONLY
+-- place a failed payment is cleared: when Stripe says the subscription is active or trialing again (decision 2).
+create or replace function public.billing_service_sync_subscription(p_company uuid, p jsonb, p_live boolean)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v private.company_billing;
   v_status text := p ->> 'status';
   v_was_read_only boolean := private.billing_read_only(p_company);
 begin
-  if v_status not in ('incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'unpaid', 'canceled', 'paused') then
+  if v_status is null or v_status not in ('incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'unpaid', 'canceled', 'paused') then
     raise exception 'Unknown subscription status.' using errcode = '22023';
   end if;
-  v := private.billing_row(p_company);
+  v := private.billing_mode_reset(p_company, p_live);
   if v.stripe_subscription_id is not null and v.stripe_subscription_id <> (p ->> 'id') and v.subscription_status not in ('canceled', 'incomplete_expired') then
     raise exception 'This company already has another live subscription.' using errcode = 'P0001';
   end if;
@@ -740,9 +834,10 @@ begin
          billing_starts_at = coalesce((p ->> 'trial_end')::timestamptz, billing_starts_at),
          current_period_end = (p ->> 'current_period_end')::timestamptz,
          cancel_at_period_end = coalesce((p ->> 'cancel_at_period_end')::boolean, false),
-         -- Paid up again: the grace and read-only end at once (decision 2).
          payment_failed_at = case when v_status in ('active', 'trialing') then null else payment_failed_at end,
          open_invoice_url = case when v_status in ('active', 'trialing') then null else open_invoice_url end,
+         -- The Checkout that set up payment is done once a subscription exists.
+         checkout_session_id = null, checkout_kind = null,
          stripe_synced_at = now(), updated_at = now()
    where company_id = p_company;
   if v_was_read_only and not private.billing_read_only(p_company) then
@@ -752,17 +847,17 @@ begin
 end;
 $$;
 
--- A subscription invoice failed: the grace starts at the first failure (kept on later retries).
-create or replace function public.billing_service_invoice_failed(p_company uuid, p_invoice text, p_url text, p_at timestamptz)
+-- A subscription invoice failed (the server checked the invoice is still open and the subscription is not active):
+-- the 14 days start at the first failure and do not move on later retries.
+create or replace function public.billing_service_invoice_failed(p_company uuid, p_invoice text, p_url text, p_at timestamptz, p_live boolean)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v private.company_billing;
 begin
-  v := private.billing_row(p_company);
+  v := private.billing_mode_reset(p_company, p_live);
   update private.company_billing
      set payment_failed_at = coalesce(payment_failed_at, p_at, now()),
          open_invoice_url = case when p_url ~ '^https://(invoice\.stripe\.com|pay\.stripe\.com|billing\.stripe\.com)/' then p_url else open_invoice_url end,
-         subscription_status = case when subscription_status in ('active', 'trialing', 'none') then 'past_due' else subscription_status end,
          updated_at = now()
    where company_id = p_company;
   if v.payment_failed_at is null then
@@ -771,42 +866,36 @@ begin
 end;
 $$;
 
--- A subscription invoice was paid: recorded once ("collected"); full use is restored at once (decision 2).
-create or replace function public.billing_service_invoice_paid(p_company uuid, p_invoice text, p_amount_cents bigint, p_paid_at timestamptz)
+-- A subscription invoice was paid: recorded once, with its mode ("collected" counts live ones only). Full use comes
+-- back through billing_service_sync_subscription, which the webhook calls right after with Stripe's current state.
+create or replace function public.billing_service_invoice_paid(p_company uuid, p_invoice text, p_amount_cents bigint, p_paid_at timestamptz, p_live boolean)
 returns void language plpgsql security definer set search_path = '' as $$
-declare
-  v_was_read_only boolean := private.billing_read_only(p_company);
 begin
-  perform private.billing_row(p_company);
+  perform private.billing_mode_reset(p_company, p_live);
   if p_amount_cents > 0 then
-    insert into private.billing_payments (stripe_ref, company_id, kind, amount_paid_cents, paid_at)
-    values (p_invoice, p_company, 'subscription', p_amount_cents, coalesce(p_paid_at, now()))
+    insert into private.billing_payments (stripe_ref, company_id, kind, amount_paid_cents, paid_at, livemode)
+    values (p_invoice, p_company, 'subscription', p_amount_cents, coalesce(p_paid_at, now()), p_live)
     on conflict (stripe_ref) do nothing;
-  end if;
-  update private.company_billing
-     set payment_failed_at = null, open_invoice_url = null,
-         subscription_status = case when subscription_status in ('past_due', 'unpaid') then 'active' else subscription_status end,
-         last_payment_at = case when p_amount_cents > 0 then greatest(coalesce(last_payment_at, '-infinity'), coalesce(p_paid_at, now())) else last_payment_at end,
-         updated_at = now()
-   where company_id = p_company;
-  if v_was_read_only then
-    perform private.billing_company_log(p_company, 'billing.read_only_lifted', 'Payment received: full use restored', '{}');
+    update private.company_billing set last_payment_at = greatest(coalesce(last_payment_at, '-infinity'), coalesce(p_paid_at, now())), updated_at = now()
+     where company_id = p_company;
   end if;
 end;
 $$;
 
--- Live companies whose subscription still waits for its start: go-live came before day 30 (decision 1).
-create or replace function public.billing_service_starts_due()
+-- Live companies whose subscription (in this Stripe mode) still waits for its start: go-live came before day 30.
+create or replace function public.billing_service_starts_due(p_live boolean)
 returns table (company_id uuid, subscription_id text) language sql stable security definer set search_path = '' as $$
   select b.company_id, b.stripe_subscription_id from private.company_billing b
   where b.subscription_status = 'trialing' and b.stripe_subscription_id is not null and b.billing_starts_at > now() + interval '5 minutes'
+    and b.stripe_mode = case when p_live then 'live' else 'test' end
     and private.billing_start_on(b.company_id) <= private.company_today(b.company_id)
     and private.billing_exempt(b.company_id) is null
 $$;
 
-create or replace function public.billing_service_store_coupon(p_company uuid, p_coupon text, p_percent numeric)
+create or replace function public.billing_service_store_coupon(p_company uuid, p_coupon text, p_percent numeric, p_live boolean)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
+  perform private.billing_mode_reset(p_company, p_live);
   update private.company_billing set founding_coupon_id = p_coupon, updated_at = now()
    where company_id = p_company and founding_percent_off is not distinct from p_percent;
   if not found then raise exception 'The founding discount changed meanwhile; apply it again.' using errcode = 'P0001'; end if;
@@ -829,12 +918,13 @@ declare
   f text;
 begin
   foreach f in array array[
-    'public.billing_service_context(uuid)', 'public.billing_service_company_for_customer(text)', 'public.billing_service_set_customer(uuid, text)',
+    'public.billing_service_context(uuid, boolean)', 'public.billing_service_company_for_customer(text, boolean)', 'public.billing_service_set_customer(uuid, text, boolean)',
+    'public.billing_service_set_checkout(uuid, text, text, boolean)',
     'public.billing_service_event_begin(text, text)', 'public.billing_service_event_finish(text, boolean, text, uuid)',
-    'public.billing_service_onboarding_paid(uuid, text, bigint, timestamptz)', 'public.billing_service_onboarding_failed(uuid, timestamptz)',
-    'public.billing_service_sync_subscription(uuid, jsonb)', 'public.billing_service_invoice_failed(uuid, text, text, timestamptz)',
-    'public.billing_service_invoice_paid(uuid, text, bigint, timestamptz)', 'public.billing_service_starts_due()',
-    'public.billing_service_store_coupon(uuid, text, numeric)', 'public.billing_service_upgrade_result(uuid, text)'] loop
+    'public.billing_service_onboarding_paid(uuid, text, bigint, timestamptz, boolean)', 'public.billing_service_onboarding_failed(uuid, timestamptz, boolean)',
+    'public.billing_service_sync_subscription(uuid, jsonb, boolean)', 'public.billing_service_invoice_failed(uuid, text, text, timestamptz, boolean)',
+    'public.billing_service_invoice_paid(uuid, text, bigint, timestamptz, boolean)', 'public.billing_service_starts_due(boolean)',
+    'public.billing_service_store_coupon(uuid, text, numeric, boolean)', 'public.billing_service_upgrade_result(uuid, text)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
   end loop;

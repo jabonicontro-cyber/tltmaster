@@ -29,6 +29,7 @@ export async function startStripeMock(port = 12111, opts: { catalog?: boolean } 
   const calls: MockCall[] = [];
   const subscriptions = new Map<string, Record<string, unknown>>();
   const products = new Set<string>();
+  const sessions = new Map<string, { id: string; status: string; url: string }>();
   const prices = new Map<string, Record<string, unknown>>();
   let n = 0;
   const id = (p: string) => `${p}_mock${Date.now().toString(36)}${++n}`;
@@ -63,7 +64,19 @@ export async function startStripeMock(port = 12111, opts: { catalog?: boolean } 
       return send(200, price);
     }
     if (req.method === "POST" && p === "/v1/customers") return send(200, { id: id("cus") });
-    if (req.method === "POST" && p === "/v1/checkout/sessions") { const s = id("cs"); return send(200, { id: s, url: `${base}/checkout/${s}` }); }
+    if (req.method === "POST" && p === "/v1/checkout/sessions") {
+      const s = { id: id("cs"), status: "open", url: "" };
+      s.url = `${base}/checkout/${s.id}`;
+      sessions.set(s.id, s);
+      return send(200, s);
+    }
+    const cs = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)(\/expire)?$/.exec(p);
+    if (cs) {
+      const s = sessions.get(cs[1]);
+      if (!s) return send(404, { error: { type: "invalid_request_error", code: "resource_missing" } });
+      if (req.method === "POST" && cs[2]) { if (s.status === "open") s.status = "expired"; }
+      return send(200, { ...s, url: s.status === "open" ? s.url : null });
+    }
     if (req.method === "POST" && p === "/v1/billing_portal/sessions") return send(200, { url: `${base}/portal/${id("bps")}` });
     if (req.method === "GET" && p.startsWith("/v1/payment_intents/")) return send(200, { id: p.split("/").pop(), payment_method: "pm_mockcard1234" });
     if (req.method === "GET" && p.startsWith("/v1/setup_intents/")) return send(200, { id: p.split("/").pop(), payment_method: "pm_mockbank1234" });

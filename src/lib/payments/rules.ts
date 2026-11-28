@@ -60,6 +60,8 @@ export interface BillingState {
   next_plan_key: string | null;
   upgrade: { plan_key: string; confirmed_at: string; stripe_status: "pending" | "applied" | "failed" | "not_needed" } | null;
   today: string;
+  /** Which Stripe mode the stored ids belong to (Preview runs test keys, Production live keys, one database). */
+  stripe_mode: "test" | "live" | null;
   // Admin and service only.
   never_bill?: boolean;
   never_bill_reason?: string;
@@ -67,8 +69,13 @@ export interface BillingState {
   stripe_subscription_id?: string | null;
   founding_coupon_id?: string | null;
   stripe_synced_at?: string | null;
-  collected?: { total_cents: number; count: number; last_at: string | null };
-  payments?: Array<{ ref: string; kind: "onboarding" | "subscription"; amount_paid_cents: number; paid_at: string }>;
+  /** Live payments only; test-mode payments are `test_cents` and never counted. */
+  collected?: { total_cents: number; count: number; last_at: string | null; test_cents: number };
+  payments?: Array<{ ref: string; kind: "onboarding" | "subscription"; amount_paid_cents: number; paid_at: string; livemode: boolean }>;
+  duplicate_onboarding_at?: string | null;
+  checkout_session_id?: string | null;
+  checkout_kind?: "onboarding" | "setup" | null;
+  agreement_signed_at?: string | null;
   events?: Array<{ type: string; status: string; outcome: string; at: string }>;
   owner_email?: string | null;
   timezone?: string;
