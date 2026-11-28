@@ -123,19 +123,22 @@ export async function getOrderDetail(id: string) {
   const { data: order, error } = await supabase.from("orders").select(ORDER_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`Could not load order: ${error.message}`);
   if (!order) return null;
-  // Totals and line amounts only for billing or pricing access (SEC7); everyone sees the per-unit rates.
-  const [totals, amounts] = await Promise.all([orderTotals([id]), orderLineAmounts([id])]);
-  const o = withTotals(order as unknown as Omit<OrderRow, keyof SalesTotalsOrNull>, totals) as OrderRow;
-  const [customer, lines, events, audit, quote, version, names, site] = await Promise.all([
-    supabase.from("customers").select(CUSTOMER_COLUMNS).eq("id", o.customer_id).single(),
+  // Totals and line amounts only for billing or pricing access (SEC7); everyone sees the per-unit rates. Read together
+  // with the rest (they need only the order's id and its own columns).
+  const base = order as unknown as Omit<OrderRow, keyof SalesTotalsOrNull>;
+  const [totals, amounts, customer, lines, events, audit, quote, version, names, site] = await Promise.all([
+    orderTotals([id]),
+    orderLineAmounts([id]),
+    supabase.from("customers").select(CUSTOMER_COLUMNS).eq("id", base.customer_id).single(),
     supabase.from("order_lines").select(ORDER_LINE_COLUMNS).eq("order_id", id).order("line_no"),
     supabase.from("order_status_events").select("*").eq("order_id", id).order("occurred_at", { ascending: false }),
     salesHistory("order", id).then((data) => ({ data, error: null })),
-    o.source_quote_id ? supabase.from("quotes").select("id, quote_number, accepted_at").eq("id", o.source_quote_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    o.source_quote_version_id ? supabase.from("quote_versions").select("id, version_no").eq("id", o.source_quote_version_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    base.source_quote_id ? supabase.from("quotes").select("id, quote_number, accepted_at").eq("id", base.source_quote_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    base.source_quote_version_id ? supabase.from("quote_versions").select("id, version_no").eq("id", base.source_quote_version_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     getUserNames(),
-    o.site_id ? supabase.from("customer_sites").select("*").eq("id", o.site_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    base.site_id ? supabase.from("customer_sites").select("*").eq("id", base.site_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
+  const o = withTotals(base, totals) as OrderRow;
   for (const r of [customer, lines, events]) {
     if (r.error) throw new Error(`Could not load order: ${r.error.message}`);
   }

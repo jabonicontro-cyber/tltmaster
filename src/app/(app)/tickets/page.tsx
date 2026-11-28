@@ -35,25 +35,24 @@ export async function generateMetadata() {
 type Search = { view?: string; show?: string; q?: string; reason?: string; photo?: string };
 
 export default async function TicketsPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const say = await getSay();
-  const access = await requirePagePermission("tickets.view");
+  const [say, access] = await Promise.all([getSay(), requirePagePermission("tickets.view")]);
   const sp = await searchParams;
   const { view, show } = ticketViewFromParams(sp.view, sp.show);
   const canEdit = can(access, "tickets.edit");
-  const [counts, awaiting, tickets, { timezone }, names] = await Promise.all([
+  const [counts, awaiting, tickets, { timezone }, names, mistakes] = await Promise.all([
     ticketCounts(),
     listLoadsAwaitingTickets(),
     view === "awaiting" ? Promise.resolve([]) : listTickets(view, sp.q, show),
     businessToday(),
     // Driver names as the ticket form and the driver list show them (the ticket's saved name only as a fallback).
     resourceNames(),
+    // Drivers' "Mistake on my ticket" reports (TM1) wait in the same review: on "To check".
+    listOpenMistakes(),
   ]);
-  // Drivers' "Mistake on my ticket" reports (TM1) wait in the same review: on "To check".
   // Pit tickets whose figures differ from the matched ticket (PT1) wait in the same review, for reviewers.
   const reviewer = can(access, "tickets.review");
-  const [photos, mistakes, pitDiffs] = await Promise.all([
+  const [photos, pitDiffs] = await Promise.all([
     photoCounts(tickets.map((t) => t.ticket_number)),
-    listOpenMistakes(),
     reviewer ? pitDifferences() : Promise.resolve([]),
   ]);
   // The section's name follows what the company hauls (MK1): delivery tickets, bills of lading, or both.

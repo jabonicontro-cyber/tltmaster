@@ -56,7 +56,11 @@ const clock = (t: string) => {
 export async function getSmartDispatchInput(from: string, to: string): Promise<SmartInput> {
   const supabase = await createClient();
   const { today, timezone } = await businessToday();
-  const [loadsFirst, trucks, drivers, quals, reports, urgencies, onLeave, primaries, schedule] = await Promise.all([
+  // Learning window (B117), used below.
+  const since = new Date(Date.now() - 120 * 86400_000).toISOString();
+  // Everything that does not depend on the loads is read in this first step; each later step reads only what needs the
+  // step before (it was about a dozen requests in a row). Errors are still checked in the same order as before.
+  const [loadsFirst, trucks, drivers, quals, reports, urgencies, onLeave, primaries, schedule, shop, docs, leave, hired, yardRow, rateRow, stops, rej, ran] = await Promise.all([
     supabase
       .from("order_loads")
       .select(LOAD_SELECT.replace("customers(name)", "customers(name, is_priority)"))
@@ -74,6 +78,22 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
     supabase.from("drivers").select("id, primary_truck_id").eq("active", true).not("primary_truck_id", "is", null),
     // Drivers' scheduled shifts (20261120003300): from the day before (overnight shifts) to the day after the range.
     supabase.rpc("schedule_range", { p_from: addDays(from, -1), p_days: Math.min(42, daysBetween(from, to) + 3) }),
+    // Shop visits and restrictions from Maintenance (dispatch.view is enough).
+    supabase.rpc("dispatch_shop_schedule", { p_from: addDays(from, -1), p_to: addDays(to, 1) }),
+    // Expired vehicle documents and the company's rule per kind (20261112000200).
+    supabase.rpc("dispatch_document_issues", { p_on: addDays(to, 2) }),
+    supabase.rpc("dispatch_time_off", { p_from: addDays(from, -1), p_to: addDays(to, 1) }),
+    hiredIds(),
+    // Empty miles (B113): the yard where trucks start, and the cost per mile for people with Costs and profit (FIN1; RLS
+    // hides the rates from everyone else, so they see miles only).
+    supabase.from("company_settings").select("yard_latitude, yard_longitude").maybeSingle(),
+    // A demo role preview without Costs and profit gets no cost, even though the database answers for the real person.
+    getAccess().then(async (a): Promise<{ data: unknown; error: unknown }> => (canSeeCosts(a) ? await supabase.from("company_cost_rates").select("empty_mile_cents").maybeSingle() : { data: null, error: null })),
+    // Typical wait at each job site (B122): the last 60 days' recorded stops.
+    listStopTimes(addDays(today, -60), addDays(today, -1), timezone).catch(() => null),
+    // Learning from recorded decisions (B117): rejections not reconsidered, and loads drivers ran, over 120 days.
+    supabase.from("dispatch_recommendation_rejections").select("truck_id, driver_id, order_loads(orders(customer_id))").is("cleared_at", null).gte("created_at", since).limit(5000),
+    supabase.from("dispatch_assignments").select("driver_id, orders(customer_id)").eq("status", "active").gte("starts_at", since).lt("starts_at", new Date().toISOString()).limit(5000),
   ]);
   // Before the priority-customer update (20261120005400) the column is missing: load without it (no priorities).
   const loads = loadsFirst.error && /is_priority/.test(loadsFirst.error.message)
@@ -85,36 +105,32 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
   }
   const loadRows = (loads.data ?? []) as unknown as LoadRow[];
   const loadIds = loadRows.map((l) => l.id);
-  const [assignments, rejections] = loadIds.length
-    ? await Promise.all([
-        supabase.from("dispatch_assignments").select("load_id, order_id, truck_id, driver_id, starts_at, ends_at").eq("status", "active").in("load_id", loadIds),
-        supabase.from("dispatch_recommendation_rejections").select("load_id, truck_id, driver_id").is("cleared_at", null).in("load_id", loadIds),
-      ])
-    : [{ data: [], error: null }, { data: [], error: null }];
-  if (assignments.error || rejections.error) throw new Error("Smart Dispatch could not read current assignments.");
-
-  // Shop visits and restrictions from Maintenance (dispatch.view is enough). When the
-  // function does not exist yet (database update not installed), say so instead of failing;
-  // the database still refuses unsafe assignments where the update is installed.
-  const shop = await supabase.rpc("dispatch_shop_schedule", { p_from: addDays(from, -1), p_to: addDays(to, 1) });
-  const shopMissing = shop.error && (shop.error.code === "PGRST202" || shop.error.code === "42883");
-  if (shop.error && !shopMissing) throw new Error(`Smart Dispatch could not read the shop schedule: ${shop.error.message}`);
-
-  // Expired vehicle documents and the company's rule per kind (20261112000200). Missing = not installed yet: the
-  // database then has no document rule either, so nothing is blocked on documents.
-  const docs = await supabase.rpc("dispatch_document_issues", { p_on: addDays(to, 2) });
-  const docsMissing = docs.error && (docs.error.code === "PGRST202" || docs.error.code === "42883");
-  if (docs.error && !docsMissing) throw new Error(`Smart Dispatch could not read vehicle documents: ${docs.error.message}`);
-
-  const leave = await supabase.rpc("dispatch_time_off", { p_from: addDays(from, -1), p_to: addDays(to, 1) });
-  const leaveMissing = leave.error && (leave.error.code === "PGRST202" || leave.error.code === "42883");
-  if (leave.error && !leaveMissing) throw new Error(`Smart Dispatch could not read driver time off: ${leave.error.message}`);
-
   // Orders typed with an address instead of a saved site still get a location when the address matches one of the
   // customer's saved, located sites (same street line, case-insensitive). B113 empty miles.
   const unlinked = [...new Set(loadRows.filter((l) => l.orders && !l.orders.customer_sites && l.orders.customer_id && l.orders.site_line1).map((l) => l.orders!.customer_id!))];
-  if (unlinked.length) {
-    const sites = await supabase.from("customer_sites").select("customer_id, line1, latitude, longitude").in("customer_id", unlinked).not("latitude", "is", null);
+  const none = { data: [], error: null };
+  // Second step: what needs the loads.
+  const [assignments, rejections, sites] = await Promise.all([
+    loadIds.length ? supabase.from("dispatch_assignments").select("load_id, order_id, truck_id, driver_id, starts_at, ends_at").eq("status", "active").in("load_id", loadIds) : Promise.resolve(none),
+    loadIds.length ? supabase.from("dispatch_recommendation_rejections").select("load_id, truck_id, driver_id").is("cleared_at", null).in("load_id", loadIds) : Promise.resolve(none),
+    unlinked.length ? supabase.from("customer_sites").select("customer_id, line1, latitude, longitude").in("customer_id", unlinked).not("latitude", "is", null) : Promise.resolve(null),
+  ]);
+  if (assignments.error || rejections.error) throw new Error("Smart Dispatch could not read current assignments.");
+
+  // Shop visits: when the function does not exist yet (database update not installed), say so instead of failing;
+  // the database still refuses unsafe assignments where the update is installed.
+  const shopMissing = shop.error && (shop.error.code === "PGRST202" || shop.error.code === "42883");
+  if (shop.error && !shopMissing) throw new Error(`Smart Dispatch could not read the shop schedule: ${shop.error.message}`);
+
+  // Vehicle documents: missing = not installed yet: the database then has no document rule either, so nothing is
+  // blocked on documents.
+  const docsMissing = docs.error && (docs.error.code === "PGRST202" || docs.error.code === "42883");
+  if (docs.error && !docsMissing) throw new Error(`Smart Dispatch could not read vehicle documents: ${docs.error.message}`);
+
+  const leaveMissing = leave.error && (leave.error.code === "PGRST202" || leave.error.code === "42883");
+  if (leave.error && !leaveMissing) throw new Error(`Smart Dispatch could not read driver time off: ${leave.error.message}`);
+
+  if (sites) {
     const byAddress = new Map(((sites.data ?? []) as Array<{ customer_id: string; line1: string; latitude: number; longitude: number }>).map((x) => [`${x.customer_id}|${x.line1.trim().toLowerCase()}`, x]));
     for (const l of loadRows) {
       const o = l.orders;
@@ -155,14 +171,16 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
 
   // Loads that must not get a one-click proposal (UX3): the customer is on credit hold, or the load is offered to a hired
   // truck. Read with the person's session; when either is not installed the load is proposed as before.
+  // Third step, with the dispatch bases (two or more): each load carries its order's base, each truck and driver its own.
   const heldIds = smartLoads.map((l) => l.id);
-  const [holds, offers] = await Promise.all([
+  const [holds, offers, bases] = await Promise.all([
     creditHolds([...new Set(smartLoads.map((l) => l.customer_id).filter((x): x is string => Boolean(x)))]).catch(() => new Map<string, { name: string }>()),
     heldIds.length
       // Accepted counts too (D1, walkthrough 2026-11-14): an accepted offer waits for dispatch to confirm it, and the
       // database refuses the own crew meanwhile (20261120024100).
       ? supabase.from("hauler_offers").select("load_id, status").in("load_id", heldIds).in("status", ["offered", "accepted", "confirmed"]).then((r) => (r.error ? [] : (r.data ?? []) as Array<{ load_id: string; status: string }>))
       : Promise.resolve([] as Array<{ load_id: string; status: string }>),
+    dispatchBaseContext([...new Set(smartLoads.map((l) => l.order_id))]),
   ]);
   const offered = new Map(offers.map((o) => [o.load_id, o.status]));
   for (const l of smartLoads) {
@@ -176,26 +194,16 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
     return { load_id: a.load_id as string, order_id: a.order_id as string, truck_id: a.truck_id as string, driver_id: a.driver_id as string, starts_at: a.starts_at as string, ends_at: a.ends_at as string, load_date: l?.load_date ?? "", site: site(l?.orders ?? null), point: pointOf(l?.orders ?? null) };
   });
 
-  // Dispatch bases (two or more): each load carries its order's base, each truck and driver its own.
-  const bases = await dispatchBaseContext([...new Set(smartLoads.map((l) => l.order_id))]);
   if (bases) {
     for (const l of smartLoads) l.base_id = bases.order.get(l.order_id) ?? null;
   }
 
-  const hired = await hiredIds();
-  // Empty miles (B113): the yard where trucks start, and the cost per mile for people with Costs and profit (FIN1; RLS hides the
-  // rates from everyone else, so they see miles only). Missing either: miles without a cost, or no miles.
-  const [yardRow, rateRow] = await Promise.all([
-    supabase.from("company_settings").select("yard_latitude, yard_longitude").maybeSingle(),
-    // A demo role preview without Costs and profit gets no cost, even though the database answers for the real person.
-    canSeeCosts(await getAccess()) ? supabase.from("company_cost_rates").select("empty_mile_cents").maybeSingle() : Promise.resolve({ data: null, error: null }),
-  ]);
+  // Empty miles: missing yard or rate means miles without a cost, or no miles.
   const y = yardRow.data as { yard_latitude: number | string | null; yard_longitude: number | string | null } | null;
   const yard = y && y.yard_latitude != null && y.yard_longitude != null ? { lat: Number(y.yard_latitude), lng: Number(y.yard_longitude) } : null;
   const mileCents = rateRow.error ? null : ((rateRow.data as { empty_mile_cents: number | null } | null)?.empty_mile_cents ?? null);
   // Typical wait at each job site (B122): median of the last 60 days' recorded waits, 3+ visits. Matched on the site's
   // name or street line. Missing data: nothing shown.
-  const stops = await listStopTimes(addDays(today, -60), addDays(today, -1), timezone).catch(() => null);
   if (stops) {
     const bySite = new Map<string, number[]>();
     for (const t of stops) {
@@ -213,11 +221,6 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
   }
   // Learning from recorded decisions (B117): rejections not reconsidered, and loads drivers ran, per customer, over
   // the last 120 days. Any read error leaves learning out (proposals are made as before).
-  const since = new Date(Date.now() - 120 * 86400_000).toISOString();
-  const [rej, ran] = await Promise.all([
-    supabase.from("dispatch_recommendation_rejections").select("truck_id, driver_id, order_loads(orders(customer_id))").is("cleared_at", null).gte("created_at", since).limit(5000),
-    supabase.from("dispatch_assignments").select("driver_id, orders(customer_id)").eq("status", "active").gte("starts_at", since).lt("starts_at", new Date().toISOString()).limit(5000),
-  ]);
   let learned: SmartInput["learned"];
   if (!rej.error && !ran.error) {
     const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };

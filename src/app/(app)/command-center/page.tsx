@@ -91,8 +91,7 @@ function activityHref(e: { entity_type: string; entity_id: string | null }) {
 }
 
 export default async function CommandCenterPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const say = await getSay();
-  const access = await requireAccess();
+  const [say, access] = await Promise.all([getSay(), requireAccess()]);
   const has = (p: Permission) => can(access, p);
   // The Taviron store app (APP1) has no Command Center: each person lands on their app home (My Day, My jobs or Today).
   if (await isAppMode()) redirect(await appModeLanding(access.permissions));
@@ -123,6 +122,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const customer = sp.customer && /^[0-9a-f-]{36}$/i.test(sp.customer) ? sp.customer : undefined;
 
   const none = Promise.resolve(null);
+  // The greeting's name, started now so it is ready with the figures below (it was read only after them).
+  const shownNameP = shownName(access);
   // Taviron Live: the next 7 days for people who see dispatch; estimated value only for people who see billing.
   const outlookP = uses("dispatch.view") ? loadOutlook(today, uses("billing.view")).then((d) => ({ ok: true as const, data: d }), () => ({ ok: false as const })) : none;
   const speedCan = { dispatch: uses("dispatch.view"), tickets: uses("tickets.view") };
@@ -491,7 +492,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     <>
       {/* Standing jobs (RO1): next week's drafts are prepared when someone who can create orders opens this page on or after the company's day. */}
       {standingOn && <PrepareStandingJobs />}
-      <p className="mb-0.5 text-[15px] font-medium text-muted" data-testid="greeting">{greeting(await shownName(access))}</p>
+      <p className="mb-0.5 text-[15px] font-medium text-muted" data-testid="greeting">{greeting(await shownNameP)}</p>
       <PageHeader
         title="Command Center"
         description={`Today is ${formatDate(today)}. What needs attention, what is yours, and where to fix it.`}

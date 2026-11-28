@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { CUSTOMER_COLUMNS } from "./customers";
 import { allRows as readAllRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
@@ -105,21 +106,31 @@ export async function quotePipeline(today: string, weekEnd: string) {
  * getPeopleNames, which has the company's people only.
  */
 export async function getUserNames(): Promise<Record<string, string>> {
+  return { ...(await userNamesOnce()) };
+}
+
+// Read once per request (React cache: scoped to one request, never shared between requests or people); each caller
+// gets its own copy.
+const userNamesOnce = cache(async (): Promise<Record<string, string>> => {
   const supabase = await createClient();
   const [people, staff] = await Promise.all([getPeopleNames(), supabase.rpc("support_actor_names")]);
   const out: Record<string, string> = { ...people };
   for (const s of (staff.error ? [] : staff.data ?? []) as Array<{ user_id: string; name: string }>) out[s.user_id] ??= s.name;
   return out;
-}
+});
 
 /** The company's own people (never Taviron support), for choosing a person. */
 export async function getPeopleNames(): Promise<Record<string, string>> {
+  return { ...(await peopleNamesOnce()) };
+}
+
+const peopleNamesOnce = cache(async (): Promise<Record<string, string>> => {
   const supabase = await createClient();
   const { data } = await supabase.rpc("user_directory");
   const out: Record<string, string> = {};
   for (const u of (data ?? []) as Array<{ id: string; full_name: string; email: string }>) out[u.id] = u.full_name || u.email;
   return out;
-}
+});
 
 export async function getQuoteDetail(id: string) {
   const supabase = await createClient();

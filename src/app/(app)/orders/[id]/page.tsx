@@ -54,34 +54,42 @@ import { weekdayName, isoWeekday } from "@/lib/orders/standing-jobs";
 export const metadata = { title: "Order" };
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ back?: string; base_saved?: string; base_error?: string; pickup_saved?: string; pickup_error?: string }> }) {
-  const say = await getSay();
-  const access = await requirePagePermission("orders.view");
+  const [say, access] = await Promise.all([getSay(), requirePagePermission("orders.view")]);
   const { id } = await params;
   const { back, base_saved: baseSaved, base_error: baseError, pickup_saved: pickupSaved, pickup_error: pickupError } = await searchParams;
-  const [bases, orderBase, pickup, stops, companySettings, jobType, docs] = await Promise.all([baseOptions(), recordBase("orders", id), getOrderPickup(id), getOrderStops(id), getSettings().catch(() => null), getOrderJobType(id), getOrderDocuments(id)]);
-  // Documents (MK2): shown where stops are (freight), or whenever an order already has some.
-  const docNames = docs.documents.length ? await getUserNames() : {};
+  // Everything that needs only the order's id is read together (each reader still applies row-level security and the
+  // permission checks below); what depends on the order or its loads follows in one more step.
+  const [bases, orderBase, pickup, stops, companySettings, jobType, docs, detail, { timezone, today }, dispatch, readiness, urgency, origin] = await Promise.all([
+    baseOptions(), recordBase("orders", id), getOrderPickup(id), getOrderStops(id), getSettings().catch(() => null), getOrderJobType(id), getOrderDocuments(id),
+    getOrderDetail(id),
+    businessToday(),
+    getOrderDispatch(id),
+    can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
+    getOrderUrgency(id),
+    getOrderOrigin(id),
+  ]);
   // Stops (MK2): shown for companies that haul freight, and on any order that already lists stops.
   const showStops = stops.installed && (industryOf(companySettings?.industry) !== "aggregate" || stops.stops.length > 0);
-  const detail = await getOrderDetail(id);
   if (!detail) notFound();
   const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
-  const [{ timezone, today }, dispatch, origin] = await Promise.all([businessToday(), getOrderDispatch(id), getOrderOrigin(id)]);
+  const [docNames, loadTickets, lineTickets] = await Promise.all([
+    // Documents (MK2): shown where stops are (freight), or whenever an order already has some.
+    docs.documents.length ? getUserNames() : Promise.resolve({} as Record<string, string>),
+    liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
+    can(access, "tickets.view") && order.status !== "draft" ? orderLineTickets(id) : Promise.resolve(null),
+  ]);
   // Repeat this order / Make this a standing job (RO1): for people who can start orders, once the update is installed.
   // Only a settled order is repeated (security review RO1): never a draft, a canceled order or one with a price to be checked.
   const canRepeat = origin.installed && canCreateOrders(access) && lines.length > 0 && order.status !== "draft" && order.status !== "canceled" && !priceCheckPending(order);
-  const [loadTickets, readiness, urgency] = await Promise.all([
-    liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
-    can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
-    getOrderUrgency(id),
-  ]);
-  const lineTickets = can(access, "tickets.view") && order.status !== "draft" ? await orderLineTickets(id) : null;
   // FIN1: lines priced before a material cost went up and now below cost + markup (Costs and profit only; nothing repriced).
   // RO1 with FIN1: a repeated order or a standing job's draft is checked against today's costs before it is confirmed,
   // each copied line with the rate date of the order it came from (the source's quote date, else its order date).
   const checkRepeat = order.status === "draft" && Boolean(origin.repeatedFrom) && canCreateOrders(access);
-  const repeatCheck = checkRepeat ? (await repeatCostChecks(access, [order.id], today)).get(order.id) : undefined;
-  const costIncreases = checkRepeat ? null : await orderCostIncreases(access, order, lines, today).catch(() => null);
+  const [repeatChecks, costIncreases] = await Promise.all([
+    checkRepeat ? repeatCostChecks(access, [order.id], today) : Promise.resolve(null),
+    checkRepeat ? Promise.resolve(null) : orderCostIncreases(access, order, lines, today).catch(() => null),
+  ]);
+  const repeatCheck = repeatChecks?.get(order.id);
   const now = new Date();
   const plannedLoads = dispatch.loads.filter((l) => l.status === "planned");
   const completionCheck = {
