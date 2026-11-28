@@ -23,13 +23,12 @@ export const PIT_MAX_ROWS = 2000;
 export const PIT_SUGGEST_TOLERANCE = 0.1;
 
 /**
- * FIN1 HOOK (PT1 decision 4). PLACEHOLDER until FIN1 ("Costs and profit") is merged: who may see and record pit prices
- * (the load's actual material cost). Today billing.view; at the merge it becomes FIN1's costs.view, together with the
- * database's private.pit_costs_ok() (migration 20261120025500). A demo role preview narrows it, because the preview's
- * permissions are the ones in `access`.
+ * FIN1 hook (PT1 decision 4): who may see and record pit prices (the load's actual material cost): FIN1's "Costs and
+ * profit" (costs.view), the same rule as the database's private.pit_costs_ok() (since 20261120026000). A demo role
+ * preview narrows it, because the preview's permissions are the ones in `access`.
  */
 export function canSeePitCosts(access: Pick<Access, "permissions"> | null | undefined): boolean {
-  return can(access, "billing.view");
+  return can(access, "costs.view");
 }
 
 /** A ticket number as compared: capitals, letters and digits only (the database's private.pit_key and ticket_ref_key). */

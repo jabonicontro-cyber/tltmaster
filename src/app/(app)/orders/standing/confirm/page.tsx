@@ -13,6 +13,7 @@ import { requirePagePermission } from "@/server/auth";
 import { rolesWith } from "@/server/permission-holders";
 import { businessToday, getSettings } from "@/server/data/settings";
 import { listStandingJobs, standingDraftsToConfirm } from "@/server/data/standing-jobs";
+import { repeatCostChecks } from "@/server/data/repeat-costs";
 
 export const metadata = { title: "Standing jobs to confirm" };
 
@@ -25,10 +26,13 @@ export default async function StandingConfirmPage() {
   const [drafts, { jobs, installed }, { today }, settings] = await Promise.all([standingDraftsToConfirm(), listStandingJobs(), businessToday(), getSettings().catch(() => null)]);
   const day = settings?.standing_jobs_weekday ?? DEFAULT_PREPARE_WEEKDAY;
   const edit = can(access, "orders.edit");
+  // FIN1 cost check of each draft's copied lines (rate date: the source order's quote date, else its order date).
+  const costChecks = drafts?.length ? await repeatCostChecks(access, drafts.map((d) => d.id), today) : new Map();
   const rows: ConfirmRow[] = (drafts ?? []).map((d) => ({
     id: d.id, orderNumber: d.order_number, editSeq: d.edit_seq, date: d.standing_job_date, customer: d.customer_name ?? "", jobName: d.job_name ?? "",
     plan: d.plan ? planLabel(d.plan) : "", site: d.site, priceCheck: d.price_check, poMissing: d.po_required,
     canConfirm: edit || (can(access, "orders.create") && d.created_by === access.userId),
+    costCheck: costChecks.get(d.id) ?? { state: "unchecked" },
   }));
   const decider = rows.some((r) => !r.canConfirm) ? `Someone in ${rolesPhrase(await rolesWith("orders.edit"))} confirms this one.` : "";
   const problems = jobs.filter((j) => j.last_problem && !j.paused);

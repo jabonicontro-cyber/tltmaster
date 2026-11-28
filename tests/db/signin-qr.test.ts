@@ -276,7 +276,7 @@ describe("money permissions (SEC4): no QR code or face or fingerprint sign-in", 
       await s.asAdmin();
       const rows = (await s.query<{ p: string; m: boolean }>("select p, private.is_money_permission(p) m from unnest($1::text[]) p", [[...PERMISSIONS, "billing.future", "pricing.future"]])).rows;
       for (const r of rows) expect(r.m, r.p).toBe(isMoneyPermission(r.p));
-      expect(rows.filter((r) => r.m).map((r) => r.p).sort()).toEqual([...MONEY_SAMPLES, "billing.future", "pricing.future"].sort());
+      expect(rows.filter((r) => r.m).map((r) => r.p).sort()).toEqual([...MONEY_SAMPLES, "taviron_billing.manage", "billing.future", "pricing.future"].sort()); // taviron_billing.manage (PAY1) is owners only: not in the samples given to drivers below
     });
   });
 

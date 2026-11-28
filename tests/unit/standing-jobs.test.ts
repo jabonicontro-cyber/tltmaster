@@ -2,6 +2,8 @@
 // (private.standing_week, private.standing_job_days; tests/db/repeat-orders.test.ts compares them).
 import { describe, expect, it } from "vitest";
 import { typedPriceLines } from "@/lib/orders/price-check";
+import type { LineWarning } from "@/lib/costs/calc";
+import { COULD_NOT_CHECK, PRICE_TO_CHECK, repeatCostCheck, repeatCostLineText } from "@/lib/orders/repeat-costs";
 import {
   isoWeekday, nextPrepareDay, planLabel, repeatDatesProblem, standingConfirmRow, standingJobDays, standingWeekStart, truckRows, truckStarts, weekdaysLabel,
   type StandingPattern,
@@ -70,5 +72,22 @@ describe("plain words", () => {
       { line_no: 1, description: "Gravel", calc_method: "per_unit", unit_code: "ton", unit_rate_cents: 1234, percent_bp: null, price_entered_by: "u", price_source: "override", catalog_rate_cents: 1000 },
       { line_no: 2, description: "Rush haul", calc_method: "per_unit", unit_code: "ton", unit_rate_cents: 650, percent_bp: null, price_entered_by: "u", price_source: "manual", catalog_rate_cents: null },
     ])).toEqual(["Line 1, Gravel: $12.34 per ton (price list now $10.00 per ton)", "Line 2, Rush haul: $6.50 per ton"]);
+  });
+});
+
+// FIN1 cost check before confirming a repeated order or a standing job's draft (src/lib/orders/repeat-costs.ts).
+describe("cost check of repeated orders (RO1 with FIN1)", () => {
+  const lines = [{ key: "a", lineNo: 1, description: "Gravel" }, { key: "b", lineNo: 2, description: "Sand" }];
+  it("says it could not check costs when the check could not be read, never no warnings", () => {
+    expect(repeatCostCheck(null, lines, true)).toEqual({ state: "unchecked" });
+    expect(repeatCostCheck(null, lines, false)).toEqual({ state: "unchecked" });
+    expect(repeatCostLineText(undefined, true)).toBe(COULD_NOT_CHECK);
+  });
+  it("shows the cost wording with Costs and profit and only 'Price to be checked' without it", () => {
+    const w = new Map<string, LineWarning>([["a", { kind: "cost_increase", text: "Cost went up $1.00/ton since this rate was set; margin now 5% (markup 20%)." }], ["b", { kind: "none" }]]);
+    expect(repeatCostCheck(w, lines, true)).toEqual({ state: "checked", lines: [{ lineNo: 1, description: "Gravel", text: "Cost went up $1.00/ton since this rate was set; margin now 5% (markup 20%)." }] });
+    expect(repeatCostCheck(w, lines, false)).toEqual({ state: "checked", lines: [{ lineNo: 1, description: "Gravel", text: PRICE_TO_CHECK }] });
+    expect(repeatCostCheck(new Map<string, LineWarning>([["a", { kind: "check" }], ["b", { kind: "none" }]]), lines, false)).toEqual({ state: "checked", lines: [{ lineNo: 1, description: "Gravel", text: "Price to be checked" }] });
+    expect(repeatCostCheck(new Map<string, LineWarning>([["a", { kind: "none" }]]), lines, true)).toEqual({ state: "checked", lines: [{ lineNo: 2, description: "Sand", text: COULD_NOT_CHECK }] });
   });
 });

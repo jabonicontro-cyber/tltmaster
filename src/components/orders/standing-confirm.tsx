@@ -12,6 +12,8 @@ import { FormError } from "@/components/ui/form";
 import { formatDate } from "@/lib/dates";
 import { isoWeekday, weekdayName } from "@/lib/orders/standing-jobs";
 import { confirmStandingDrafts, skipStandingDraft } from "@/app/(app)/orders/standing-actions";
+import { RepeatCostCheckList } from "@/components/orders/repeat-cost-check";
+import type { RepeatCostCheck } from "@/lib/orders/repeat-costs";
 
 export interface ConfirmRow {
   id: string;
@@ -26,6 +28,8 @@ export interface ConfirmRow {
   poMissing: boolean;
   /** Whether this person may confirm it (orders.edit, or their own draft with orders.create); otherwise who decides. */
   canConfirm: boolean;
+  /** FIN1 cost check of the copied lines before confirming (src/server/data/repeat-costs.ts). */
+  costCheck: RepeatCostCheck;
 }
 
 /**
@@ -76,6 +80,7 @@ export function StandingConfirm({ rows, decider }: { rows: ConfirmRow[]; decider
                     {r.poMissing && <Badge tone="amber">PO needed</Badge>}
                   </p>
                   <p className="text-sm text-muted">{[r.jobName, r.plan, r.site].filter(Boolean).join(" · ")}</p>
+                  <RepeatCostCheckList check={r.costCheck} compact />
                   <FormError message={errors[r.id]} />
                 </div>
                 {r.canConfirm ? (

@@ -199,9 +199,14 @@ describe("pit ticket uploads (PT1)", () => {
     });
   });
 
-  it("prices only with the costs check (FIN1 hook: billing.view today); recorded only by someone who passes it", async () => {
+  it("prices only with the costs check (FIN1's costs.view, 20261120026000); recorded only by someone who passes it", async () => {
     await withSession(async (s) => {
       const w = await world(s);
+      // Office has billing.view but not Costs and profit by default: without costs.view no price at all.
+      await s.as(w.office);
+      expect((await pgError(upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: { ...COLUMNS, "Price/t": "price" }, rows: [row(2, "P-8000", "x", "22", w.yesterday, { price_per_unit_cents: 1175 })] }))).code).toBe("42501");
+      await s.asAdmin();
+      await s.query("insert into public.role_permissions (company_id, role, permission) values ($1, 'office', 'costs.view') on conflict do nothing", [TOP_LINE]);
       await s.as(w.office);
       const up = await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: { ...COLUMNS, "Price/t": "price" }, rows: [row(2, "P-8001", "x", "22", w.yesterday, { price_per_unit_cents: 1175 })] });
       expect(up).toMatchObject({ new_rows: 1, prices: 1 });
@@ -209,7 +214,7 @@ describe("pit ticket uploads (PT1)", () => {
       expect((await s.query("select price_per_unit_cents from public.pit_ticket_prices")).rows).toEqual([{ price_per_unit_cents: "1175" }]);
       expect(await audited(s, w.office, w.pit, "pit_tickets.prices_recorded")).toHaveLength(1);
       // Without the costs check: no price in the list or the table, and a price is refused on upload.
-      await withoutPermission(s, "office", "billing.view");
+      await withoutPermission(s, "office", "costs.view");
       await s.as(w.office);
       const l = await list(s, { location_id: w.pit });
       expect(l.prices_shown).toBe(false);

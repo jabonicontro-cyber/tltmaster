@@ -17,6 +17,8 @@ import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, canCreateOrders, 
 import { correctableLines, lastPriceCorrection, priceCheckPending, typedPriceLines } from "@/lib/orders/price-check";
 import { PriceCheckNotice } from "@/components/orders/price-check";
 import { orderCostIncreases } from "@/server/data/costs";
+import { repeatCostChecks } from "@/server/data/repeat-costs";
+import { RepeatCostCheckList } from "@/components/orders/repeat-cost-check";
 import { requirePagePermission } from "@/server/auth";
 import { getOrderDispatch } from "@/server/data/dispatch";
 import { liveTicketsForLoads, orderLineTickets } from "@/server/data/tickets";
@@ -75,7 +77,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   ]);
   const lineTickets = can(access, "tickets.view") && order.status !== "draft" ? await orderLineTickets(id) : null;
   // FIN1: lines priced before a material cost went up and now below cost + markup (Costs and profit only; nothing repriced).
-  const costIncreases = await orderCostIncreases(access, order, lines, today).catch(() => null);
+  // RO1 with FIN1: a repeated order or a standing job's draft is checked against today's costs before it is confirmed,
+  // each copied line with the rate date of the order it came from (the source's quote date, else its order date).
+  const checkRepeat = order.status === "draft" && Boolean(origin.repeatedFrom) && canCreateOrders(access);
+  const repeatCheck = checkRepeat ? (await repeatCostChecks(access, [order.id], today)).get(order.id) : undefined;
+  const costIncreases = checkRepeat ? null : await orderCostIncreases(access, order, lines, today).catch(() => null);
   const now = new Date();
   const plannedLoads = dispatch.loads.filter((l) => l.status === "planned");
   const completionCheck = {
@@ -227,6 +233,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {order.status === "draft" ? (origin.standingJob ? <>Check it, then confirm it here or on <Link href="/orders/standing/confirm" className="font-semibold underline">Standing jobs to confirm</Link>.</> : "Check it, then confirm it.") : null}
           </Notice>
         )}
+        {checkRepeat && <RepeatCostCheckList check={repeatCheck} />}
         {order.status === "draft" && (
           <Notice title="Draft: not confirmed yet">
             Lines, prices and terms can be changed until the order is confirmed. After that they are locked; details and the schedule can still be updated.

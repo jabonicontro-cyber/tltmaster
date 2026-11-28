@@ -180,8 +180,9 @@ describe("pit ticket columns and rows", () => {
     expect(differenceText({ quantity: 5, unit_code: null, unit_text: "pallets" }, { quantity: 5, unit_code: "each" })).toMatch(/^Pit says 5 pallets, ticket says 5 each \(the pit's unit is not one of yours/);
   });
 
-  it("the costs check is the FIN1 placeholder: billing.view today", () => {
-    expect(canSeePitCosts({ permissions: ["billing.view"] })).toBe(true);
-    expect(canSeePitCosts({ permissions: ["tickets.review", "billing.manage"] })).toBe(false);
+  it("the costs check is FIN1's Costs and profit (costs.view, 20261120026000)", () => {
+    expect(canSeePitCosts({ permissions: ["costs.view"] })).toBe(true);
+    expect(canSeePitCosts({ permissions: ["billing.view"] })).toBe(false);
+    expect(canSeePitCosts({ permissions: ["tickets.review", "billing.manage", "costs.manage"] })).toBe(false);
   });
 });

@@ -1105,6 +1105,20 @@ Taviron's own bill to its customer companies through Stripe (docs/BILLING.md). N
 Rollbacks: `supabase/rollbacks/20261120025710_billing_read_only.down.sql` first, then
 `20261120025700_taviron_billing.down.sql` (removes the billing records; Stripe keeps its own).
 
+## Financial bundle hooks (20261120026000; FIN1 + PT1 + RO1 + PAY1 merged)
+
+- `private.money_permissions()` is the union of FIN1's and PAY1's additions (`costs.view`, `costs.manage`,
+  `taviron_billing.manage`), the same list as `MONEY_PERMISSIONS` in src/lib/permissions.ts. `costs.*` also stays
+  money through `private.is_money_permission`'s `costs.%` prefix rule (20261120025200).
+- `private.pit_costs_ok()` (pit prices, PT1 decision 4) is `costs.view` ("Costs and profit"; was billing.view);
+  the app's mirror is `canSeePitCosts()`.
+- Repeat order and standing jobs (RO1) call FIN1's `cost_warnings` before a draft is confirmed (the draft's page and
+  Standing jobs to confirm; src/server/data/repeat-costs.ts): each copied material line with the source order's rate
+  date (its quote's date, else its order date) and today's cost. Costs and profit sees the cost wording, everyone else
+  "Price to be checked", and a check that cannot be read says "Could not check costs". Nothing is repriced.
+
+Rollback: `supabase/rollbacks/20261120026000_fin_bundle_hooks.down.sql` (before the PAY1 or PT1 rollbacks).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and
