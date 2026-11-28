@@ -449,6 +449,19 @@ test("a prospect demo's owner sees sample data in every demo mode after Refresh"
         await expect(owner.getByText("Price to be checked", { exact: true }), `${role} price to be checked`).toBeVisible();
         await expect(owner.getByRole("button", { name: "Confirm price" }), `${role} confirm price`).toHaveCount(role === "dispatcher" ? 0 : 1);
       }
+      // Standing jobs (RO1, samples.ts standingJobSample): the weekly sample's drafts are on the Command Center and the
+      // confirm screen. The operator's Refresh prepared them, so Owner and Office confirm; Dispatcher sees who decides.
+      if (role === "owner" || role === "office" || role === "dispatcher") {
+        await visit(owner, "/command-center");
+        await expect(owner.getByRole("link", { name: /Standing jobs to confirm/ }).first(), `${role} standing jobs on the Command Center`).toBeVisible();
+        await visit(owner, "/orders/standing/confirm");
+        await expect(owner.getByRole("heading", { name: "Standing jobs to confirm" }), `${role} confirm screen`).toBeVisible();
+        await expect(owner.getByText("Weekly stone, Mon to Fri (sample)", { exact: false }).first(), `${role} standing sample drafts`).toBeVisible();
+        if (role === "dispatcher") await expect(owner.getByText(/confirms this one/).first()).toBeVisible();
+        else await expect(owner.getByRole("button", { name: "Confirm", exact: true }).first(), `${role} confirms`).toBeVisible();
+        await visit(owner, "/orders/standing");
+        await expect(owner.getByRole("link", { name: "Weekly stone, Mon to Fri (sample)" }).or(owner.getByText("Weekly stone, Mon to Fri (sample)")).first(), `${role} standing jobs list`).toBeVisible();
+      }
       // Own-order actions: the operator's draft is not Colby's, so Dispatcher mode offers him no cancel on it.
       if (role === "dispatcher") {
         await visit(owner, `/orders/${operatorDraft}`);

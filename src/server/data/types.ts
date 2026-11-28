@@ -317,6 +317,8 @@ export interface CompanySettings {
   hidden_areas?: string[];
   /** Workflow modules switched off (20261120023000, MOD1, src/lib/modules.ts); absent until installed (= none). */
   modules_off?: string[];
+  /** Standing jobs (RO1, 20261120025100): ISO weekday next week's drafts are prepared on (default 4, Thursday). */
+  standing_jobs_weekday?: number;
   /** Ask Taviron allowed for the company (20261120022000, master plan §11a); absent until installed (= off). */
   ai_assistant_allowed?: boolean;
   ai_assistant_changed_at?: string | null;

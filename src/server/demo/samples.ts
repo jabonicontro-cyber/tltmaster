@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays } from "@/lib/dates";
+import { DEFAULT_PREPARE_WEEKDAY, standingWeekStart } from "@/lib/orders/standing-jobs";
 import { calculatePeriod, loadActiveRules } from "@/server/payroll/calculate";
 import { triageRules } from "@/lib/maintenance-triage";
 import { demoAssign, demoConfirmOffer } from "./assign";
@@ -118,6 +119,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Own-order actions (MD1, 20261120016000): a direct draft order the person running the samples started, so the
   // Dispatcher and "Dispatcher who also drives" modes show Cancel (and Confirm) on their own draft. Once per demo owner.
   note("own draft order", await ownDraftSample(db, today, userId));
+  // Standing jobs (RO1, 20261120025100): one weekly pattern copied from one of the demo's own orders, with one day of
+  // the coming week skipped, and its drafts prepared through the real path, so Owner, Office and Dispatcher modes see
+  // "Standing jobs to confirm". Once per demo; each later Refresh prepares the coming week (never a day twice).
+  note("standing job", await standingJobSample(db, today));
   // After the driver day, so the owner's own load can carry the flagged site.
   note("site directions verification", await siteDirections(db, today, userId));
   note("payroll period", await payrollPeriod(db, today));
@@ -672,6 +677,47 @@ async function ownDraftSample(db: Db, today: string, userId: string): Promise<nu
     lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: "36", unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
   } }));
   return 1;
+}
+
+/** The name of the demo's standing job sample (standingJobSample). */
+export const STANDING_JOB_SAMPLE = "Weekly stone, Mon to Fri (sample)";
+
+/**
+ * Standing jobs (RO1): when the demo has none, one weekday pattern (3 loads a day from 7:00) copied from one of the
+ * demo's own confirmed orders, for a customer not on credit hold who needs no PO, through public.save_standing_job as
+ * the person running the samples; the last weekday of the coming week is skipped when another day is left (the edge
+ * case). Then the coming week's drafts are prepared through public.prepare_standing_jobs, the same path the Command
+ * Center uses, so they are drafts a person confirms. Rates come from that order, never invented here. Nothing before
+ * 20261120025100 is installed.
+ */
+async function standingJobSample(db: Db, today: string): Promise<number> {
+  const probe = await db.from("standing_jobs").select("id").limit(1);
+  if (probe.error) return 0;
+  let n = 0;
+  if (!(probe.data ?? []).length) {
+    const holds = await db.rpc("customer_credit_holds", { p_customers: null });
+    const held = new Set(((holds.error ? [] : holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
+    type Src = { id: string; customer_id: string; project_name: string; site_label: string; site_line1: string; customers: { po_required: boolean } | null; order_lines: Array<{ calc_method: string; unit_rate_cents: number | null }> };
+    const orders = ((await db.from("orders")
+      .select("id, customer_id, project_name, site_label, site_line1, customers(po_required), order_lines(calc_method, unit_rate_cents)")
+      .in("status", ["confirmed", "scheduled", "dispatched", "in_progress", "completed"])
+      .neq("site_line1", "").order("order_number").limit(60)).data ?? []) as unknown as Src[];
+    const src = orders.find((o) => o.customers && !o.customers.po_required && !held.has(o.customer_id)
+      && ![PRICE_CHECK_PROJECT, OWN_DRAFT_PROJECT].includes(o.project_name)
+      && o.order_lines.some((l) => l.calc_method === "per_unit" && Number(l.unit_rate_cents) > 0));
+    if (!src) return 0;
+    const settings = (await db.from("company_settings").select("standing_jobs_weekday").maybeSingle()).data as { standing_jobs_weekday?: number } | null;
+    const weekStart = standingWeekStart(today, settings?.standing_jobs_weekday ?? DEFAULT_PREPARE_WEEKDAY);
+    const days = [0, 1, 2, 3, 4].map((i) => addDays(weekStart, i)).filter((d) => d >= today);
+    const saved = await db.rpc("save_standing_job", { p_payload: {
+      name: STANDING_JOB_SAMPLE, source_order_id: src.id, weekdays: [1, 2, 3, 4, 5], job_type: "loads", loads_per_day: 3, start_times: ["07:00"],
+      start_date: today, end_date: null, paused: false, skipped_dates: days.length >= 2 ? [days[days.length - 1]] : [],
+    } });
+    if (saved.error) return 0;
+    n = 1;
+  }
+  const prepared = await db.rpc("prepare_standing_jobs");
+  return n + (prepared.error ? 0 : Number((prepared.data as { prepared?: number } | null)?.prepared ?? 0));
 }
 
 /** The fictional credit limit of the demo samples (customer money fields). */

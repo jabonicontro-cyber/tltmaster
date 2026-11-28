@@ -27,9 +27,12 @@ import { urgentSummary } from "@/lib/command-center/urgent";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate, formatDateTime, isIsoDate } from "@/lib/dates";
 import { formatTime } from "@/lib/orders/schedule";
-import { can, canConfirmPrices, type Permission } from "@/lib/permissions";
+import { can, canConfirmPrices, canCreateOrders, type Permission } from "@/lib/permissions";
 import { pendingPriceChecks } from "@/server/data/orders";
 import { priceCheckRow } from "@/lib/orders/price-check";
+import { standingConfirmRow } from "@/lib/orders/standing-jobs";
+import { standingDraftsToConfirm } from "@/server/data/standing-jobs";
+import { PrepareStandingJobs } from "@/components/orders/prepare-standing-jobs";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
 import { requireAccess } from "@/server/auth";
@@ -127,6 +130,10 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // Time off waiting for this person's decision (O1): an app-level row in the queue for time_off.approve holders (the
   // database-built queue has no such kind); nothing shown if it cannot be read, or while Time Off is switched off.
   const timeOffP = ops && !off.includes("time_off") ? timeOffWaitingForMe(access).catch(() => null) : Promise.resolve(null);
+  // "Standing jobs to confirm" (RO1): drafts prepared from standing jobs, for people who can create orders while Orders
+  // is on; an app-level row like the two above. Nothing shown if it cannot be read (before the update).
+  const standingOn = canCreateOrders(access) && !off.includes("orders");
+  const standingP = ops && standingOn ? standingDraftsToConfirm().catch(() => null) : Promise.resolve(null);
   const [attention, activity, people, names, layout, quotes, customers, fleet, driver, outlook, speed, weather, leaks, support, money] = await Promise.all([
     ops ? loadOverview({ kind, mine, page, hidden, mineLimit: 5 }) : Promise.resolve(null),
     loadActivity(access, activityPage),
@@ -270,7 +277,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   if (ops) {
     const priceRow = priceCheckRow(await priceChecksP);
     const timeOffRow = timeOffWaitingRow((await timeOffP) ?? []);
-    const appRows = [priceRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
+    const standingRow = standingConfirmRow(await standingP);
+    const appRows = [standingRow, priceRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
     const kindRows: AttentionKindRow[] = s
       ? EXCEPTION_KINDS.filter((k) => (s.by_kind[k] ?? 0) > 0)
           .map((k): AttentionKindRow => {
@@ -475,6 +483,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
 
   return (
     <>
+      {/* Standing jobs (RO1): next week's drafts are prepared when someone who can create orders opens this page on or after the company's day. */}
+      {standingOn && <PrepareStandingJobs />}
       <p className="mb-0.5 text-[15px] font-medium text-muted" data-testid="greeting">{greeting(await shownName(access))}</p>
       <PageHeader
         title="Command Center"
