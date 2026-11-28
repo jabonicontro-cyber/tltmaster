@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createClient } from "@/server/supabase/server";
 import { seesSalesTotals } from "./sales-money";
 
@@ -28,6 +29,12 @@ export const notInstalled = (e: { code?: string } | null | undefined) => !!e && 
 
 /** The company's bases (default first), or null when the database has no bases yet. */
 export async function listBases(): Promise<DispatchBase[] | null> {
+  const rows = await listBasesOnce();
+  return rows && rows.map((b) => ({ ...b }));
+}
+
+// Read once per request (pages and Smart Dispatch ask several times); React cache, never shared between requests.
+const listBasesOnce = cache(async (): Promise<DispatchBase[] | null> => {
   const supabase = await createClient();
   const { data, error } = await supabase.from("dispatch_bases").select("id, code, name, address_line1, city, state, postal_code, timezone, contact_name, contact_phone, active, is_default").order("is_default", { ascending: false }).order("code");
   if (error) {
@@ -35,7 +42,7 @@ export async function listBases(): Promise<DispatchBase[] | null> {
     throw error;
   }
   return (data ?? []) as DispatchBase[];
-}
+});
 
 /** Active bases only, for pickers and filters. Empty when bases are not installed. */
 export async function activeBases(): Promise<DispatchBase[]> {

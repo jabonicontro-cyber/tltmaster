@@ -65,7 +65,8 @@ export type BoardDriver = Pick<DriverListRow, "id" | "display_name" | "active"> 
  */
 export async function getDispatchDay(date: string, base: string | null = null) {
   const supabase = await createClient();
-  const [orders, loads, trucks, trailers, drivers, quals, units, { timezone, today }] = await Promise.all([
+  // First step: everything that needs only the date. Each later step reads only what depends on the step before.
+  const [orders, loads, trucks, trailers, drivers, quals, units, { timezone, today }, primary, hired] = await Promise.all([
     supabase
       .from("order_list")
       .select("*")
@@ -81,6 +82,9 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     supabase.from("driver_qualifications").select("driver_id, kind, cdl_class, expires_on, verified_at"),
     supabase.from("units_of_measure").select("*").order("sort_order"),
     businessToday(),
+    // B85: each driver's usual truck (drag and drop prefill); optional, the board works without it.
+    supabase.from("drivers").select("id, primary_truck_id"),
+    hiredIds(),
   ]);
   for (const r of [orders, loads, trucks, trailers, drivers, quals, units]) {
     if (r.error) throw new Error(`Could not load the dispatch board: ${r.error.message}`);
@@ -103,22 +107,25 @@ export async function getDispatchDay(date: string, base: string | null = null) {
   }
 
   const loadIds = dayLoads.map((l) => l.id);
-  const tickets = await liveTicketsForLoads(loadIds);
-  const assignments = loadIds.length
-    ? await supabase.from("dispatch_assignments").select("*").in("load_id", loadIds).order("created_at", { ascending: false })
-    : { data: [], error: null };
-  if (assignments.error) throw new Error(`Could not load assignments: ${assignments.error.message}`);
-
-  // B85: each driver's usual truck (drag and drop prefill) and the crews that worked the day's orders on their most
-  // recent earlier day within two weeks ("copy the previous crew"). Both are optional helpers: if they cannot be read
-  // the board still works without them.
+  // B85: the crews that worked the day's orders on their most recent earlier day within two weeks ("copy the previous
+  // crew"). An optional helper: if it cannot be read the board still works without it.
   const orderIds = [...new Set(dayLoads.map((l) => l.order_id))];
-  const [primary, pastLoads] = await Promise.all([
-    supabase.from("drivers").select("id, primary_truck_id"),
+  const shownOrderIds = orderRows.map((o) => o.id);
+  const none = { data: [], error: null };
+  const [tickets, assignments, pastLoads, stopRows, jobTypes] = await Promise.all([
+    liveTicketsForLoads(loadIds),
+    loadIds.length ? supabase.from("dispatch_assignments").select("*").in("load_id", loadIds).order("created_at", { ascending: false }) : Promise.resolve(none),
     orderIds.length
       ? supabase.from("order_loads").select("id, order_id, load_date, starts_at").in("order_id", orderIds).lt("load_date", date).gte("load_date", addDays(date, -14)).neq("status", "canceled")
-      : Promise.resolve({ data: [], error: null }),
+      : Promise.resolve(none),
+    // Stops (MK2): a one-line route per order that lists them ("Gary, IN → Joliet, IL (+1 stop)"); none before
+    // 20261120007800 is applied.
+    shownOrderIds.length ? supabase.from("order_stops").select("order_id, seq, name, city, state").in("order_id", shownOrderIds).is("removed_at", null).order("seq") : Promise.resolve(none),
+    // Truck-day orders (UX11): read on their own so the board works on a database without 20261120008600.
+    shownOrderIds.length ? supabase.from("orders").select("id, job_type").in("id", shownOrderIds).eq("job_type", "truck_day") : Promise.resolve(none),
   ]);
+  if (assignments.error) throw new Error(`Could not load assignments: ${assignments.error.message}`);
+
   const primaryByDriver = new Map(((primary.data ?? []) as Array<{ id: string; primary_truck_id: string | null }>).map((d) => [d.id, d.primary_truck_id]));
   const pastLoadRows = (pastLoads.error ? [] : pastLoads.data ?? []) as Array<{ id: string; order_id: string; load_date: string; starts_at: string }>;
   const pastAssignments = pastLoadRows.length
@@ -129,11 +136,6 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     .filter((a) => pastById.has(a.load_id))
     .map((a) => ({ order_id: pastById.get(a.load_id)!.order_id, load_date: pastById.get(a.load_id)!.load_date, starts_at: pastById.get(a.load_id)!.starts_at, truck_id: a.truck_id, trailer_id: a.trailer_id, driver_id: a.driver_id }));
 
-  // Stops (MK2): a one-line route per order that lists them ("Gary, IN → Joliet, IL (+1 stop)"); none before
-  // 20261120007800 is applied.
-  const stopRows = orderRows.length
-    ? await supabase.from("order_stops").select("order_id, seq, name, city, state").in("order_id", orderRows.map((o) => o.id)).is("removed_at", null).order("seq")
-    : { data: [], error: null };
   const routes: Record<string, string> = {};
   const byOrder = new Map<string, Array<{ name: string; city: string; state: string }>>();
   for (const r of (stopRows.error ? [] : stopRows.data ?? []) as Array<{ order_id: string; name: string; city: string; state: string }>) {
@@ -141,11 +143,8 @@ export async function getDispatchDay(date: string, base: string | null = null) {
   }
   for (const [id, list] of byOrder) routes[id] = routeLine(list);
 
-  // Truck-day orders (UX11): read on their own so the board works on a database without 20261120008600.
-  const jobTypes = orderRows.length ? await supabase.from("orders").select("id, job_type").in("id", orderRows.map((o) => o.id)).eq("job_type", "truck_day") : { data: [], error: null };
   const truckDayOrderIds = (jobTypes.error ? [] : (jobTypes.data ?? []) as Array<{ id: string }>).map((o) => o.id);
 
-  const hired = await hiredIds();
   const activeRows = ((assignments.data ?? []) as AssignmentRow[]).filter((a) => a.status === "active");
   const usedTrucks = new Set(activeRows.map((a) => a.truck_id));
   const usedDrivers = new Set(activeRows.map((a) => a.driver_id));

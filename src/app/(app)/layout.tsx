@@ -30,7 +30,10 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const access = await requireAccess();
-  const [companies, staffLevel, profile, persona, branding, accessibility, appMode] = await Promise.all([
+  // Own employee avatar (fallback when there is no profile photo) and whether this login drives.
+  const supabase = await createClient();
+  // Everything the shell shows, read together after the access check (one round trip, not two in a row).
+  const [companies, staffLevel, profile, persona, branding, accessibility, appMode, ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
     myCompanies(),
     platformStaffLevel(),
     getMyProfile(),
@@ -43,15 +46,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     getMyAccessibility(),
     // The Taviron store app (APP1): its own tabs and no website menu. It only narrows what is shown.
     isAppMode(),
-  ]);
-  // The Taviron team (either staff level) is always shown as itself.
-  const platformAdmin = staffLevel !== null;
-  // Own employee avatar (fallback when there is no profile photo) and whether this login drives.
-  const supabase = await createClient();
-  // Demos refresh their sample data themselves, after the page is sent (once per deployment and per day; the database
-  // decides and only for the demo's owner). Never in a real company.
-  if (access.isDemo) after(() => autoRefreshDemo(supabase).catch(() => undefined));
-  const [ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
     supabase.from("employees").select("avatar_key").eq("user_id", access.userId).maybeSingle(),
     supabase.from("drivers").select("id").eq("user_id", access.userId).eq("active", true).maybeSingle(),
     // Own presence for the dot on the profile picture (Communications; absent until it is installed).
@@ -62,6 +56,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     // Companies inviting this sign-in (M1, 20261120009100; none before it is installed).
     access.support ? Promise.resolve({ data: [] }) : supabase.rpc("my_membership_invitations").then((r) => ({ data: r.error ? [] : r.data ?? [] })),
   ]);
+  // The Taviron team (either staff level) is always shown as itself.
+  const platformAdmin = staffLevel !== null;
+  // Demos refresh their sample data themselves, after the page is sent (once per deployment and per day; the database
+  // decides and only for the demo's owner). Never in a real company.
+  if (access.isDemo) after(() => autoRefreshDemo(supabase).catch(() => undefined));
   const presence = can(access, "comms.message") && !ownPresence.error
     ? effectivePresence(ownPresence.data as { manual_status: string | null; last_active_at: string | null } | null,
         (commSettings.data as { away_after_minutes?: number } | null)?.away_after_minutes ?? 15)

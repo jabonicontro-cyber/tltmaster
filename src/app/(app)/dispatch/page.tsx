@@ -94,10 +94,15 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const { date: param, load, back, horizon: h, base: baseParam } = sp;
   const view: View = VIEWS.some((v) => v.key === sp.view) ? (sp.view as View) : "board";
-  const { today, timezone } = await businessToday();
+  const boardViews = !(view === "routes" || view === "plan" || view === "locations");
+  const [{ today, timezone }, hired, bases] = await Promise.all([
+    businessToday(),
+    // Hired trucks (B83) is an add-on: its link shows only where the platform owner switched it on.
+    (await createClient()).rpc("hired_trucks_enabled").then((r) => r.data === true, () => false),
+    // The base filter applies only where the company has bases to choose from (and the bases update is installed).
+    boardViews ? baseOptions() : Promise.resolve([] as Awaited<ReturnType<typeof baseOptions>>),
+  ]);
   const date = param && isIsoDate(param) ? param : today;
-  // Hired trucks (B83) is an add-on: its link shows only where the platform owner switched it on.
-  const hired = await (await createClient()).rpc("hired_trucks_enabled").then((r) => r.data === true, () => false);
   const header = (description: string) => (
     <>
       <ReturnLink back={back} />
@@ -129,10 +134,8 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   // Today first (walkthrough D6): Smart Dispatch covers today and stays folded to one line unless a period was picked.
   const horizon = [1, 3, 7].includes(Number(h)) ? Number(h) : 1;
   const smartOpen = h !== undefined && [1, 3, 7].includes(Number(h));
-  // The base filter applies only where the company has bases to choose from (and the bases update is installed).
-  const bases = await baseOptions();
   const base = bases.length > 1 ? parseBaseFilter(baseParam) : null;
-  const [day, urgent, unscheduled, smart, health, weather, restrictions] = await Promise.all([
+  const [day, urgent, unscheduled, smart, health, weather, restrictions, noPreTrip, backFromShop] = await Promise.all([
     getDispatchDay(date, base),
     listOpenUrgencies(),
     view === "board" ? listUnscheduledOrders() : Promise.resolve([]),
@@ -149,6 +152,10 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     // The shown date's shop visits, reports, documents, time off and shifts (B1): the assign window and the truck and
     // driver lists show them before the server refuses. Never blocks the board.
     view === "board" ? loadDayRestrictions(date).catch(() => null) : Promise.resolve(null),
+    // Inspections (B132): today's working trucks without a pre-trip; flagged, never blocking. [] before the update.
+    view === "board" && date === today ? missingPreTrips().catch(() => []) : Promise.resolve([]),
+    // Trucks and trailers a person parked whose shop work is all done (MD1): "Put it back in service?". [] before the update.
+    view === "board" && can(access, "fleet.view") ? unitsBackFromShop() : Promise.resolve([]),
   ]);
   // Suggested crew on each unassigned load (B136, owner 2026-11-04): Smart Dispatch's first proposal for loads on this
   // day; the dispatcher's click (after the hours confirmation) assigns through the same checks as Approve.
@@ -161,21 +168,19 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
       }
     }
   }
-  // Inspections (B132): today's working trucks without a pre-trip; flagged, never blocking. [] before the update.
-  const noPreTrip = view === "board" && date === today ? await missingPreTrips().catch(() => []) : [];
-  // Trucks and trailers a person parked whose shop work is all done (MD1): "Put it back in service?". [] before the update.
-  const backFromShop = view === "board" && can(access, "fleet.view") ? await unitsBackFromShop() : [];
-  // Faces for every driver on the board or in a proposal (larger fleets: put a face to a name).
-  const faces = await facesForDrivers(day.drivers.map((d) => d.id));
-  // Credit holds (B128) for this day's customers: a badge on their orders (assigning asks for a reason).
   const dayOrders = day.orders as Array<{ id: string; customer_id?: string | null }>;
-  const holds = await creditHolds([...new Set(dayOrders.map((o) => o.customer_id).filter((c): c is string => Boolean(c)))]);
+  const [faces, holds, urgentCrews] = await Promise.all([
+    // Faces for every driver on the board or in a proposal (larger fleets: put a face to a name).
+    facesForDrivers(day.drivers.map((d) => d.id)),
+    // Credit holds (B128) for this day's customers: a badge on their orders (assigning asks for a reason).
+    creditHolds([...new Set(dayOrders.map((o) => o.customer_id).filter((c): c is string => Boolean(c)))]),
+    // The urgent orders' trucks and drivers already on the board (walkthrough D7), so the card says it and offers
+    // "Mark truck assigned" without leaving the board. Read with the person's session; empty when it cannot be read.
+    urgent?.length ? loadUrgentCrews(urgent.map((u) => u.order_id)).catch(() => ({})) : Promise.resolve({}),
+  ]);
   const creditHoldByOrder = Object.fromEntries(dayOrders.flatMap((o) => { const h = o.customer_id ? holds.get(o.customer_id) : undefined; return h ? [[o.id, creditHoldSentence(`${h.name} is ${holdSummary(h)}`)]] : []; }));
   // Smart Dispatch's panel covers today through the chosen period (the plans above may reach further for the board).
   const smartTo = addDays(today, horizon - 1);
-  // The urgent orders' trucks and drivers already on the board (walkthrough D7), so the card says it and offers
-  // "Mark truck assigned" without leaving the board. Read with the person's session; empty when it cannot be read.
-  const urgentCrews = urgent?.length ? await loadUrgentCrews(urgent.map((u) => u.order_id)).catch(() => ({})) : {};
   const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
   const description = `${weekday}, ${formatDateLong(date)}${date === today ? ", today" : ""}. Plan loads for scheduled orders and assign a truck, trailer and driver to each.`;
 
