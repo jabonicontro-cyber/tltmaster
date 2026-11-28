@@ -11,6 +11,8 @@ import { isPlatformAdmin, platformStaffLevel } from "@/server/platform";
 import { myPortals } from "@/server/portal";
 import { MfaRequiredError, mfaBlock, mfaBlocks } from "@/server/mfa";
 import { setupRequired } from "@/server/setup";
+import { READ_ONLY_MESSAGE, readOnlyAllows } from "@/lib/payments/rules";
+import { getBillingNotice } from "@/server/payments/notice";
 
 /** The signed-in user's access, loaded once per request from the database. */
 export const getAccess = cache(async (): Promise<Access | null> => {
@@ -123,14 +125,37 @@ export class PermissionError extends Error {
   }
 }
 
+/**
+ * The company is read-only because a Taviron bill is overdue (PAY1 decision 2, 20261120025710). A PermissionError, so
+ * every action's guard() shows its message instead of "something went wrong". The database refuses the same writes.
+ */
+export class BillingReadOnlyError extends PermissionError {
+  constructor(permission: Permission) {
+    super(permission);
+    this.message = READ_ONLY_MESSAGE;
+    this.name = "BillingReadOnlyError";
+  }
+}
+
+/**
+ * Read-only (overdue Taviron bill): only reading, the drivers' day and the owner's own billing run; everything else is
+ * refused before it starts. `readOnlyOk` is for the few actions that must always work (turning a person's access off).
+ */
+async function assertWritable(access: Access, asserted: Permission[], readOnlyOk?: boolean): Promise<void> {
+  if (readOnlyOk) return;
+  const notice = await getBillingNotice();
+  if (notice?.readOnly && !readOnlyAllows(asserted, access.permissions)) throw new BillingReadOnlyError(asserted[0]);
+}
+
 /** For server actions and route handlers: throws PermissionError. */
-export async function assertPermission(permission: Permission): Promise<Access> {
+export async function assertPermission(permission: Permission, opts: { readOnlyOk?: boolean } = {}): Promise<Access> {
   const access = await getAccess();
   if (!access || !access.active || !access.companyId || !can(access, permission)) {
     throw new PermissionError(permission);
   }
   const blocked = await mfaBlock();
   if (blocked) throw new MfaRequiredError(blocked);
+  await assertWritable(access, [permission], opts.readOnlyOk);
   return access;
 }
 
@@ -142,5 +167,6 @@ export async function assertAnyPermission(...permissions: [Permission, ...Permis
   }
   const blocked = await mfaBlock();
   if (blocked) throw new MfaRequiredError(blocked);
+  await assertWritable(access, permissions);
   return access;
 }

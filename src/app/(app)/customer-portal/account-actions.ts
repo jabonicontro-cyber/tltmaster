@@ -19,8 +19,8 @@ import { asSupportRequest } from "@/server/support/request";
 const PATH = "/customer-portal";
 const uuid = z.uuid();
 
-async function staff() {
-  return assertPermission("customers.edit");
+async function staff(opts: { readOnlyOk?: boolean } = {}) {
+  return assertPermission("customers.edit", opts);
 }
 
 async function portalSlug(): Promise<string | undefined> {
@@ -151,7 +151,8 @@ export async function recordPortalHandoff(userId: string, channel: "print" | "co
  * anywhere else it is blocked in Auth so open sessions stop. Requests, messages and history are kept.
  */
 export async function turnOffPortalSignIn(userId: string): Promise<ActionResult> {
-  await staff();
+  // Removing access always works, even while read-only for an overdue Taviron bill (PAY1, security first).
+  await staff({ readOnlyOk: true });
   if (!uuid.safeParse(userId).success) return fail("Sign-in not found.");
   const account = await portalAccount(userId);
   if (!account) return fail("Sign-in not found.");

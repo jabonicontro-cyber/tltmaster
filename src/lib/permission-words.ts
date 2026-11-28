@@ -61,6 +61,7 @@ export const PERMISSION_WORDS: Record<Permission, string> = {
   "accounting.view": "the accountant view",
   "costs.view": "seeing costs, markups and profit",
   "costs.manage": "changing material costs, markups and fuel figures",
+  "taviron_billing.manage": "seeing and paying the company's Taviron plan (owners only)",
 };
 
 /** Plain words for a permission code; a generic phrase for an unknown one (never the code itself). */

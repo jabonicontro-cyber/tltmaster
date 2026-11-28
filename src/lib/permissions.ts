@@ -58,6 +58,8 @@ export const PERMISSIONS = [
   "accounting.view",
   "costs.view",
   "costs.manage",
+  // Taviron's own bill (PAY1): owners only; the database refuses it for any other role.
+  "taviron_billing.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -89,6 +91,7 @@ export const MONEY_PERMISSIONS = [
   // Costs, markups, margins and profit (FIN1, owner 2026-11-28; 20261120025200).
   "costs.view",
   "costs.manage",
+  "taviron_billing.manage",
 ] as const;
 
 export function isMoneyPermission(permission: string): boolean {

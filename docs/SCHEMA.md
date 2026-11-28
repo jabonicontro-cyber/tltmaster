@@ -1063,6 +1063,47 @@ database, never widened, no AI tool, audited.
 Rollbacks, newest first: `supabase/rollbacks/20261120025430_export_costs.down.sql`, `…025420_demo_cost_samples`,
 `…025410_profit_with_costs` (report_profit back to 20261120023100), `…025400_fuel_costs`, `…025300_material_costs_markups`,
 `…025200_costs_permission` (rates and profit back to billing.view / billing.manage).
+## Taviron billing (20261120025700, 20261120025710, PAY1)
+
+Taviron's own bill to its customer companies through Stripe (docs/BILLING.md). No card or bank numbers anywhere.
+
+- Permission `taviron_billing.manage`: owners only (trigger `role_permissions_taviron_billing_guard` refuses any other
+  role); a money permission (`private.money_permissions()`).
+- `private.company_billing` (one row per company, created on first use): `never_bill` + reason (Admin),
+  `agreement_signed_on/_at/_by/_via` (`console` or `owner`), `stripe_customer_id`, `stripe_subscription_id`,
+  `subscription_status` (Stripe's), `price_lookup_key` (`taviron_<tier>_<monthly|annual>_<cents>`),
+  `billing_starts_at` (Stripe trial_end), `current_period_end`, `cancel_at_period_end`, `onboarding_paid_at`,
+  `onboarding_failed_at`, `payment_failed_at` (first failure of the current episode; cleared when paid),
+  `open_invoice_url` (only Stripe's hosted invoice hosts), `last_payment_at`, `founding_percent_off` +
+  `founding_coupon_id` + who/when (Admin), `upgrade_*` (the owner's confirmed plan change and whether Stripe got it),
+  `stripe_mode` (`test`/`live`: which Stripe mode the ids belong to; another mode's call resets them,
+  `private.billing_mode_reset`), `checkout_session_id` + `checkout_kind` (the one open payment page),
+  `duplicate_onboarding_at` (a second onboarding payment, flagged for the team). Stripe ids are written only by the
+  service role, and every service function takes the Stripe mode.
+- `private.stripe_events`: every webhook event id once (`processing` / `done` / `failed`, attempts, outcome, company).
+- `private.billing_payments`: what Stripe reported paid (`stripe_ref` pi_/in_ primary key, `kind` onboarding or
+  subscription, cents, paid_at, `livemode`): the "collected" figures count live payments only; test ones are labelled.
+- Rules: `private.billing_exempt` (demo, practice, never bill, free beta), `private.billing_start_on` (live day or
+  signing + 30, whichever first), `private.billing_grace()` (14 days), `private.billing_read_only`,
+  `private.billing_status`, `private.billing_next_plan` (SUB1 usage; `custom` above every plan).
+- Functions: owner `taviron_billing()`, `taviron_billing_accept_agreement(plan)`, `taviron_billing_begin(kind)`,
+  `taviron_billing_confirm_upgrade(plan)` (never a support visit); Admin `platform_billing(company)`,
+  `platform_billing_mark_signed`, `platform_billing_set_never_bill`, `platform_billing_set_founding` (fresh password),
+  `platform_billing_overview()`, `platform_billing_collected_by_month(months)`; either staff level
+  `platform_billing_statuses()` (status words only); service role `billing_service_*`; any member
+  `company_billing_notice()` (read-only for everyone; failed payment and grace end for owners).
+- Read-only guard (`20261120025710`): trigger `a_billing_read_only` (before insert/update/delete, each row) on every
+  public table with `company_id`, function `private.billing_write_guard()`; `private.billing_guard_attach()` adds it to
+  any company table without it (**a migration that creates a company table calls it**; `tests/db/billing-read-only.test.ts`
+  fails otherwise). Open while read-only: no signed-in person (service role), personal and bookkeeping tables
+  (`private.billing_open_table`), changes that only remove access (membership turned off or ended now, portal account
+  revoked, tracking link revoked; `private.billing_only_changed`), and the entry points in `private.billing_open_path`
+  (drivers' day for people who drive; for everyone: safety reports, messages and alerts, unassigning and cancelling
+  loads, and a few personal actions), read from PostgREST's
+  `request.path`.
+
+Rollbacks: `supabase/rollbacks/20261120025710_billing_read_only.down.sql` first, then
+`20261120025700_taviron_billing.down.sql` (removes the billing records; Stripe keeps its own).
 
 ## Planned tables (later phases)
 

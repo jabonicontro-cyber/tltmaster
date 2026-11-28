@@ -10,10 +10,11 @@ import { INVITE_TOKEN_PATTERN, inviteCookieName, inviteCookieOptions, inviteHand
 import { OFFLINE_GRACE_SECONDS, accessCookieName, isGateExempt, publicSiteEnabled, revalidateGrant, revalidateSeconds, siteGate } from "@/server/site-access";
 
 // "/api/cron": scheduled jobs authenticate with CRON_SECRET, not a session. "/api/telematics/ingest": a GPS/ELD provider
-// authenticates with the company's feed key (B101), never a session.
+// authenticates with the company's feed key (B101), never a session. "/api/stripe/webhook": Stripe authenticates with
+// the webhook signature (PAY1, src/server/payments/signature.ts), never a session.
 // The companion app's manifest, service worker and offline page hold no company data; browsers fetch the first two
 // without cookies (docs/COMPANION_APP.md). Customer portals and tracking links have their own sign-in and checks (B66).
-const PUBLIC_PATHS = ["/full-website", "/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company",
+const PUBLIC_PATHS = ["/full-website", "/api/health", "/login", "/signup", "/forgot-password", "/auth/callback", "/auth/confirm", "/auth/qr", "/auth/error", "/early-access", "/api/cron", "/api/telematics/ingest", "/api/stripe/webhook", "/manifest.webmanifest", "/sw.js", "/offline", "/portal", "/track", "/unsubscribe", "/join-team", "/join-company",
   // After "Delete my account" (APP1): static text, the person is already signed out.
   "/account/deleted"];
 

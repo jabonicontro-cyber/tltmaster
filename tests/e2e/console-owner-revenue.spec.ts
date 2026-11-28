@@ -213,7 +213,7 @@ test("revenue over time: agreed monthly amounts by month, new and lost customers
     await page.goto("/admin/revenue");
     await expect(page.getByRole("heading", { name: "Revenue over time", level: 1 })).toBeVisible();
     await expect(page.getByText("Agreed, not collected").first()).toBeVisible();
-    await expect(page.getByText(/Taviron has no payment system: nothing here was charged or received/)).toBeVisible();
+    await expect(page.getByText(/These are agreements, not money received/)).toBeVisible();
     const table = page.getByRole("table", { name: "Agreed monthly revenue by month" });
     await expect(table.getByRole("row")).toHaveCount(13);
     await expect(table.getByRole("row").nth(1)).toContainText(names[2]);

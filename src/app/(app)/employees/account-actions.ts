@@ -20,8 +20,8 @@ import { asSupportRequest } from "@/server/support/request";
 const DEPARTMENT_FOR_ROLE: Record<AppRole, string> = { owner: "management", dispatcher: "dispatch", office: "office", mechanic: "shop", driver: "operations", accountant: "office" };
 const uuid = z.uuid();
 
-async function staff() {
-  const access = await assertPermission("users.manage");
+async function staff(opts: { readOnlyOk?: boolean } = {}) {
+  const access = await assertPermission("users.manage", opts);
   return access;
 }
 
@@ -177,7 +177,8 @@ async function membership(companyId: string, userId: string) {
  * loads, tickets and history are kept.
  */
 export async function deactivateEmployeeSignIn(userId: string): Promise<ActionResult> {
-  const access = await staff();
+  // Turning access off works even while the company is read-only for an overdue Taviron bill (PAY1, security first).
+  const access = await staff({ readOnlyOk: true });
   if (!uuid.safeParse(userId).success || userId === access.userId) return fail("You cannot turn off your own sign-in.");
   const req = await asSupportRequest("signin.off", [userId]);
   if (req) return req;
