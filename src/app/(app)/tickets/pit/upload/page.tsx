@@ -6,20 +6,21 @@ import { uuid } from "@/lib/schemas/common";
 import { canSeePitCosts } from "@/lib/tickets/pit";
 import { requirePagePermission } from "@/server/auth";
 import { pitLocations } from "@/server/data/pit-tickets";
-import { businessToday } from "@/server/data/settings";
+import { businessToday, getSettings } from "@/server/data/settings";
+import { vocabulary } from "@/lib/industry";
 
 export const metadata = { title: "Upload a pit file" };
 
 export default async function PitUploadPage({ searchParams }: { searchParams: Promise<{ pit?: string; back?: string }> }) {
   const access = await requirePagePermission("tickets.review");
   const sp = await searchParams;
-  const [locations, { today }] = await Promise.all([pitLocations(), businessToday()]);
+  const [locations, { today }, settings] = await Promise.all([pitLocations(), businessToday(), getSettings().catch(() => null)]);
   return (
     <>
       <ReturnLink back={sp.back} />
       <PageHeader
         title="Upload a pit file"
-        crumbs={[{ label: "Tickets", href: "/tickets" }, { label: "Pit tickets", href: "/tickets/pit" }, { label: "Upload" }]}
+        crumbs={[{ label: vocabulary(settings?.industry).documents, href: "/tickets" }, { label: "Pit tickets", href: "/tickets/pit" }, { label: "Upload" }]}
         description="Add the pit's or quarry's ticket report. Taviron compares it with your tickets: same ticket number first; anything else is only a suggestion for you to confirm."
       />
       {locations === null ? (

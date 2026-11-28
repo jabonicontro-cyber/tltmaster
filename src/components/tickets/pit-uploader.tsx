@@ -141,7 +141,7 @@ export function PitUploader({ locations, today, withPrice, initialLocation = "" 
           <Field label="Which pit is it from?" htmlFor="pit-location" required>
             <Select id="pit-location" value={locationId} onChange={(e) => { setLocationId(e.target.value); if (sheet) applyLayout(headers, locations.find((l) => l.id === e.target.value) ?? null); }}>
               <option value="">Choose the pit…</option>
-              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}{l.city ? ` (${l.city})` : ""}</option>)}
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}{l.city ? ` · ${l.city}` : ""}</option>)}
             </Select>
           </Field>
           <Field label="The pit's file" htmlFor="pit-file" required hint={location && Object.keys(location.columns).length ? `The columns you chose last time for ${location.name} are used again.` : "The column names can be in any order; a title row above them is skipped."}>

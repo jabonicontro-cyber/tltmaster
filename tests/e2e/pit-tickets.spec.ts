@@ -93,7 +93,7 @@ test("PT1: upload a pit CSV, map its columns, see matches, differences and not-t
   await page.getByRole("link", { name: "Upload a pit file" }).first().click();
 
   // 1. The pit and the file; 2. the columns (guessed from the names); 3. the preview with the row left out.
-  await page.getByLabel("Which pit is it from?").selectOption({ label: `${f.pitName} (Testville)` });
+  await page.getByLabel("Which pit is it from?").selectOption({ label: `${f.pitName} · Testville` });
   await page.getByLabel("The pit's file").setInputFiles({ name: `pit-${f.id}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("heading", { name: "2. Which column is which" })).toBeVisible();
   await expect(page.getByLabel("Ticket number")).toHaveValue("0");
