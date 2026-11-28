@@ -39,6 +39,17 @@ export function resetEmail(opts: { personName: string; companyName: string; by: 
   return { subject, paragraphs, action: { label: "Sign in to Taviron", url: opts.loginUrl } };
 }
 
+/** Two-step verification changed outside Taviron (an authenticator added or removed elsewhere). */
+export function factorChangeEmail(opts: { personName: string; loginUrl: string }) {
+  const subject = "Your two-step verification was changed";
+  const paragraphs = [
+    `Hello ${opts.personName || "there"},`,
+    "An authenticator was added to or removed from your Taviron sign-in, and it was not done from Taviron's own screens.",
+    "If this was not you, change your password now and tell your company's owner. They or Taviron can reset your two-step verification after checking it is you.",
+  ];
+  return { subject, paragraphs, action: { label: "Open My profile", url: opts.loginUrl } };
+}
+
 /** The confirmation the person who reset it sees, in plain words. */
 export function resetOutcomeMessage(o: ResetOutcome): string {
   const parts = [`Two-step verification was reset for ${o.name}.`];
@@ -65,4 +76,5 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   "mfa.move_failed": "Wrong password or code while moving to a new phone",
   "mfa.moved": "Moved to a new phone",
   "mfa.reset": "Two-step verification reset (lost phone)",
+  "mfa.changed_outside": "Two-step verification changed outside Taviron",
 };

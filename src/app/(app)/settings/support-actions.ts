@@ -57,7 +57,8 @@ export async function approveSupportRequest(formData: FormData): Promise<ActionR
     // claimed, so a mistyped code leaves it waiting. The database checks the fresh password and code again.
     const listed = await supabase.rpc("support_change_requests");
     const kind = ((listed.data ?? []) as Array<{ id: string; kind: string }>).find((r) => r.id === id)?.kind;
-    if (kind && REAUTH_KINDS.has(kind)) {
+    if (listed.error || !kind) return fail("Request not found.");
+    if (REAUTH_KINDS.has(kind)) {
       const denied = await reauthRefusal(await myAuthEmail(), String(formData.get("password") ?? ""), String(formData.get("code") ?? ""));
       if (denied) return denied;
     }

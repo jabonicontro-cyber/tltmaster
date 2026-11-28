@@ -60,6 +60,10 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // the move functions act on the caller's own factors only; mfa_reset_refusal is internal (who may be reset).
   "private.mfa_reset_refusal", "public.mfa_reset_member_check", "public.mfa_reset_member_begin", "public.platform_mfa_reset_targets",
   "public.platform_mfa_reset_begin", "public.mfa_reset_finish", "public.mfa_move_begin", "public.mfa_move_finish", "public.mfa_move_complete",
+  // Factor guard and outside-change report (security review 2026-11-28): the caller's own factors only
+  // (mfa_remove_permit, mfa_factor_change_ack); mfa_service_* are service role only; the rest internal or the trigger.
+  "private.mfa_factor_change_covered", "private.mfa_factor_delete_guard", "private.mfa_verified_ids", "private.mfa_known_sync",
+  "public.mfa_remove_permit", "public.mfa_service_permit", "public.mfa_service_sync", "public.mfa_factor_change_ack",
   // Driver QR sign-in and passkeys (20261120017000, DS1): issue/status/cancel need users.manage in the caller's company
   // (require_company) and refuse demos and support visits; the driver is looked up with company_id = v_company and the
   // target must pass account_issue_allowed and signin_qr_refusal (this company's active driver username sign-in only);

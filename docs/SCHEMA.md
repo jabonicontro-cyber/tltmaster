@@ -964,6 +964,13 @@ Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger fir
   `membership`); move `public.mfa_move_begin(factor)`, `public.mfa_move_finish(factor)` (old factor ids, nothing
   removed), `public.mfa_move_complete(factor)` (`mfa.moved`). `public.mfa_record_event` accepts `mfa.move_failed`
   (counted in `mfa_attempts`).
+- `private.mfa_remove_permits` (`user_id`, `expires_at`, 2 minutes) and `private.mfa_known_factors` (`user_id`,
+  `factor_ids` sorted, `updated_at`), RLS on, no grants. Trigger `taviron_mfa_factor_guard` (before delete on
+  `auth.mfa_factors`, where the database allows it) refuses removing a verified factor outside a covered flow.
+  `public.mfa_policy` (latest definition) adds `factors_changed` and `factors_unrecorded`;
+  `public.mfa_factor_change_ack()` reports a change once; `public.mfa_remove_permit()`; service role
+  `public.mfa_service_permit(user)` and `public.mfa_service_sync(user)`. `mfa_move_begin` requires the password check
+  after this session started (`auth.sessions.created_at` of the token's `session_id`) and the second proof at or after it.
 
 ## Planned tables (later phases)
 

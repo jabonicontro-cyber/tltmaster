@@ -108,6 +108,18 @@ regenerated) remove a lost authenticator so a new one can be set up; a password 
 - **Demos:** the owner sees the button; only demo-only sign-ins can be reset (the database refuses a login that also
   belongs to a real company), and nothing is emailed. A demo owner without their own authenticator is told to set one up
   first.
+- **Factors changed outside Taviron (security review 2026-11-28):** someone holding a verified session could use
+  Supabase Auth's own API to add an authenticator and remove the person's. (a) A trigger on `auth.mfa_factors`
+  (`private.mfa_factor_delete_guard`) refuses removing a verified factor unless a flow covers it: a started reset, an
+  open move whose new factor is verified, a recovery code used in the last 5 minutes, a 2-minute permit
+  (`public.mfa_remove_permit`, taken by Turn Off after the password in this session; `public.mfa_service_permit` for
+  the service role: operators' scripts and the local test setup), or the account being deleted. It is created inside
+  an `insufficient_privilege` handler: **whether hosted Supabase allows a trigger on `auth.mfa_factors` is not
+  verified**; where it does not, the migration still applies and only (b) protects. (b) Taviron records the verified
+  factors its flows leave (`private.mfa_known_factors`); `mfa_policy` (already called on every page) reports
+  `factors_changed` when they differ and no flow covers it, and only then the app calls `public.mfa_factor_change_ack`:
+  a `mfa.changed_outside` security event, a critical in-app notice and an email where app email is configured (never
+  from a demo).
 - **Not verified:** that the hosted database lets the function delete `auth.sessions` rows; where it may not, the reset
   still completes and says the person stays signed in on open devices until that sign-in expires.
 

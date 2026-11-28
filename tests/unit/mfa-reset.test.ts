@@ -1,6 +1,6 @@
 // Two-step reset (MFA2): the identity note rule, the email text and the outcome message in plain words.
 import { describe, expect, it } from "vitest";
-import { identityNoteError, isSixDigitCode, resetEmail, resetOutcomeMessage, SECURITY_EVENT_LABELS } from "@/lib/mfa-reset";
+import { factorChangeEmail, identityNoteError, isSixDigitCode, resetEmail, resetOutcomeMessage, SECURITY_EVENT_LABELS } from "@/lib/mfa-reset";
 import { REAUTH_KINDS } from "@/lib/support-requests";
 
 describe("two-step reset helpers", () => {
@@ -36,8 +36,15 @@ describe("two-step reset helpers", () => {
     expect(demo).toContain("within an hour");
   });
 
+  it("the outside-change email says what happened and what to do, without dashes", () => {
+    const m = factorChangeEmail({ personName: "Dana", loginUrl: "https://app.example/profile" });
+    expect(m.paragraphs.join(" ")).toMatch(/not done from Taviron's own screens/);
+    expect(m.paragraphs.join(" ")).toMatch(/change your password now/);
+    for (const p of m.paragraphs) expect(p).not.toMatch(/—/);
+  });
+
   it("labels the new security events", () => {
-    for (const e of ["mfa.moved", "mfa.move_failed", "mfa.move_started", "mfa.reset"]) expect(SECURITY_EVENT_LABELS[e]).toBeTruthy();
+    for (const e of ["mfa.moved", "mfa.move_failed", "mfa.move_started", "mfa.reset", "mfa.changed_outside"]) expect(SECURITY_EVENT_LABELS[e]).toBeTruthy();
   });
 
   it("approving a reset request needs the password and code again", () => {

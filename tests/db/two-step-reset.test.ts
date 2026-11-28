@@ -141,6 +141,23 @@ describe("two-step reset by an owner", () => {
     });
   });
 
+  it("refused too when access elsewhere is turned off, or the sign-in is another company's customer portal login", async () => {
+    await withSession(async (s) => {
+      const c = await company(s);
+      const other = await company(s);
+      const inactiveElsewhere = await s.createUser("dispatcher", { companyId: c.id });
+      const portalElsewhere = await s.createUser("office", { companyId: c.id });
+      await s.asAdmin();
+      await s.query("insert into public.company_memberships (company_id, user_id, role, active) values ($1, $2, 'office', false)", [other.id, inactiveElsewhere]);
+      const customer = (await s.query<{ id: string }>("insert into public.customers (company_id, name) values ($1, 'Portal Customer (test)') returning id", [other.id])).rows[0].id;
+      await s.query("insert into public.portal_accounts (company_id, customer_id, email, user_id, status) values ($1, $2, $3, $4, 'active')", [other.id, customer, `portal-${randomUUID().slice(0, 6)}@test.example`, portalElsewhere]);
+      await freshReauth(s, c.owner);
+      await s.as(c.owner);
+      expect((await pgError(begin(s, inactiveElsewhere))).message).toMatch(/another company/);
+      expect((await pgError(begin(s, portalElsewhere))).message).toMatch(/another company/);
+    });
+  });
+
   it("a dispatcher cannot reset anyone, even with a fresh password and code", async () => {
     await withSession(async (s) => {
       const c = await company(s);
@@ -246,63 +263,178 @@ describe("two-step reset by Taviron", () => {
   });
 });
 
+/** A session of `user` that started a while ago (auth.sessions), as the token's session_id names it. */
+async function sessionFor(s: Session, user: string, startedSecondsAgo = 60) {
+  await s.asAdmin();
+  const sid = randomUUID();
+  await s.query("insert into auth.sessions (id, user_id, created_at, updated_at, aal) values ($1, $2, now() - make_interval(secs => $3), now(), 'aal2')", [sid, user, startedSecondsAgo]);
+  return sid;
+}
+
+async function claimsAs(s: Session, user: string, claims: Record<string, unknown>) {
+  await s.as(user);
+  await s.client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: user, role: "authenticated", aal: "aal2", ...claims })]);
+}
+
+const amr = (secondsAgo: number) => [{ method: "totp", timestamp: Math.floor(Date.now() / 1000) - secondsAgo }];
+
 describe("moving to a new phone", () => {
   it("needs a fresh proof, keeps the old phone until the new one is verified, and is recorded", async () => {
     await withSession(async (s) => {
       const c = await company(s);
       const old = await factorFor(s, c.driver);
       const fresh = await factorFor(s, c.driver, "unverified");
-      const amr = (seconds: number) => [{ method: "totp", timestamp: Math.floor(Date.now() / 1000) - seconds }];
-      const asDriver = async (claims: Record<string, unknown> = {}) => {
-        await s.as(c.driver);
-        await s.client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: c.driver, role: "authenticated", aal: "aal2", ...claims })]);
-      };
+      const sid = await sessionFor(s, c.driver);
+      const asDriver = (claims: Record<string, unknown> = {}) => claimsAs(s, c.driver, { session_id: sid, ...claims });
       // No fresh password.
-      await asDriver({ amr: amr(5) });
+      await asDriver({ amr: amr(0) });
       expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
       await s.asAdmin();
       await s.query("update auth.users set last_sign_in_at = now() where id = $1", [c.driver]);
-      // A fresh password but an old code.
+      // A fresh password but a code from before it.
       await asDriver({ amr: amr(900) });
       expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
-      // Someone else's factor, or a verified one, cannot be the new phone.
-      await asDriver({ amr: amr(5) });
+      // A verified factor cannot be the new phone.
+      await asDriver({ amr: amr(0) });
       expect((await pgError(s.query("select public.mfa_move_begin($1)", [old]))).code).toBe("P0001");
       await s.query("select public.mfa_move_begin($1)", [fresh]);
       // Not verified yet: nothing to remove, the move cannot finish.
       expect((await pgError(s.query("select public.mfa_move_finish($1)", [fresh]))).message).toMatch(/not verified/);
       await s.asAdmin();
       await s.query("update auth.mfa_factors set status = 'verified' where id = $1", [fresh]);
-      await asDriver({ amr: amr(5) });
+      await asDriver({ amr: amr(0) });
       expect((await s.query<{ ids: string[] }>("select public.mfa_move_finish($1) ids", [fresh])).rows[0].ids).toEqual([old]);
       // While the old phone is still set up, the move is not complete.
       expect((await pgError(s.query("select public.mfa_move_complete($1)", [fresh]))).message).toMatch(/still set up/);
       await s.asAdmin();
       await s.query("delete from auth.mfa_factors where id = $1", [old]);
-      await asDriver({ amr: amr(5) });
+      await asDriver({ amr: amr(0) });
       await s.query("select public.mfa_move_complete($1)", [fresh]);
       const events = await readAsAdmin<{ event: string }>(s, c.driver, "select event from private.security_events where user_id = $1", [c.driver]);
       expect(events.rows.map((e) => e.event)).toEqual(expect.arrayContaining(["mfa.move_started", "mfa.moved"]));
-      // A used recovery code is the other way to prove it; a wrong attempt counts towards the limit.
+      // The move recorded the new phone as known: nothing is reported as changed outside Taviron.
+      await asDriver({ amr: amr(0) });
+      expect((await s.query<{ p: { factors_changed: boolean } }>("select public.mfa_policy() p")).rows[0].p.factors_changed).toBe(false);
+      // A wrong attempt counts towards the limit.
       await s.query("select public.mfa_record_event('mfa.move_failed')");
       const fails = await readAsAdmin(s, c.driver, "select 1 from private.mfa_attempts where user_id = $1 and not ok", [c.driver]);
       expect(fails.rowCount).toBe(1);
     });
   });
 
-  it("a recently used recovery code is a proof too; another person's move cannot be finished", async () => {
+  it("the proof is tied to this session: a session started after the password, or no session, is refused", async () => {
     await withSession(async (s) => {
       const c = await company(s);
       await factorFor(s, c.driver);
       const fresh = await factorFor(s, c.driver, "unverified");
       await s.asAdmin();
+      await s.query("update auth.users set last_sign_in_at = now() - interval '30 seconds' where id = $1", [c.driver]);
+      // This session started after the password was entered: that password check was not for this session.
+      const later = await sessionFor(s, c.driver, 10);
+      await claimsAs(s, c.driver, { session_id: later, amr: amr(0) });
+      expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
+      // No session in the token.
+      await claimsAs(s, c.driver, { amr: amr(0) });
+      expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
+      // The right session, but the code came before the password.
+      const earlier = await sessionFor(s, c.driver, 120);
+      await claimsAs(s, c.driver, { session_id: earlier, amr: amr(90) });
+      expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
+      await claimsAs(s, c.driver, { session_id: earlier, amr: amr(0) });
+      await s.query("select public.mfa_move_begin($1)", [fresh]);
+    });
+  });
+
+  it("a recovery code used after the password is a proof too; another person's move cannot be finished", async () => {
+    await withSession(async (s) => {
+      const c = await company(s);
+      await factorFor(s, c.driver);
+      const fresh = await factorFor(s, c.driver, "unverified");
+      const sid = await sessionFor(s, c.driver);
+      await s.asAdmin();
       await s.query("update auth.users set last_sign_in_at = now() where id = $1", [c.driver]);
+      // Used before the password: not a proof for this move.
+      await s.query("insert into private.mfa_recovery_codes (user_id, code_hash, used_at) values ($1, 'old', now() - interval '1 minute')", [c.driver]);
+      await claimsAs(s, c.driver, { session_id: sid });
+      expect((await pgError(s.query("select public.mfa_move_begin($1)", [fresh]))).code).toBe("42501");
+      await s.asAdmin();
       await s.query("insert into private.mfa_recovery_codes (user_id, code_hash, used_at) values ($1, 'used', now())", [c.driver]);
-      await s.as(c.driver);
+      await claimsAs(s, c.driver, { session_id: sid });
       await s.query("select public.mfa_move_begin($1)", [fresh]);
       await s.as(c.owner);
       expect((await pgError(s.query("select public.mfa_move_finish($1)", [fresh]))).code).toBe("P0001");
       expect((await pgError(s.query("select public.mfa_move_complete($1)", [fresh]))).code).toBe("P0001");
+    });
+  });
+});
+
+describe("factors changed outside Taviron", () => {
+  it("removing a verified factor is refused unless a flow covers it", async () => {
+    await withSession(async (s) => {
+      const c = await company(s);
+      const f = await factorFor(s, c.driver);
+      const unverified = await factorFor(s, c.driver, "unverified");
+      await s.asAdmin();
+      // As Supabase Auth would on a direct API call from a stolen session (no reset, move, recovery code or permit).
+      expect((await pgError(s.query("delete from auth.mfa_factors where id = $1", [f]))).code).toBe("42501");
+      // An unfinished (unverified) setup can always be removed.
+      await s.query("delete from auth.mfa_factors where id = $1", [unverified]);
+      // A recovery code used just now (the lost-phone flow) covers it.
+      await s.query("insert into private.mfa_recovery_codes (user_id, code_hash, used_at) values ($1, 'used', now())", [c.driver]);
+      await s.query("delete from auth.mfa_factors where id = $1", [f]);
+
+      // Turning it off from My profile: a permit, only after the password in this session and while nothing requires it.
+      const d = await s.createUser("dispatcher", { companyId: c.id });
+      const h = await factorFor(s, d);
+      const dsid = await sessionFor(s, d);
+      await claimsAs(s, d, { session_id: dsid });
+      expect((await pgError(s.query("select public.mfa_remove_permit()"))).message).toMatch(/password again/);
+      await s.asAdmin();
+      expect((await pgError(s.query("delete from auth.mfa_factors where id = $1", [h]))).code).toBe("42501");
+      await s.query("update auth.users set last_sign_in_at = now() where id = $1", [d]);
+      await claimsAs(s, d, { session_id: dsid });
+      await s.query("select public.mfa_remove_permit()");
+      await s.asAdmin();
+      await s.query("delete from auth.mfa_factors where id = $1", [h]);
+
+      // The owner has money access in a real company, so two-step is required there: no permit.
+      await factorFor(s, c.owner);
+      const osid = await sessionFor(s, c.owner);
+      await s.query("update auth.users set last_sign_in_at = now() where id = $1", [c.owner]);
+      await claimsAs(s, c.owner, { session_id: osid });
+      expect((await pgError(s.query("select public.mfa_remove_permit()"))).message).toMatch(/required/);
+      // Only the service role (operators' scripts, local test setup) grants a permit for someone else.
+      expect((await pgError(s.query("select public.mfa_service_permit($1)", [c.driver]))).code).toBe("42501");
+      // Deleting the whole account removes its factors.
+      await s.asAdmin();
+      await s.query("delete from auth.users where id = $1", [c.owner]);
+    });
+  });
+
+  it("a change no flow recorded is reported once: security event and an in-app notice", async () => {
+    await withSession(async (s) => {
+      const c = await company(s);
+      await factorFor(s, c.driver);
+      await s.as(c.driver);
+      const policy = async () => (await s.query<{ p: { factors_changed: boolean; factors_unrecorded: boolean } }>("select public.mfa_policy() p")).rows[0].p;
+      // First sight: recorded silently.
+      expect(await policy()).toMatchObject({ factors_changed: false, factors_unrecorded: true });
+      expect((await s.query<{ r: { changed: boolean } }>("select public.mfa_factor_change_ack() r")).rows[0].r.changed).toBe(false);
+      expect(await policy()).toMatchObject({ factors_changed: false, factors_unrecorded: false });
+      // Someone adds their own authenticator through Supabase Auth directly.
+      await factorFor(s, c.driver);
+      await s.as(c.driver);
+      expect((await policy()).factors_changed).toBe(true);
+      const r = (await s.query<{ r: { changed: boolean; email: string; demo: boolean } }>("select public.mfa_factor_change_ack() r")).rows[0].r;
+      expect(r).toMatchObject({ changed: true, demo: false });
+      expect(r.email).toMatch(/@test\.example$/);
+      // Reported once.
+      expect((await policy()).factors_changed).toBe(false);
+      expect((await s.query<{ r: { changed: boolean } }>("select public.mfa_factor_change_ack() r")).rows[0].r.changed).toBe(false);
+      const events = await readAsAdmin(s, c.driver, "select 1 from private.security_events where user_id = $1 and event = 'mfa.changed_outside'", [c.driver]);
+      expect(events.rowCount).toBe(1);
+      const notice = await readAsAdmin<{ critical: boolean }>(s, c.driver, "select critical from public.comm_notifications where user_id = $1 and title like 'Your two-step verification was changed outside Taviron%'", [c.driver]);
+      expect(notice.rows).toEqual([{ critical: true }]);
     });
   });
 });

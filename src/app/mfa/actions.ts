@@ -166,6 +166,9 @@ export async function removeAuthenticator(formData: FormData): Promise<ActionRes
   if (state.required) return fail(state.reason ?? "Two-step verification is required for your account.");
   if (state.aal !== "aal2") return fail("Verify with your authenticator app first.");
   if (!(await confirmPassword(email, String(formData.get("password") ?? "")))) return fail("The password is not correct.", { password: "Not correct." });
+  // The database allows removing a verified factor only with a short permit for it (20261120025900).
+  const permit = await supabase.rpc("mfa_remove_permit");
+  if (permit.error && !["PGRST202", "42883"].includes(permit.error.code ?? "")) return fail(permit.error.code === "42501" ? permit.error.message : "Could not remove the authenticator. Try again.");
   const { data: list } = await supabase.auth.mfa.listFactors();
   for (const f of list?.all ?? []) {
     const { error } = await supabase.auth.mfa.unenroll({ factorId: f.id });
