@@ -17,6 +17,7 @@ export const KIND_MODULE: Record<ExceptionKind, ModuleKey | null> = {
   equipment_out_of_service: null,
   delay_report: null,
   equipment_report: null,
+  pit_not_ticketed: "tickets",
 };
 
 export const kindShown = (kind: ExceptionKind, off: readonly string[]): boolean => {

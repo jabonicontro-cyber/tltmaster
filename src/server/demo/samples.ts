@@ -210,6 +210,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Stops (MK2): one of today's assigned orders makes two deliveries from its pickup, with appointment windows and
   // reference numbers, so the order page, the board and the driver's card show stops. Once per demo.
   note("order stops", await orderStopSamples(db, today));
+  // Pit tickets (PT1, 20261120025500): after the ticket samples and the order pickups (a match by number needs the
+  // ticket's order to load at that pit or have no pickup), a fictional pit report at the demo's main pickup with
+  // matches, a difference, a suggestion, loads hauled but not ticketed and one "not ours". Once per demo.
+  note("pit tickets", await rpcCount(db, "demo_pit_ticket_samples"));
   // Freight (MK3): a demo set to haul general freight (Settings → What you haul) gets shipper-to-receiver stops on a
   // few of today's and tomorrow's orders, so it demonstrates a freight carrier. Aggregate demos are unchanged.
   note("freight stops", await freightStopSamples(db, today));

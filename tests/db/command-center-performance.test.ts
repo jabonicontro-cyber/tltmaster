@@ -16,6 +16,8 @@ function scans(plan: PlanNode, out: Record<string, number> = {}) {
 const ALL_KINDS = [
   "missing_ticket", "unassigned_load", "ticket_review", "billing_blocked", "equipment_out_of_service",
   "assignment_problem", "delay_report", "equipment_report", "urgent_order", "order_unscheduled",
+  // PT1 (20261120025510): hauled but not ticketed, one item per pit.
+  "pit_not_ticketed",
 ];
 
 describe("Command Center queue performance structure", () => {

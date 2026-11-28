@@ -11,6 +11,8 @@ import { DescriptionList } from "@/components/ui/description-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { MistakeReports } from "@/components/tickets/mistake-reports";
 import { mistakesForTicket } from "@/server/data/ticket-mistakes";
+import { PitRowItem } from "@/components/tickets/pit-rows";
+import { pitDifferences } from "@/server/data/pit-tickets";
 import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatDate, formatDateTime } from "@/lib/dates";
@@ -75,7 +77,12 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
     ? { label: DONE_LABELS[sp.done as keyof typeof DONE_LABELS], id: sp.doneId, number: sp.doneNo, flagged: sp.done === "flagged" }
     : null;
   const { ticket: t, revisions, events, units, people, photos, names } = detail;
-  const [{ timezone }, mistakes] = await Promise.all([businessToday(), mistakesForTicket(t.ticket_number)]);
+  const [{ timezone }, mistakes, pitDiffs] = await Promise.all([
+    businessToday(),
+    mistakesForTicket(t.ticket_number),
+    // The pit's own ticket says another quantity (PT1): a review reason for reviewers, the pit's figure first.
+    can(access, "tickets.review") && t.status !== "voided" && t.status !== "superseded" ? pitDifferences(t.ticket_number) : Promise.resolve([]),
+  ]);
   // Where the driver's phone was when the ticket was sent (B98); missing update or none recorded: nothing shown.
   const located = (await (await createClient()).from("ticket_locations").select("latitude, longitude, accuracy_m, recorded_at").in("ticket_id", revisions.map((r) => r.id)).limit(1).maybeSingle()).data as { latitude: number; longitude: number; accuracy_m: number | null; recorded_at: string } | null;
   // B84: reading the photo with AI is offered to reviewers of live tickets that have a photo; the gate decides if it runs.
@@ -144,7 +151,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
               orderId={t.order_id}
               status={t.status}
               permissions={{ edit: can(access, "tickets.edit"), review: can(access, "tickets.review") }}
-              caution={reasons.length > 0 && t.status !== "accepted"}
+              caution={(reasons.length > 0 || pitDiffs.length > 0) && t.status !== "accepted"}
               queue={queue ? { nextHref: queue.nextId && queue.nextId !== t.id ? queueHref(queue.nextId) : null, doneHref: returnTo ?? "/tickets?view=check" } : null}
             />
           ) : undefined
@@ -162,6 +169,14 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         ticketLinks={false}
         correctHref={can(access, "tickets.edit") && live && current ? `/tickets/${current.id}/correct` : null}
       />
+      {pitDiffs.length > 0 && (
+        <Card className="mb-5">
+          <CardHeader title="The pit's ticket says something different" description="From the pit's ticket report. Check the scale ticket: correct this ticket if it is wrong, or keep its figure with a note. Nothing changes by itself." />
+          <ul className="divide-y divide-line" aria-label="Pit ticket differences" data-testid="pit-differences">
+            {pitDiffs.map((r) => <PitRowItem key={r.id} row={r} timeZone={timezone} canEdit={can(access, "tickets.edit")} showPrice={false} />)}
+          </ul>
+        </Card>
+      )}
       <div className="mb-5 space-y-3">
         {sp.saved === "submitted" && (
           <p role="status" className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">

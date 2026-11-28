@@ -222,6 +222,14 @@ describe.skipIf(!available)("demo feature samples", () => {
     // Mistake on my ticket (TM1, 20261120024720): one open report on a demo driver's ticket, in the office's review.
     const mistakes = await q<{ n: string }>("select count(*) n from public.ticket_mistake_reports where company_id = $1 and status = 'open'", [w.company]);
     expect(Number(mistakes.rows[0].n)).toBe(1);
+    // Pit tickets (PT1, 20261120025500): one sample pit file at the demo's main pickup with every case the Pit tickets
+    // page shows: matches by number, a difference for ticket review, a suggestion, hauled but not ticketed, not ours.
+    const pit = await q<{ state: string; n: string }>("select state, count(*) n from private.pit_ticket_states($1, null, null, null, null) group by state", [w.company]);
+    const pitStates = Object.fromEntries(pit.rows.map((r) => [r.state, Number(r.n)]));
+    expect(pitStates).toMatchObject({ difference: 1, suggested: 1, not_ours: 1 });
+    expect(pitStates.matched).toBeGreaterThanOrEqual(1);
+    expect(pitStates.not_ticketed).toBeGreaterThanOrEqual(1);
+    expect((await q<{ n: string }>("select count(*) n from public.pit_ticket_uploads where company_id = $1 and is_sample", [w.company])).rows[0].n).toBe("1");
     // PO on acceptance (BL1): a sent quote without a PO for a customer marked PO required, when the demo has one.
     const poCustomers = Number((await q<{ n: string }>("select count(*) n from public.customers where company_id = $1 and po_required and active", [w.company])).rows[0].n);
     const poQuotes = await q<{ customer_po: string; status: string }>(
@@ -901,5 +909,10 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect((await as(w.realOwner).rpc("demo_ticket_photo_begin", { p_ticket: realTicket, p_mime: "image/jpeg", p_size: 100, p_sha256: "a".repeat(64) })).error?.code).toBe("42501");
     expect((await as(w.realOwner).rpc("demo_ticket_photo_attach", { p_attachment: randomUUID() })).error?.code).toBe("42501");
     expect(await photoCount()).toBe(photosBefore);
+    // Pit ticket samples (PT1): refused for a real company, which gets no pit file.
+    const pits = async () => Number((await q<{ n: string }>("select count(*) n from public.pit_ticket_uploads where company_id = $1", [TOP_LINE])).rows[0].n);
+    const pitsBefore = await pits();
+    expect((await as(w.realOwner).rpc("demo_pit_ticket_samples")).error?.code).toBe("42501");
+    expect(await pits()).toBe(pitsBefore);
   }, 60_000);
 });

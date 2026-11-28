@@ -273,6 +273,23 @@ test("every demo mode opens its pages and each feature shows sample data", async
       await visit(page, "/command-center");
       if (role === "owner") await expect(page.getByRole("listitem", { name: "Open orders below your markup after a cost increase" }), "owner cost-increase item").toBeVisible();
       else await expect(page.getByText("Open orders below your markup after a cost increase"), `${role} no cost item`).toHaveCount(0);
+      // Pit tickets (PT1, samples.ts demo_pit_ticket_samples): the modes that review tickets (Owner, Office) see the sample
+      // pit file in every list; the other modes have no page (no ticket review). Before the database update the page
+      // says it is not available yet (DEMO_TENANTS §2).
+      if (role === "owner" || role === "office") {
+        await visit(page, "/tickets/pit");
+        if (!(await page.getByText("Not available yet").isVisible())) {
+          for (const state of ["difference", "not_ticketed", "suggested", "matched", "not_ours"]) {
+            await visit(page, `/tickets/pit?state=${state}`);
+            await expect(page.locator(`[data-testid="pit-row"][data-state="${state}"]`).first(), `${role} pit tickets ${state}`).toBeVisible();
+          }
+          await visit(page, "/tickets?view=check");
+          await expect(page.getByTestId("pit-differences"), `${role} pit difference in ticket review`).toContainText("Pit says");
+        }
+      } else {
+        await visit(page, "/tickets/pit");
+        await expect(page.getByTestId("pit-row"), `${role} has no pit tickets`).toHaveCount(0);
+      }
       // Money owed (Command Center, billing permission): the demo's issued sample invoices (one 45 days past due,
       // samples.ts demo_invoice_samples) show as owed and overdue; roles without billing never see the tile.
       await visit(page, "/command-center");
