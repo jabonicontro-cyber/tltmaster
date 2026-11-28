@@ -137,13 +137,13 @@ export interface OrderOption {
   label: string;
 }
 
-/** Recent orders to copy each week (not canceled, newest first), for the standing job form. */
+/** Recent orders to copy each week (not a draft or canceled, newest first), for the standing job form; one with a price to be checked is refused when saved. */
 export async function standingOrderOptions(): Promise<OrderOption[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("order_list")
     .select("id, order_number, customer_name, project_name, site_label, site_line1, material_summary")
-    .neq("status", "canceled")
+    .not("status", "in", "(draft,canceled)")
     .order("created_at", { ascending: false })
     .limit(150);
   if (error) return [];

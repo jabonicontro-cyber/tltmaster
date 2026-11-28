@@ -618,7 +618,10 @@ export const PRICE_CHECK_PROJECT = "Rush job phoned in, price to check (sample)"
  * before 20261120016100 is installed.
  */
 async function priceCheckSample(db: Db, today: string, notes: string[]): Promise<number> {
-  const probe = await db.from("orders").select("id").not("price_check_requested_at", "is", null).limit(1);
+  // Orders copied by Repeat or prepared from a standing job (RO1, 20261120025100) carry their own checks and do not count;
+  // before that update the column is missing and every flagged order counts, as before.
+  const notCopied = await db.from("orders").select("id").not("price_check_requested_at", "is", null).is("repeated_from_order_id", null).limit(1);
+  const probe = notCopied.error ? await db.from("orders").select("id").not("price_check_requested_at", "is", null).limit(1) : notCopied;
   if (probe.error || (probe.data ?? []).length) return 0;
   const done = await db.from("orders").select("id, status").eq("project_name", PRICE_CHECK_PROJECT).limit(1);
   if (done.error) return 0;
@@ -697,12 +700,13 @@ async function standingJobSample(db: Db, today: string): Promise<number> {
   if (!(probe.data ?? []).length) {
     const holds = await db.rpc("customer_credit_holds", { p_customers: null });
     const held = new Set(((holds.error ? [] : holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
-    type Src = { id: string; customer_id: string; project_name: string; site_label: string; site_line1: string; customers: { po_required: boolean } | null; order_lines: Array<{ calc_method: string; unit_rate_cents: number | null }> };
+    type Src = { id: string; customer_id: string; project_name: string; site_label: string; site_line1: string; price_check_requested_at: string | null; price_checked_at: string | null; customers: { po_required: boolean } | null; order_lines: Array<{ calc_method: string; unit_rate_cents: number | null }> };
     const orders = ((await db.from("orders")
-      .select("id, customer_id, project_name, site_label, site_line1, customers(po_required), order_lines(calc_method, unit_rate_cents)")
+      .select("id, customer_id, project_name, site_label, site_line1, price_check_requested_at, price_checked_at, customers(po_required), order_lines(calc_method, unit_rate_cents)")
       .in("status", ["confirmed", "scheduled", "dispatched", "in_progress", "completed"])
       .neq("site_line1", "").order("order_number").limit(60)).data ?? []) as unknown as Src[];
-    const src = orders.find((o) => o.customers && !o.customers.po_required && !held.has(o.customer_id)
+    // A settled order only (the database refuses any other): no price still to be checked.
+    const src = orders.find((o) => o.customers && !o.customers.po_required && !held.has(o.customer_id) && !(o.price_check_requested_at && !o.price_checked_at)
       && ![PRICE_CHECK_PROJECT, OWN_DRAFT_PROJECT].includes(o.project_name)
       && o.order_lines.some((l) => l.calc_method === "per_unit" && Number(l.unit_rate_cents) > 0));
     if (!src) return 0;

@@ -40,16 +40,26 @@
 --     price list is accepted without pricing.override when it is exactly the rate of a line on the order it was repeated
 --     from (private.order_rates_copied). Patched from the installed definition; the anchor must appear exactly once.
 --   * private.order_price_check_after_save: replaced (it only has this job). As before for typed prices; in addition a
---     line whose copied rate differs from today's price list (price_source 'override', copied from the source order),
---     and a copied discount saved by someone without pricing.override, is marked as a price to check, for everyone, so
+--     copied line whose rate differs from today's price list or has no price-list rate (price_source 'override' or
+--     'manual', copied from the source order), and a copied discount saved by someone without pricing.override, is
+--     marked as a price to check, for everyone, so
 --     the order shows "Price to be checked" and is not handed off or invoiced until someone with pricing.edit,
 --     pricing.override or billing.manage confirms it (public.order_confirm_price, unchanged).
+--
+--   * public.demo_price_check_sample: drafts copied by Repeat or prepared from a standing job (which carry their own
+--     checks) no longer count as the demo's price-check sample (one line, patched from the installed definition).
 --
 -- Security notes (financial data): no permission is widened for reading money; totals stay SEC7 (20261120024700).
 -- The one relaxation, decision (2), lets someone who may create orders keep an earlier order's own rate without
 -- pricing.override; that rate is always flagged and billing refuses the order until a person with pricing or billing
 -- rights confirms it. The copy source is set only inside public.repeat_order / prepare_standing_jobs (a transaction-
--- local setting, as the tlt.* settings of earlier updates) or read from the order's own repeated_from_order_id.
+-- local setting, as the tlt.* settings of earlier updates) or read from the order's own repeated_from_order_id, and
+-- counts only while the order has the source's customer and the source is neither a draft nor canceled.
+-- Security review 2026-11-28 (RO1): a source must be settled (private.repeat_source_problem: never a draft, a canceled
+-- order or one with a price still to be checked; a pattern whose order stopped being settled is not prepared and says
+-- why); copied prices without a price-list rate are flagged as well, for everyone; someone who sets prices saving a
+-- repeated order never clears a pending check; truck-hours billing is copied, and a standing job's way of running
+-- chosen, only with orders.edit; the dispatch base is the source's; the credit hold is the source's current customer's.
 --
 -- Additive (columns with defaults or nullable, one table, functions, one patched line). Works with the code before it
 -- (which ignores the new columns and functions) and after it.
@@ -153,19 +163,41 @@ grant select (repeated_from_order_id, standing_job_id, standing_job_date) on pub
 -- -----------------------------------------------------------------------------
 -- 4. Copied rates
 -- -----------------------------------------------------------------------------
+-- Why an order cannot be the source of a repeat or a standing job (NULL: it can). Only an order that went ahead, with
+-- its prices settled: never a draft (its prices may still change), a canceled order, or one with a price still to be
+-- checked (security review RO1, 2026-11-28: an unconfirmed typed price must never be carried into new orders).
+create or replace function private.repeat_source_problem(p_order public.orders)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select case
+    when p_order.status = 'draft' then format('Order %s is a draft. Confirm this order (and its prices) before repeating it.', p_order.order_number)
+    when p_order.status = 'canceled' then format('Order %s is canceled. Repeat an order that went ahead.', p_order.order_number)
+    when p_order.price_check_requested_at is not null and p_order.price_checked_at is null
+      then format('Order %s has a price to be checked. Confirm this order (and its prices) before repeating it.', p_order.order_number)
+  end;
+$$;
+revoke all on function private.repeat_source_problem(public.orders) from public, anon, authenticated;
+
 -- The order an order's rates were copied from: its repeated_from_order_id, or, while public.repeat_order /
--- prepare_standing_jobs saves a new draft, the transaction-local tlt.repeat_source (an order of the same company).
--- Called from definer functions only (not granted to anyone).
+-- prepare_standing_jobs saves a new draft, the transaction-local tlt.repeat_source. Only an order of the same company
+-- and the same customer, that is neither a draft nor canceled: a draft moved to another customer, or a source that is
+-- not settled, never lends its rates. Called from definer functions only (not granted to anyone).
 create or replace function private.order_copy_source(p_order uuid)
 returns uuid
 language sql
 stable
 set search_path = ''
 as $$
-  select coalesce(
-    (select o.repeated_from_order_id from public.orders o where o.id = p_order),
-    (select s.id from public.orders s join public.orders o on o.id = p_order and o.company_id = s.company_id
-      where s.id = nullif(current_setting('tlt.repeat_source', true), '')::uuid));
+  select s.id
+    from public.orders o
+    join public.orders s on s.company_id = o.company_id
+                        and s.id = coalesce(o.repeated_from_order_id, nullif(current_setting('tlt.repeat_source', true), '')::uuid)
+   where o.id = p_order
+     and s.customer_id = o.customer_id
+     and s.status not in ('draft', 'canceled');
 $$;
 revoke all on function private.order_copy_source(uuid) from public, anon, authenticated;
 
@@ -253,9 +285,11 @@ begin
      where order_id = v_order.id and company_id = v_order.company_id and price_source = 'manual';
   end if;
   if v_source is not null then
+    -- A copied rate off today's price list, a copied price without any price-list rate (it was typed on the earlier
+    -- order), and a copied discount for people without pricing.override: all are checked again before billing.
     update public.order_lines l set price_entered_by = auth.uid()
      where l.order_id = v_order.id and l.company_id = v_order.company_id
-       and (l.price_source = 'override' or (l.kind = 'discount' and not private.has_permission('pricing.override')))
+       and (l.price_source in ('override', 'manual') or (l.kind = 'discount' and not private.has_permission('pricing.override')))
        and private.order_line_copied(l, v_source);
     select s.order_number into v_from from public.orders s where s.id = v_source;
   end if;
@@ -263,12 +297,20 @@ begin
   v_fp := private.order_price_fingerprint(v_order.id, v_order.company_id);
   select jsonb_agg(jsonb_build_object('line_no', l.line_no, 'description', l.description, 'unit_code', l.unit_code,
                                       'unit_rate_cents', l.unit_rate_cents, 'percent_bp', l.percent_bp,
-                                      'copied', l.price_source <> 'manual') order by l.line_no)
+                                      'copied', v_source is not null and private.order_line_copied(l, v_source)) order by l.line_no)
     into v_lines
     from public.order_lines l
    where l.order_id = v_order.id and l.company_id = v_order.company_id and l.price_entered_by is not null;
 
+  -- Someone who sets prices saving a repeated order only adds checks: a check already pending (a typed price of
+  -- someone else's that this save re-entered without the mark) is never cleared or replaced here.
+  if v_pricer and v_order.price_check_requested_at is not null and v_order.price_checked_at is null then
+    return;
+  end if;
   if v_fp is null then
+    if v_pricer then
+      return; -- as before for people who set prices: their own save never clears a check
+    end if;
     if v_order.price_check_requested_at is not null then
       update public.orders set price_check_requested_at = null, price_check_requested_by = null, price_check_fingerprint = null,
                                price_checked_at = null, price_checked_by = null, price_check_note = ''
@@ -352,6 +394,9 @@ begin
   if not found or not private.order_base_ok(v_src) then
     raise exception 'Order not found.' using errcode = 'P0002';
   end if;
+  if private.repeat_source_problem(v_src) is not null then
+    raise exception '%', private.repeat_source_problem(v_src) using errcode = '22023';
+  end if;
   select coalesce(s.default_tax_rate_bp, 0) into v_tax from public.company_settings s where s.company_id = v_company;
   select coalesce(jsonb_agg(jsonb_build_object(
            'kind', l.kind, 'calc_method', l.calc_method, 'material_id', l.material_id, 'charge_item_id', l.charge_item_id,
@@ -393,7 +438,11 @@ begin
     standing_job_id   = p_standing,
     standing_job_date = case when p_standing is not null then p_date end,
     job_type          = v_type,
-    truck_billing     = case when v_type = 'truck_day' and v_src.job_type = 'truck_day' then v_src.truck_billing else 'tickets' end,
+    -- Billing by truck-hours is set by someone who can change orders (set_order_job_type): copied only for them.
+    truck_billing     = case when v_type = 'truck_day' and v_src.job_type = 'truck_day' and private.has_permission('orders.edit')
+                             then v_src.truck_billing else 'tickets' end,
+    -- The same dispatch base as the order copied (order_base_ok above: one the person may use).
+    base_id           = v_src.base_id,
     scheduling_notes  = private.clean_text(coalesce(p_plan, ''), 2000, 'Scheduling notes')
   where id = (v_r ->> 'order_id')::uuid and company_id = v_company
   returning * into v_new;
@@ -505,6 +554,16 @@ begin
   select * into v_src from public.orders where id = nullif(p_payload ->> 'source_order_id', '')::uuid and company_id = v_company;
   if not found or not private.order_base_ok(v_src) then
     raise exception 'Choose the order to copy each week.' using errcode = '22023';
+  end if;
+  if private.repeat_source_problem(v_src) is not null then
+    raise exception '%', private.repeat_source_problem(v_src) using errcode = '22023';
+  end if;
+  -- How a job runs is set by someone who can change orders (set_order_job_type): without orders.edit a standing job
+  -- runs as its order does (or as the pattern already did).
+  if not private.has_permission('orders.edit') and v_type is distinct from v_src.job_type
+     and v_type is distinct from (select j.job_type from public.standing_jobs j where j.id = v_id and j.company_id = v_company) then
+    raise exception 'Order % runs as %. Someone who can change orders decides whether it runs another way.', v_src.order_number,
+      case v_src.job_type when 'truck_day' then 'trucks for the day' else 'a set number of loads' end using errcode = '42501';
   end if;
   if not exists (select 1 from public.order_lines l where l.order_id = v_src.id and l.company_id = v_company) then
     raise exception 'Order % has no lines to copy.', v_src.order_number using errcode = '22023';
@@ -651,6 +710,7 @@ declare
   v_count    integer;
   v_problem  text;
   v_customer text;
+  v_src      public.orders%rowtype;
 begin
   if not (private.has_permission('orders.create') or private.has_permission('orders.edit')) then
     raise exception 'Only someone who can create orders prepares standing jobs.' using errcode = '42501';
@@ -676,8 +736,15 @@ begin
     if not exists (select 1 from private.standing_job_days(v_job, v_week, v_today)) then
       continue;
     end if;
-    if exists (select 1 from private.credit_holds(v_company, array[v_job.customer_id])) then
-      select c.name into v_customer from public.customers c where c.id = v_job.customer_id and c.company_id = v_company;
+    -- The order copied, as it is now: it must still be a settled order (not a draft, not canceled, no price to be
+    -- checked), and the credit hold is checked for its current customer.
+    select * into v_src from public.orders o where o.id = v_job.source_order_id and o.company_id = v_company;
+    if not found then
+      v_problem := 'Not prepared: the order it copies cannot be found. Choose another order for this standing job.';
+    elsif private.repeat_source_problem(v_src) is not null then
+      v_problem := 'Not prepared: ' || private.repeat_source_problem(v_src);
+    elsif exists (select 1 from private.credit_holds(v_company, array[v_src.customer_id])) then
+      select c.name into v_customer from public.customers c where c.id = v_src.customer_id and c.company_id = v_company;
       v_problem := format('Not prepared: %s is on credit hold. Someone who can change orders decides whether to go ahead (a new order, or Repeat this order).', coalesce(v_customer, 'the customer'));
     else
       for v_date in select d from private.standing_job_days(v_job, v_week, v_today) d loop
@@ -709,6 +776,25 @@ end;
 $$;
 revoke all on function public.prepare_standing_jobs() from public, anon;
 grant execute on function public.prepare_standing_jobs() to authenticated;
+
+-- The demo's "Price to be checked" sample (20261120016100) is added once per demo, while no order has a check. Drafts
+-- copied by Repeat or prepared from a standing job carry their own checks now and do not count (one line, patched from
+-- the installed definition; the anchor must appear exactly once).
+do $$
+declare
+  v_def text := pg_get_functiondef('public.demo_price_check_sample(uuid)'::regprocedure);
+  v_old text := 'where company_id = v_demo and price_check_requested_at is not null) then';
+  v_new text := 'where company_id = v_demo and price_check_requested_at is not null and repeated_from_order_id is null) then';
+begin
+  if position(v_new in v_def) > 0 then
+    return; -- already patched (re-run)
+  end if;
+  if (length(v_def) - length(replace(v_def, v_old, ''))) / length(v_old) <> 1 then
+    raise exception 'public.demo_price_check_sample is not the version this migration expects (its line was not found exactly once).';
+  end if;
+  execute replace(v_def, v_old, v_new);
+end;
+$$;
 
 -- -----------------------------------------------------------------------------
 -- 8. Installed as expected

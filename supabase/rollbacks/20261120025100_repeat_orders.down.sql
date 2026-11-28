@@ -15,7 +15,32 @@ declare
   v_old text := '  if v_needs_override and not private.has_permission(''pricing.override'') then';
 begin
   if position(v_new in v_def) = 0 then
-    return; -- not patched (already rolled back)
+    -- Not patched (already rolled back). If the helper is still called some other way, removing it below would break
+    -- every order save: stop instead.
+    if position('private.order_rates_copied(' in v_def) > 0 then
+      raise exception 'public.save_order_draft calls private.order_rates_copied in a form this rollback does not know; nothing was rolled back.';
+    end if;
+    return;
+  end if;
+  execute replace(v_def, v_new, v_old);
+  if position('private.order_rates_copied(' in pg_get_functiondef('public.save_order_draft(jsonb)'::regprocedure)) > 0 then
+    raise exception 'public.save_order_draft still calls private.order_rates_copied; nothing was rolled back.';
+  end if;
+end;
+$$;
+
+-- demo_price_check_sample: the line from 20261120016100 again (before the column it reads goes).
+do $$
+declare
+  v_def text := pg_get_functiondef('public.demo_price_check_sample(uuid)'::regprocedure);
+  v_new text := 'where company_id = v_demo and price_check_requested_at is not null and repeated_from_order_id is null) then';
+  v_old text := 'where company_id = v_demo and price_check_requested_at is not null) then';
+begin
+  if position(v_new in v_def) = 0 then
+    if position('repeated_from_order_id' in v_def) > 0 then
+      raise exception 'public.demo_price_check_sample reads repeated_from_order_id in a form this rollback does not know; nothing was rolled back.';
+    end if;
+    return;
   end if;
   execute replace(v_def, v_new, v_old);
 end;
@@ -88,6 +113,7 @@ drop function if exists private.standing_week(uuid);
 drop function if exists private.standing_job_plan(public.standing_jobs);
 drop function if exists private.repeat_order_core(uuid, date, uuid, text, text);
 drop function if exists private.order_base_ok(public.orders);
+drop function if exists private.repeat_source_problem(public.orders);
 drop function if exists private.require_order_repeat(uuid);
 drop function if exists private.order_rates_copied(uuid);
 drop function if exists private.order_line_copied(public.order_lines, uuid);

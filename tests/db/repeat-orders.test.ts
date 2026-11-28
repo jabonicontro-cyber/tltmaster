@@ -46,10 +46,17 @@ async function sourceOrder(s: Session, ids: Ids, owner: string, opts: { gravelCe
   await s.query("select public.update_order_schedule($1, null, $2::jsonb)", [o.order_id, JSON.stringify({ scheduled_start: d, scheduling_notes: "Old schedule note" })]);
   await s.query("select public.set_order_status($1, 'scheduled', '')", [o.order_id]);
   await s.query("select public.save_order_load($1::jsonb)", [JSON.stringify({ order_id: o.order_id, load_date: d, start_time: "07:00", end_time: "09:00" })]);
-  return o;
+  // A dispatch base on the source, so a repeat is seen to keep it (people here are not limited to bases).
+  await s.asAdmin();
+  // The company's existing base when it has one (a plan may allow only one), else a new one.
+  const base = (await s.query<{ id: string }>("select id from public.dispatch_bases where company_id = $1 and active order by is_default desc, created_at limit 1", [TOP_LINE])).rows[0]?.id
+    ?? (await s.query<{ id: string }>("insert into public.dispatch_bases (company_id, code, name) values ($1, $2, 'Repeat yard (test)') returning id", [TOP_LINE, `RP${o.order_id.slice(0, 6)}`])).rows[0].id;
+  await s.query("update public.orders set base_id = $1 where id = $2", [base, o.order_id]);
+  await s.as(owner);
+  return { ...o, base_id: base };
 }
 
-const ORDER_COLS = "status::text, customer_id, contact_id, contact_name, contact_email, contact_phone, site_id, site_label, site_line1, site_line2, site_city, site_state, site_postal_code, project_name, customer_po, job_instructions, internal_notes, terms, tax_rate_bp, job_type, truck_billing, order_date::text, requested_date::text, scheduled_start, scheduling_notes, repeated_from_order_id, standing_job_id, standing_job_date::text, subtotal_cents, total_cents, price_check_requested_by, price_checked_at, created_by";
+const ORDER_COLS = "status::text, base_id, customer_id, contact_id, contact_name, contact_email, contact_phone, site_id, site_label, site_line1, site_line2, site_city, site_state, site_postal_code, project_name, customer_po, job_instructions, internal_notes, terms, tax_rate_bp, job_type, truck_billing, order_date::text, requested_date::text, scheduled_start, scheduling_notes, repeated_from_order_id, standing_job_id, standing_job_date::text, subtotal_cents, total_cents, price_check_requested_by, price_checked_at, created_by";
 const orderOf = async (s: Session, id: string, back: string | null) => (await readAsAdmin<Record<string, unknown>>(s, back, `select ${ORDER_COLS} from public.orders where id = $1`, [id])).rows[0];
 const linesOf = async (s: Session, id: string, back: string | null) =>
   (await readAsAdmin<Record<string, unknown>>(s, back, "select line_no, kind::text, material_id, charge_item_id, description, unit_code, quantity::text, unit_rate_cents::int, price_source::text, taxable, price_entered_by from public.order_lines where order_id = $1 order by line_no", [id])).rows;
@@ -72,10 +79,12 @@ describe("Repeat this order", () => {
       const from = await orderOf(s, src.order_id, dispatcher);
       const o = await orderOf(s, made[0].order_id, dispatcher);
       // Copied: customer, contact, site/address, project, instructions, terms, job type.
-      for (const k of ["customer_id", "contact_id", "contact_name", "contact_email", "contact_phone", "site_id", "site_label", "site_line1", "site_line2", "site_city", "site_state", "site_postal_code", "project_name", "job_instructions", "terms", "job_type", "truck_billing"]) {
+      for (const k of ["customer_id", "contact_id", "contact_name", "contact_email", "contact_phone", "site_id", "site_label", "site_line1", "site_line2", "site_city", "site_state", "site_postal_code", "project_name", "job_instructions", "terms", "job_type", "base_id"]) {
         expect(o[k], k).toEqual(from[k]);
       }
       expect(o.job_type).toBe("truck_day");
+      expect(o.base_id).toBe(src.base_id);
+      expect([from.truck_billing, o.truck_billing]).toEqual(["hours", "tickets"]); // truck-hours billing only with orders.edit
       // Never copied: the PO, internal notes, the status, the schedule; tax follows the company default (0 %).
       expect(o).toMatchObject({ status: "draft", customer_po: "", internal_notes: "", scheduled_start: null, scheduling_notes: "", tax_rate_bp: 0,
         order_date: t, requested_date: d1, repeated_from_order_id: src.order_id, standing_job_id: null, created_by: dispatcher });
@@ -181,12 +190,16 @@ describe("Standing jobs", () => {
       await s.query("update public.standing_jobs set paused = true where company_id = $1", [TOP_LINE]); // other runs' patterns (rolled back)
       const owner = await s.createUser("owner");
       const dispatcher = await s.createUser("dispatcher");
+      const office = await s.createUser("office");
       const src = await sourceOrder(s, ids, owner);
       const t = await today(s);
       const job = { name: "Weekly gravel (test)", source_order_id: src.order_id, weekdays: [1, 3, 5], job_type: "loads", loads_per_day: 3, start_times: ["07:00"], start_date: t };
       await s.as(await s.createUser("mechanic"));
       expect((await pgError(saveJob(s, job))).code).toBe("42501");
       await s.as(dispatcher);
+      // Without orders.edit a standing job runs as its order does (trucks for the day here); the office chooses another way.
+      expect((await pgError(saveJob(s, job))).code).toBe("42501");
+      await s.as(office);
       expect((await pgError(saveJob(s, { ...job, name: " " }))).message).toMatch(/Give the standing job a name/);
       expect((await pgError(saveJob(s, { ...job, weekdays: [] }))).message).toBe("Choose the days of the week it runs.");
       expect((await pgError(saveJob(s, { ...job, weekdays: [8] }))).message).toBe("Choose the days of the week it runs.");
@@ -342,7 +355,7 @@ describe("Standing jobs", () => {
       await s.asAdmin();
       await s.query("update public.company_settings set standing_jobs_weekday = $2 where company_id = $1", [TOP_LINE, isoWeekday(t)]);
       await s.as(dispatcher);
-      const job = await saveJob(s, { name: "Mon and Fri (test)", source_order_id: src.order_id, weekdays: [1, 5], job_type: "loads", loads_per_day: 4, start_date: t });
+      const job = await saveJob(s, { name: "Mon and Fri (test)", source_order_id: src.order_id, weekdays: [1, 5], job_type: "truck_day", start_times: ["07:00"], start_date: t });
       expect((await prepare(s)).prepared).toBe(2);
       const toConfirm = "select o.order_number, o.standing_job_date::text d from public.orders o where o.status = 'draft' and o.standing_job_id = $1 order by 2";
       for (const who of [dispatcher, await s.createUser("office")]) {
@@ -356,6 +369,160 @@ describe("Standing jobs", () => {
       expect((await s.query(toConfirm, [job.id])).rowCount).toBe(1);
       await s.as(await s.createUser("mechanic"));
       expect((await s.query(toConfirm, [job.id])).rowCount).toBe(0);
+    });
+  });
+});
+
+// Security review of RO1 (2026-11-28): an unconfirmed typed price must never reach new orders unflagged; copied rates
+// count only for the same customer and a settled source; truck-hours billing and a standing job's way of running need
+// orders.edit; the dispatch base is the source's; the credit hold is the source's current customer's.
+describe("security review fixes", () => {
+  /** A dispatcher's own draft with a typed $999.99 on a line without any price-list rate (flagged "Price to be checked"). */
+  async function typedDraft(s: Session, ids: Ids, dispatcher: string) {
+    await s.as(dispatcher);
+    return save(s, {
+      customer_id: ids.customerId, site_line1: "9 Typed Price Road",
+      lines: [
+        { kind: "material", calc_method: "per_unit", material_id: ids.gravelId, description: "Gravel #53", unit_code: "ton", quantity: "20", unit_rate_cents: 1000, taxable: true },
+        { kind: "hauling", calc_method: "per_unit", description: "Special haul (typed)", unit_code: "ton", quantity: "20", unit_rate_cents: 99999, taxable: false },
+      ],
+    });
+  }
+  const pending = async (s: Session, id: string, back: string) =>
+    (await readAsAdmin<{ p: boolean; by: string | null }>(s, back, "select price_check_requested_at is not null and price_checked_at is null p, price_check_requested_by by from public.orders where id = $1", [id])).rows[0];
+  const pauseOthers = async (s: Session) => {
+    await s.asAdmin();
+    await s.query("update public.standing_jobs set paused = true where company_id = $1", [TOP_LINE]); // other runs' patterns (rolled back)
+  };
+
+  it("HIGH: a dispatcher's unconfirmed typed price is never a source; once confirmed, its copies are checked again, even for the office", async () => {
+    await withSession(async (s) => {
+      const ids = await sampleIds(s);
+      await pauseOthers(s);
+      const dispatcher = await s.createUser("dispatcher");
+      const office = await s.createUser("office");
+      const t = await today(s);
+      const x = await typedDraft(s, ids, dispatcher);
+      expect((await pending(s, x.order_id, dispatcher)).p).toBe(true);
+      const job = { name: "Typed price (test)", source_order_id: x.order_id, weekdays: [1, 2, 3, 4, 5, 6, 7], job_type: "loads", loads_per_day: 2, start_date: t };
+      // The exact path of the finding: the dispatcher's own draft as the source of a standing job, prepared by the office.
+      await s.as(dispatcher);
+      expect((await pgError(saveJob(s, job))).message).toBe(`Order ${x.order_number} is a draft. Confirm this order (and its prices) before repeating it.`);
+      await s.as(office);
+      expect((await pgError(repeat(s, x.order_id, [addDays(t, 2)]))).message).toMatch(/is a draft\. Confirm this order \(and its prices\)/);
+      // Confirmed, but the typed price still to be checked: still refused, for everyone.
+      await s.as(dispatcher);
+      await s.query("select public.set_order_status($1, 'confirmed', '')", [x.order_id]);
+      expect((await pgError(saveJob(s, job))).message).toBe(`Order ${x.order_number} has a price to be checked. Confirm this order (and its prices) before repeating it.`);
+      await s.as(office);
+      expect((await pgError(repeat(s, x.order_id, [addDays(t, 2)]))).message).toMatch(/has a price to be checked/);
+      expect((await pgError(saveJob(s, job))).message).toMatch(/has a price to be checked/);
+      expect((await prepare(s)).prepared).toBe(0);
+      // The office confirms the price: now it may be repeated, and the copied typed price is checked again on every copy,
+      // also when the office (who sets prices) makes it.
+      expect((await s.query<{ r: { confirmed: boolean } }>("select public.order_confirm_price($1, 'Agreed') r", [x.order_id])).rows[0].r.confirmed).toBe(true);
+      const [copy] = await repeat(s, x.order_id, [addDays(t, 2)]);
+      expect(copy.price_check).toBe(true);
+      expect(await pending(s, copy.order_id, office)).toEqual({ p: true, by: office });
+      expect((await linesOf(s, copy.order_id, office)).map((l) => [l.unit_rate_cents, l.price_source, l.price_entered_by])).toEqual([[1000, "standard", null], [99999, "manual", office]]);
+      // A standing job from it, prepared by the office (the path of the finding): every draft carries the check.
+      await s.as(dispatcher);
+      const sj = await saveJob(s, job);
+      await s.as(office);
+      expect((await prepare(s)).prepared).toBeGreaterThan(0);
+      const drafts = (await readAsAdmin<{ p: boolean }>(s, office, "select price_check_requested_at is not null and price_checked_at is null p from public.orders where standing_job_id = $1", [sj.id])).rows;
+      expect(drafts.length).toBeGreaterThan(0);
+      expect(drafts.every((d) => d.p)).toBe(true);
+      // The source stops being settled (canceled): a pattern on it is not prepared and says why.
+      await s.asAdmin();
+      await s.query("update public.orders set status = 'canceled' where id = $1", [x.order_id]);
+      const fresh = (await s.query<{ id: string }>("insert into public.standing_jobs (company_id, name, source_order_id, customer_id, weekdays, loads_per_day, start_date) values ($1, 'Fresh (test)', $2, $3, '{1,2,3,4,5,6,7}', 1, $4) returning id", [TOP_LINE, x.order_id, ids.customerId, t])).rows[0].id;
+      await s.as(office);
+      expect((await prepare(s)).prepared).toBe(0);
+      expect((await readAsAdmin<{ last_problem: string }>(s, office, "select last_problem from public.standing_jobs where id = $1", [fresh])).rows[0].last_problem)
+        .toBe(`Not prepared: Order ${x.order_number} is canceled. Repeat an order that went ahead.`);
+    });
+  });
+
+  it("someone who sets prices saving a repeated order never clears a pending check", async () => {
+    await withSession(async (s) => {
+      const ids = await sampleIds(s);
+      const owner = await s.createUser("owner");
+      const dispatcher = await s.createUser("dispatcher");
+      const office = await s.createUser("office");
+      const src = await sourceOrder(s, ids, owner);
+      const t = await today(s);
+      await s.as(dispatcher);
+      const [o] = await repeat(s, src.order_id, [addDays(t, 2)]);
+      expect((await pending(s, o.order_id, dispatcher)).p).toBe(true);
+      // The office (orders.edit, pricing.edit) saves it with the list rate: the dispatcher's pending check stays.
+      await s.as(office);
+      await save(s, { order_id: o.order_id, customer_id: ids.customerId, site_line1: "12 Repeat Road", lines: [
+        { kind: "material", calc_method: "per_unit", material_id: ids.gravelId, description: "Gravel #53 (repeat)", unit_code: "ton", quantity: "40", unit_rate_cents: 1000, taxable: true },
+      ] });
+      expect(await pending(s, o.order_id, office)).toEqual({ p: true, by: dispatcher });
+    });
+  });
+
+  it("copied rates count only for the source's customer: after a customer change the old rate needs pricing.override", async () => {
+    await withSession(async (s) => {
+      const ids = await sampleIds(s);
+      const owner = await s.createUser("owner");
+      const dispatcher = await s.createUser("dispatcher");
+      const src = await sourceOrder(s, ids, owner);
+      const t = await today(s);
+      await s.as(dispatcher);
+      const [o] = await repeat(s, src.order_id, [addDays(t, 2)]);
+      const line = { kind: "material", calc_method: "per_unit", material_id: ids.gravelId, description: "Gravel #53 (repeat)", unit_code: "ton", quantity: "40", unit_rate_cents: 1234, taxable: true };
+      // Same customer: the copied rate is kept. Another customer: refused as any rate off the list.
+      await save(s, { order_id: o.order_id, customer_id: ids.customerId, site_line1: "12 Repeat Road", lines: [line] });
+      expect((await pgError(save(s, { order_id: o.order_id, customer_id: ids.contractCustomerId, site_line1: "12 Repeat Road", lines: [line] }))).message)
+        .toMatch(/do not have permission to override pricing/);
+    });
+  });
+
+  it("truck-hours billing is copied and a standing job's way of running is chosen only with orders.edit", async () => {
+    await withSession(async (s) => {
+      const ids = await sampleIds(s);
+      await pauseOthers(s);
+      const owner = await s.createUser("owner");
+      const dispatcher = await s.createUser("dispatcher");
+      const office = await s.createUser("office");
+      const src = await sourceOrder(s, ids, owner); // trucks for the day, billed by truck-hours
+      const t = await today(s);
+      await s.as(office);
+      const [byOffice] = await repeat(s, src.order_id, [addDays(t, 3)]);
+      expect((await orderOf(s, byOffice.order_id, office)).truck_billing).toBe("hours");
+      await s.as(dispatcher);
+      const [byDispatcher] = await repeat(s, src.order_id, [addDays(t, 3)]);
+      expect((await orderOf(s, byDispatcher.order_id, dispatcher)).truck_billing).toBe("tickets");
+      const job = { name: "Runs as loads (test)", source_order_id: src.order_id, weekdays: [1], job_type: "loads", loads_per_day: 2, start_date: t };
+      const refused = await pgError(saveJob(s, job));
+      expect(refused.code).toBe("42501");
+      expect(refused.message).toMatch(/runs as trucks for the day\. Someone who can change orders decides/);
+      await saveJob(s, { ...job, job_type: "truck_day", loads_per_day: null, start_times: ["06:00"] }); // as its order does
+      await s.as(office);
+      await saveJob(s, job); // the office decides
+    });
+  });
+
+  it("the credit hold is checked for the source order's current customer", async () => {
+    await withSession(async (s) => {
+      const ids = await sampleIds(s);
+      await pauseOthers(s);
+      const owner = await s.createUser("owner");
+      const office = await s.createUser("office");
+      const src = await sourceOrder(s, ids, owner);
+      const t = await today(s);
+      // A pattern whose own customer copy is stale (another customer); the hold is on the order's customer.
+      await s.asAdmin();
+      const stale = (await s.query<{ id: string }>("insert into public.standing_jobs (company_id, name, source_order_id, customer_id, weekdays, job_type, start_times, start_date) values ($1, 'Stale customer (test)', $2, $3, '{1,2,3,4,5,6,7}', 'truck_day', '{06:00}', $4) returning id", [TOP_LINE, src.order_id, ids.contractCustomerId, t])).rows[0].id;
+      await s.as(owner);
+      await s.query("select public.set_customer_credit_hold($1, true, 'Two invoices 60 days late')", [ids.customerId]);
+      await s.as(office);
+      expect((await prepare(s)).prepared).toBe(0);
+      expect((await readAsAdmin<{ last_problem: string }>(s, office, "select last_problem from public.standing_jobs where id = $1", [stale])).rows[0].last_problem)
+        .toMatch(/^Not prepared: Prairie View Landscaping is on credit hold/);
     });
   });
 });

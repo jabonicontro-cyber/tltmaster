@@ -65,7 +65,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
   const [{ timezone, today }, dispatch, origin] = await Promise.all([businessToday(), getOrderDispatch(id), getOrderOrigin(id)]);
   // Repeat this order / Make this a standing job (RO1): for people who can start orders, once the update is installed.
-  const canRepeat = origin.installed && canCreateOrders(access) && lines.length > 0;
+  // Only a settled order is repeated (security review RO1): never a draft, a canceled order or one with a price to be checked.
+  const canRepeat = origin.installed && canCreateOrders(access) && lines.length > 0 && order.status !== "draft" && order.status !== "canceled" && !priceCheckPending(order);
   const [loadTickets, readiness, urgency] = await Promise.all([
     liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
     can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
@@ -195,7 +196,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               typedAt: formatDateTime(order.price_check_requested_at!, timezone),
               lines: typedPriceLines(lines),
               correctable: correctableLines(lines),
-              copiedFrom: lines.some((l) => l.price_entered_by && l.price_source !== "manual") ? origin.repeatedFrom?.order_number ?? "an earlier order" : null,
+              copiedFrom: origin.repeatedFrom ? origin.repeatedFrom.order_number : lines.some((l) => l.price_entered_by && l.price_source === "override") ? "an earlier order" : null,
             }}
             canConfirm={canConfirmPrices(access)}
             canCorrect={can(access, "billing.manage")}
