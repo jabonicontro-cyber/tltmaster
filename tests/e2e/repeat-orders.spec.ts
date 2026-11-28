@@ -103,6 +103,14 @@ test("standing job: set up from an order, next week's drafts prepared, confirmed
   const after = await asUser(USERS.office.email, async (q) =>
     (await q("select o.status::text from public.orders o where o.id = any($1::uuid[]) order by o.standing_job_date", [drafts.slice(0, 2).map((d) => d.id)])).rows.map((r) => r.status));
   expect(after).toEqual(drafts.length > 1 ? ["confirmed", "canceled"] : ["confirmed"]);
+
+  // Leave the shared test company as it was: the confirmed order is canceled (it would wait in Needs scheduling for
+  // other specs) and the pattern is paused, so later runs prepare nothing from it.
+  await asUser(USERS.office.email, async (q) => {
+    await q("select public.set_order_status($1, 'canceled', 'e2e cleanup')", [drafts[0].id]);
+    const j = (await q("select id, edit_seq, name, source_order_id, weekdays, job_type, loads_per_day, start_times::text[] st, start_date::text sd from public.standing_jobs where name = $1", [`Weekly stone ${tag}`])).rows[0];
+    await q("select public.save_standing_job($1::jsonb)", [JSON.stringify({ id: j.id, expected_edit_seq: j.edit_seq, name: j.name, source_order_id: j.source_order_id, weekdays: j.weekdays, job_type: j.job_type, loads_per_day: j.loads_per_day, start_times: j.st.map((t: string) => t.slice(0, 5)), start_date: j.sd, paused: true })]);
+  });
 });
 
 test("dispatcher repeats and sets up standing jobs like orders; a mechanic cannot open them", async ({ page, browser }) => {

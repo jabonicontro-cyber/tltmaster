@@ -26,7 +26,9 @@ export default async function NewStandingJobPage({ searchParams }: { searchParam
     const o = data as { id: string; order_number: string; customer_name: string | null; project_name: string | null; site_label: string | null; site_line1: string | null; material_summary: string | null; requested_date: string | null; scheduled_start: string | null } | null;
     if (o) {
       fixed = { id: o.id, label: [o.order_number, o.customer_name, o.project_name || o.site_label || o.site_line1, o.material_summary].filter(Boolean).join(" · ") };
-      name = `${o.customer_name ?? "Weekly"}${o.project_name || o.site_label ? `, ${o.project_name || o.site_label}` : ""}`.slice(0, 120);
+      // The job's own name when it has one ("Feed and seed to Sugarbush"), else the customer and site (first-day walk:
+      // "customer, project" repeated the customer when the project already named it).
+      name = (o.project_name || [o.customer_name, o.site_label].filter(Boolean).join(", ") || "Weekly order").slice(0, 120);
       const day = o.scheduled_start ?? o.requested_date;
       if (day) weekdays = [isoWeekday(day)];
       const jt = (await supabase.from("orders").select("job_type").eq("id", o.id).maybeSingle()).data as { job_type?: string } | null;
