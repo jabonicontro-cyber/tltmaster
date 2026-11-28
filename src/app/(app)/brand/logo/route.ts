@@ -11,9 +11,12 @@ const DATA_URL = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/;
  * user's token so row-level security keeps each company to its own logo).
  * Pages link here with ?c=<company>&v=<last update>, so the browser may cache it.
  */
-export async function GET() {
+export async function GET(request: Request) {
   const access = await getAccess();
   if (!access || !access.active) return NextResponse.json({ error: "Not permitted" }, { status: 403 });
+  // A link made for another company (the person switched since): not this company's logo.
+  const c = new URL(request.url).searchParams.get("c");
+  if (c && c !== access.companyId) return NextResponse.json({ error: "No logo" }, { status: 404 });
   const supabase = await createClient();
   const { data } = await supabase.from("company_settings").select("brand_logo").maybeSingle();
   const match = DATA_URL.exec((data?.brand_logo as string | undefined) ?? "");
