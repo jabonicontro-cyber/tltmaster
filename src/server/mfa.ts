@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { mfaReason, recoveryCodesPending } from "@/lib/mfa-policy";
 import { createClient } from "@/server/supabase/server";
+import { reportFactorChange } from "@/server/mfa-watch";
 
 // Two-step verification (MFA) state for the signed-in person (20261120000900). The assurance level comes from the
 // verified session token (getClaims), never from the browser. Before the migration is installed nothing is required
@@ -22,6 +23,10 @@ export type MfaPolicy = {
   aal2: boolean;
   /** A verified authenticator exists (from auth.mfa_factors; 20261120001100 and later). */
   enrolled?: boolean;
+  /** The verified factors differ from the ones Taviron's flows recorded (20261120025900 and later). */
+  factors_changed?: boolean;
+  /** No factors recorded yet for this person (recorded silently on first sight). */
+  factors_unrecorded?: boolean;
 };
 
 export type MfaState = {
@@ -56,6 +61,8 @@ export const mfaState = cache(async (): Promise<MfaState> => {
     return { installed: true, aal, required: true, enrolled: false, reason: "Two-step verification could not be checked right now.", recoveryPending: false, policy: null };
   }
   const policy = data as MfaPolicy;
+  // Factors changed outside Taviron's flows, or none recorded yet (20261120025900): only then one more call.
+  if (policy.factors_changed || policy.factors_unrecorded) await reportFactorChange();
   // The database's factor list when available (20261120001100); the browser's session copy is not trusted for it.
   const enrolled = typeof policy.enrolled === "boolean" ? policy.enrolled : (await supabase.auth.mfa.getAuthenticatorAssuranceLevel()).data?.nextLevel === "aal2";
   // The database's own reason when it gives one (20261120018000); the same order before that.

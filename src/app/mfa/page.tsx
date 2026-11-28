@@ -35,7 +35,9 @@ export default async function MfaPage({ searchParams }: { searchParams: Promise<
   // Recovery codes: offered to everyone after setup; required (no "Later") for money access, until the person confirms
   // they saved the newest set (owner 2026-11-10; every page and action waits for it, src/server/mfa.ts).
   const codesRequired = state.policy?.money === true;
-  const needsCodes = done && state.installed && ((state.policy?.recovery_codes ?? 0) === 0 || state.recoveryPending);
+  // Reset by an owner or Taviron (MFA2): say why setup is asked again, in plain words.
+  const wasReset = !verified && (await supabase.rpc("my_security_events")).data?.[0]?.event === "mfa.reset";
+  const needsCodes = done &&state.installed && ((state.policy?.recovery_codes ?? 0) === 0 || state.recoveryPending);
 
   return (
     // Same frame as sign-in (src/app/(auth)/layout.tsx): Taviron's mark on the dark background, one card.
@@ -55,6 +57,7 @@ export default async function MfaPage({ searchParams }: { searchParams: Promise<
         </h1>
         <div className="mt-1 mb-5 space-y-2 text-sm">
           {sp.reset ? <p className="text-ink">Your lost authenticator was removed. Set up a new one now.</p> : null}
+          {wasReset && !sp.reset ? <p className="font-medium text-ink" data-testid="mfa-was-reset">Your two-step verification was reset because your phone was lost or replaced. Set up the authenticator app on your new phone now.</p> : null}
           {state.reason && !done ? <p className="font-medium text-ink">{state.reason}</p> : null}
           {!verified ? (
             // First time (owner rule "easy for anyone"): what it is and why, in plain words, before any step.

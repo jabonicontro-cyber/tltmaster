@@ -58,6 +58,16 @@ const TENANT_TABLES = [
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
+  // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
+  // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);
+  // the move functions act on the caller's own factors only; mfa_reset_refusal is internal (who may be reset).
+  "private.mfa_reset_refusal", "public.mfa_reset_member_check", "public.mfa_reset_member_begin", "public.platform_mfa_reset_targets",
+  "public.platform_mfa_reset_begin", "public.mfa_reset_finish", "public.mfa_move_begin", "public.mfa_move_finish", "public.mfa_move_complete",
+  // Factor guard and outside-change report (security review 2026-11-28): the caller's own factors only
+  // (mfa_remove_permit, mfa_factor_change_ack); mfa_service_* are service role only; the rest internal or the trigger.
+  "private.mfa_factor_change_covered", "private.mfa_factor_delete_guard", "private.mfa_verified_ids", "private.mfa_known_sync",
+  "public.mfa_remove_permit", "public.mfa_service_permit", "public.mfa_service_sync", "public.mfa_factor_change_ack",
   // Driver QR sign-in and passkeys (20261120017000, DS1): issue/status/cancel need users.manage in the caller's company
   // (require_company) and refuse demos and support visits; the driver is looked up with company_id = v_company and the
   // target must pass account_issue_allowed and signin_qr_refusal (this company's active driver username sign-in only);
@@ -548,7 +558,9 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   "public.platform_billing", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill", "public.platform_billing_set_founding",
   "public.billing_service_context", "public.billing_service_set_customer", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
   "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
-  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result", "public.billing_service_set_checkout"]; // delivery_proof_issue: service role only (L2)
+  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result", "public.billing_service_set_checkout",
+  // MFA2: the company whose owner a Taviron Admin resets (Admin level checked in each; the owner must belong to it).
+  "public.platform_mfa_reset_targets", "public.platform_mfa_reset_begin"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;

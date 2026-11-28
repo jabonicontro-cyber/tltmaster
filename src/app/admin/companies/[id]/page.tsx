@@ -14,6 +14,7 @@ import { OwnerInviteCard, type OwnerInviteState } from "@/components/admin/owner
 import { BillingCard } from "@/components/admin/billing-card";
 import type { BillingState } from "@/lib/payments/rules";
 import { notConfiguredReason, stripeConfig } from "@/server/payments/config";
+import { OwnerTwoStepResetCard, type OwnerTwoStepTarget } from "@/components/admin/owner-two-step-reset-card";
 import type { Lifecycle, PlanVersion } from "@/lib/platform/lifecycle";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { activityText } from "@/lib/platform/launchpad";
@@ -111,6 +112,9 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
   const bi = c.is_demo ? null : await supabase.rpc("platform_billing", { p_company: id });
   const billing = bi && !bi.error ? (bi.data as BillingState) : null;
   const stripe = stripeConfig();
+  // Owners' two-step reset (MFA2, 20261120025900): Admin level only; not shown before that update.
+  const tr = await supabase.rpc("platform_mfa_reset_targets", { p_company: id });
+  const twoStepOwners = tr.error ? null : (tr.data as OwnerTwoStepTarget[]);
   // Health, usage and the customer timeline (PC1, 20261120020300 and 20261120020400): counts and history only.
   const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? sp.before : undefined;
   const [health, usage, timeline] = await Promise.all([companyHealth(id), companyUsage(id), companyTimeline(id, before)]);
@@ -184,6 +188,10 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
         <Panel className="mt-5" id="owner" aria-label="Owner">
           <OwnerInviteCard companyId={c.id} companyName={c.name} state={ownerInvites} />
         </Panel>
+      ) : null}
+
+      {twoStepOwners ? (
+        <Panel className="mt-5" id="two-step"><OwnerTwoStepResetCard companyId={c.id} owners={twoStepOwners} /></Panel>
       ) : null}
 
       {!c.is_demo && (lifecycleMissing ? (

@@ -49,6 +49,7 @@ describe("every requestable action asks first during a visit", () => {
     "src/app/(app)/customer-portal/actions.ts": ["portal.invite", "portal.revoke"],
     "src/app/(app)/fleet/drivers/phone-sign-in-actions.ts": ["signin.passkeys_remove"],
     "src/app/(app)/settings/accountant-actions.ts": ["accountant.invite", "accountant.change"],
+    "src/app/(app)/employees/two-step-actions.ts": ["signin.mfa_reset"],
   };
   it("has a hook, a description and a runner for each kind", () => {
     const spec = readFileSync("src/server/support/request.ts", "utf8");

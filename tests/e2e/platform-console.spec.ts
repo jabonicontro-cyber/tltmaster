@@ -35,6 +35,8 @@ async function ensureSupportStaff(): Promise<string> {
   await db.connect();
   try { await db.query("update private.platform_admins set level = 'support' where user_id = $1", [id]); } finally { await db.end(); }
   const { data: old } = await admin.auth.admin.mfa.listFactors({ userId: id });
+  // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+  await admin.rpc("mfa_service_permit", { p_user: id });
   for (const f of old?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: id });
   const user = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error: sErr } = await user.auth.signInWithPassword({ email: SUPPORT.email, password: PASSWORD });

@@ -166,6 +166,9 @@ export async function removeAuthenticator(formData: FormData): Promise<ActionRes
   if (state.required) return fail(state.reason ?? "Two-step verification is required for your account.");
   if (state.aal !== "aal2") return fail("Verify with your authenticator app first.");
   if (!(await confirmPassword(email, String(formData.get("password") ?? "")))) return fail("The password is not correct.", { password: "Not correct." });
+  // The database allows removing a verified factor only with a short permit for it (20261120025900).
+  const permit = await supabase.rpc("mfa_remove_permit");
+  if (permit.error && !["PGRST202", "42883"].includes(permit.error.code ?? "")) return fail(permit.error.code === "42501" ? permit.error.message : "Could not remove the authenticator. Try again.");
   const { data: list } = await supabase.auth.mfa.listFactors();
   for (const f of list?.all ?? []) {
     const { error } = await supabase.auth.mfa.unenroll({ factorId: f.id });
@@ -185,4 +188,80 @@ export async function setCompanyMfaPolicy(formData: FormData): Promise<ActionRes
   if (error) return fail(error.code === "42501" ? error.message : "Could not save the policy.");
   revalidatePath("/settings");
   return ok(undefined, "Saved.");
+}
+
+/**
+ * Move to a new phone, step 1 (MFA2, owner 2026-11-28): the password again and a code from the current authenticator
+ * (checked in this session) or an unused recovery code. Then a new authenticator is prepared (QR and key) and tied to
+ * this move in the database (mfa_move_begin checks the fresh proof again). The old phone keeps working until the new
+ * one is verified in step 2. Wrong attempts count towards the same limit as wrong codes.
+ */
+export async function startPhoneMove(formData: FormData): Promise<ActionResult<{ factorId: string; qr: string; secret: string }>> {
+  const { supabase, email } = await signedIn();
+  const state = await mfaState();
+  if (state.aal !== "aal2") return fail("Verify with your authenticator app first.");
+  if (await tooManyFailures()) return fail(LOCKED);
+  const method = formData.get("method") === "recovery" ? "recovery" : "code";
+  const proof = String(formData.get("proof") ?? "").replace(/\s/g, "");
+  const { data: list } = await supabase.auth.mfa.listFactors();
+  const current = (list?.totp ?? []).find((f) => f.status === "verified");
+  if (!current && method === "code") return fail("Use a recovery code: this account does not use an authenticator app.");
+  if (method === "code" && !CODE.test(proof)) return fail("Enter the 6-digit code from your current phone.", { proof: "Six digits." });
+  if (!(await confirmPassword(email, String(formData.get("password") ?? "")))) {
+    await supabase.rpc("mfa_record_event", { p_event: "mfa.move_failed" });
+    return fail("The password is not correct.", { password: "Not correct." });
+  }
+  if (method === "code" && current) {
+    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: current.id, code: proof });
+    if (error) {
+      await supabase.rpc("mfa_record_event", { p_event: "mfa.move_failed" });
+      return fail(error.status === 429 ? LOCKED : "That code did not work. Enter the newest code from your current phone.", { proof: "Not correct." });
+    }
+  } else {
+    const { data, error } = await supabase.rpc("mfa_recovery_redeem", { p_code: proof });
+    if (error) return fail(error.code === "54000" ? error.message : "Recovery codes are not available on this server yet.");
+    if (data !== true) return fail("That recovery code is not valid or was already used.", { proof: "Not valid." });
+  }
+  for (const f of list?.all ?? []) if (f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
+  const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Authenticator (new phone) ${new Date().toISOString().slice(0, 16)}` });
+  if (error || !data) return fail("Could not start the new phone setup. Try again.");
+  const begun = await supabase.rpc("mfa_move_begin", { p_factor: data.id });
+  if (begun.error) {
+    await supabase.auth.mfa.unenroll({ factorId: data.id });
+    return fail(["PGRST202", "42883"].includes(begun.error.code ?? "") ? "Moving to a new phone is not available on this server yet." : begun.error.message);
+  }
+  return ok({ factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret });
+}
+
+/**
+ * Move to a new phone, step 2: the code from the new phone. Only after it is verified are the old authenticators
+ * removed, so the account always has a verified one. Recovery codes stay valid.
+ */
+export async function finishPhoneMove(formData: FormData): Promise<ActionResult> {
+  const { supabase, userId } = await signedIn();
+  if (await tooManyFailures()) return fail(LOCKED);
+  const code = String(formData.get("code") ?? "").replace(/\s/g, "");
+  if (!CODE.test(code)) return fail("Enter the 6-digit code from the new phone.", { code: "Six digits." });
+  const factorId = String(formData.get("factorId") ?? "");
+  const { data: list } = await supabase.auth.mfa.listFactors();
+  const factor = (list?.all ?? []).find((f) => f.id === factorId && f.factor_type === "totp" && f.status === "unverified");
+  if (!factor) return fail("Start moving to a new phone again.");
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
+  if (error) {
+    await supabase.rpc("mfa_record_event", { p_event: "mfa.challenge_failed" });
+    return fail(error.status === 429 ? LOCKED : "That code did not work. Check the time on the new phone and enter the newest code.", { code: "Not correct." });
+  }
+  const old = await supabase.rpc("mfa_move_finish", { p_factor: factorId });
+  if (old.error) return fail(old.error.message);
+  for (const id of (old.data as string[] | null) ?? []) {
+    const del = adminAvailable()
+      ? await createAdminClient().auth.admin.mfa.deleteFactor({ id, userId })
+      : await supabase.auth.mfa.unenroll({ factorId: id });
+    if (del.error) return fail("The new phone works, but the old one could not be removed yet. Try again from My profile.");
+  }
+  const done = await supabase.rpc("mfa_move_complete", { p_factor: factorId });
+  if (done.error) return fail(done.error.message);
+  await supabase.auth.refreshSession();
+  revalidatePath("/profile");
+  return ok(undefined, "Your new phone is set up. The old phone no longer works. Your recovery codes still work.");
 }

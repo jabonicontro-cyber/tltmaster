@@ -10,6 +10,8 @@ import { CardHeader } from "@/components/ui/card";
 import { Field, FormError, Input } from "@/components/ui/form";
 import { useFormAction } from "@/components/ui/use-form-action";
 import { confirmRecoveryCodes, generateRecoveryCodes, removeAuthenticator } from "@/app/mfa/actions";
+import { SECURITY_EVENT_LABELS as EVENT_LABELS } from "@/lib/mfa-reset";
+import { MovePhone } from "@/components/security/move-phone";
 
 /** My profile → Security: two-step verification status, recovery codes, removal (when no policy requires it). */
 export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, installed, events, codesRequired = false }: {
@@ -23,6 +25,15 @@ export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, i
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [moved, setMoved] = useState<string | null>(null);
+  const makeCodes = async () => {
+    setBusy(true);
+    setError(null);
+    const r = await generateRecoveryCodes();
+    setBusy(false);
+    if (r.ok) { setCodes(r.data.codes); setConfirmed(false); setMoved(null); }
+    else setError(r.error);
+  };
   const remove = useFormAction(removeAuthenticator, { onSuccess: (r) => { toast.success(r.message ?? "Removed."); router.refresh(); } });
   return (
     <section aria-label="Security">
@@ -45,14 +56,7 @@ export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, i
                   <Button
                     variant="secondary"
                     loading={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      setError(null);
-                      const r = await generateRecoveryCodes();
-                      setBusy(false);
-                      if (r.ok) { setCodes(r.data.codes); setConfirmed(false); }
-                      else setError(r.error);
-                    }}
+                    onClick={makeCodes}
                   >
                     Create New Recovery Codes
                   </Button>
@@ -91,6 +95,14 @@ export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, i
                 ) : null}
               </div>
             ) : null}
+            {moved ? (
+              <div role="status" className="space-y-2 rounded-xl border border-line bg-surface p-3" data-testid="move-phone-done">
+                <p className="font-medium text-ink">{moved}</p>
+                <p className="text-muted">Your recovery codes still work. If someone else may have seen them, make new ones now.</p>
+                <Button variant="secondary" loading={busy} onClick={makeCodes}>Make New Recovery Codes</Button>
+              </div>
+            ) : null}
+            {installed && aal2 && !codes ? <MovePhone onMoved={setMoved} /> : null}
             {!required && aal2 ? (
               <form onSubmit={remove.onSubmit} className="flex flex-wrap items-end gap-2 border-t border-line pt-4">
                 <FormError message={remove.formError} />
@@ -116,14 +128,3 @@ export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, i
     </section>
   );
 }
-
-const EVENT_LABELS: Record<string, string> = {
-  "mfa.enrolled": "Authenticator set up",
-  "mfa.verified": "Verified with authenticator",
-  "mfa.removed": "Authenticator removed",
-  "mfa.challenge_failed": "Wrong code entered",
-  "mfa.recovery_generated": "Recovery codes created",
-  "mfa.recovery_used": "Recovery code used",
-  "mfa.recovery_failed": "Wrong recovery code",
-  "mfa.company_policy": "Company policy changed",
-};

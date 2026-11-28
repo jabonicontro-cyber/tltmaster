@@ -2,6 +2,9 @@ import "server-only";
 import type { ActionResult } from "@/lib/action-result";
 import type { RequestKind } from "@/server/support/request";
 import { inviteEmployee } from "@/app/(app)/employees/actions";
+import { fail } from "@/lib/action-result";
+import { getAccess } from "@/server/auth";
+import { resetMemberAfterReauth } from "@/server/mfa-reset";
 import {
   createEmployeeSignIn, deactivateEmployeeSignIn, emailEmployeeSetup, reactivateEmployeeSignIn, reissueEmployeeSignIn,
 } from "@/app/(app)/employees/account-actions";
@@ -30,6 +33,9 @@ export const REQUEST_RUNNERS: Record<RequestKind, (args: unknown[]) => Promise<A
   "signin.off": ([u]) => deactivateEmployeeSignIn(str(u)),
   "signin.on": ([u]) => reactivateEmployeeSignIn(str(u)),
   "signin.passkeys_remove": ([u]) => removeDriverPasskeys(str(u)),
+  // The approving owner entered their password and authenticator code just before (approveSupportRequest, REAUTH_KINDS);
+  // the database checks that again with the owner rule and every refusal.
+  "signin.mfa_reset": ([u]) => getAccess().then((access) => (access ? resetMemberAfterReauth(access, str(u)) : fail("Sign in again."))),
   "portal.signin_create": ([fd]) => createPortalSignIn(form(fd)),
   "portal.signin_reissue": ([u]) => reissuePortalSignIn(str(u)),
   "portal.signin_email": ([u]) => emailPortalSetup(str(u)),

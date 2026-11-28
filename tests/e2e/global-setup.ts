@@ -81,6 +81,8 @@ export default async function globalSetup() {
   const { data: platformRow } = await admin.from("profiles").select("id").eq("email", PLATFORM_USER.email).single();
   const platformId = (platformRow as { id: string }).id;
   const { data: old } = await admin.auth.admin.mfa.listFactors({ userId: platformId });
+  // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+  await admin.rpc("mfa_service_permit", { p_user: platformId });
   for (const f of old?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: platformId });
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!anon) throw new Error("E2E tests need NEXT_PUBLIC_SUPABASE_ANON_KEY.");
@@ -92,6 +94,8 @@ export default async function globalSetup() {
   const { error: vErr } = await userClient.auth.mfa.challengeAndVerify({ factorId: enrolled.id, code: totp(enrolled.totp.secret) });
   if (vErr) throw new Error(`MFA verify: ${vErr.message}`);
   writeFileSync(TOTP_FILE, enrolled.totp.secret, { mode: 0o600 });
+  // Set up on purpose: recorded as known, so it is not reported as a change made outside Taviron (20261120025900).
+  await admin.rpc("mfa_service_sync", { p_user: platformId });
 
   // Shared test users: a fresh authenticator for each one the database says must use two-step verification (money
   // access in a real company, 20261120018000, or a company rule); none for the others. Never turned off for tests.
@@ -102,6 +106,8 @@ export default async function globalSetup() {
       const { data: row } = await admin.from("profiles").select("id").eq("email", u.email).single();
       const userId = (row as { id: string }).id;
       const { data: factors } = await admin.auth.admin.mfa.listFactors({ userId });
+      // Removing a verified factor needs a permit (20261120025900 guard on auth.mfa_factors); service role only.
+      await admin.rpc("mfa_service_permit", { p_user: userId });
       for (const f of factors?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId });
       if (!(await twoStepRequired(policyDb, userId))) {
         writeUserTotpSecret(who, null);
@@ -114,6 +120,7 @@ export default async function globalSetup() {
       if (fErr || !f) throw new Error(`MFA enroll ${u.email}: ${fErr?.message}`);
       const { error: cErr } = await client.auth.mfa.challengeAndVerify({ factorId: f.id, code: totp(f.totp.secret) });
       if (cErr) throw new Error(`MFA verify ${u.email}: ${cErr.message}`);
+      await admin.rpc("mfa_service_sync", { p_user: userId });
       // Setup is finished with recovery codes created and confirmed as saved (required for money access, owner
       // 2026-11-10), from this verified session, as the person does on the page.
       const { error: gErr } = await client.rpc("mfa_recovery_generate");

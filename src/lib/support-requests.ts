@@ -76,3 +76,9 @@ export function resultFields(data: unknown): Array<{ label: string; value: strin
   const d = data as Record<string, unknown>;
   return RESULT_FIELDS.filter((f) => typeof d[f.key] === "string" && d[f.key]).map((f) => ({ label: f.label, value: String(d[f.key]), secret: f.secret }));
 }
+
+/**
+ * Kinds whose approval needs the approving owner's password and authenticator code again (MFA2): the owner enters
+ * them on the approval form, and the server checks them before the request is claimed.
+ */
+export const REAUTH_KINDS: ReadonlySet<string> = new Set(["signin.mfa_reset"]);
