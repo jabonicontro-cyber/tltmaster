@@ -359,6 +359,15 @@ set up, and demo companies only simulate sends.
 Rotating `QBO_CLIENT_SECRET` makes stored connections unreadable (the token key is derived from it): connect again
 afterwards.
 
+## 2e. Taviron billing through Stripe (owner steps, PAY1)
+
+Stripe test mode first; nothing is charged and the pages say "Billing is not set up yet" until the keys are set.
+The full owner steps (Stripe account, test keys into Vercel Preview, `scripts/stripe-setup.mjs` in test mode, the
+webhook endpoint `/api/stripe/webhook` and its secret, Smart Retries and reminder emails, the Customer Portal, the
+Stripe Tax switch, and going live only with `STRIPE_LIVE_APPROVED=yes` after the owner's approval) are in
+docs/BILLING.md §2. Migrations `20261120025700` and `20261120025710` need the owner's approval like every migration
+(§2c); their rollbacks are in `supabase/rollbacks/`.
+
 ## 3. Let yourself (and testers) in
 
 From your computer, with a `.env.staging` file containing only the staging

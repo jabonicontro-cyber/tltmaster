@@ -41,6 +41,8 @@ const ALLOWED = new Set([
   "src/server/ai/gates.ts",
   "src/server/routing/service.ts",
   "src/lib/permissions.ts", // the Access type's isDemo field
+  // Taviron billing (PAY1): a demo is never billed; its owner actions refuse and the page shows a labelled sample.
+  "src/app/(app)/settings/taviron-billing-actions.ts",
   // Username sign-ins (20261120001200): never created, reset or emailed in a demo.
   "src/server/accounts.ts",
   "src/app/(app)/employees/account-actions.ts",

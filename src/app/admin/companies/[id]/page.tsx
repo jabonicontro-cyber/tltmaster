@@ -11,6 +11,9 @@ import { PortalEntitlementCard, type PortalEntitlement } from "@/components/admi
 import { StartingSetupCard, type CompanyModules } from "@/components/admin/starting-setup-card";
 import { HiredTrucksCard, type HiredTrucksEntitlement } from "@/components/admin/hired-trucks-card";
 import { OwnerInviteCard, type OwnerInviteState } from "@/components/admin/owner-invite-card";
+import { BillingCard } from "@/components/admin/billing-card";
+import type { BillingState } from "@/lib/payments/rules";
+import { notConfiguredReason, stripeConfig } from "@/server/payments/config";
 import type { Lifecycle, PlanVersion } from "@/lib/platform/lifecycle";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { activityText } from "@/lib/platform/launchpad";
@@ -53,6 +56,12 @@ const SAVED: Record<string, string> = {
   hired_off: "Hired trucks switched off. Haulers and past offers are kept.",
   portal_off: "Customer portal entitlement removed. The portal is off; accounts and records are kept.",
   modules: "Starting setup saved. The owner can adjust it in Settings → What you use.",
+  billing_signed: "Agreement recorded as signed. The owner can now pay the onboarding fee in Settings, Your Taviron plan.",
+  billing_never: "Marked never bill. Every billing step is refused for this company.",
+  billing_billable: "This company can be billed again.",
+  billing_founding: "Founding price saved and sent to Stripe.",
+  billing_founding_later: "Founding price saved. It reaches Stripe once billing is set up.",
+  billing_synced: "Read back from Stripe.",
 };
 
 export default async function CompanyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string; before?: string }> }) {
@@ -98,6 +107,10 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
   // The first owner's invitation (PC2, 20261120022300): real companies only; not shown before that update.
   const oi = c.is_demo ? null : await supabase.rpc("platform_owner_invites", { p_company: id });
   const ownerInvites = oi && !oi.error ? (oi.data as OwnerInviteState) : null;
+  // Taviron billing (PAY1, 20261120025700): real companies only; not shown before that update.
+  const bi = c.is_demo ? null : await supabase.rpc("platform_billing", { p_company: id });
+  const billing = bi && !bi.error ? (bi.data as BillingState) : null;
+  const stripe = stripeConfig();
   // Health, usage and the customer timeline (PC1, 20261120020300 and 20261120020400): counts and history only.
   const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? sp.before : undefined;
   const [health, usage, timeline] = await Promise.all([companyHealth(id), companyUsage(id), companyTimeline(id, before)]);
@@ -181,6 +194,7 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
         <SubscriptionCard companyId={c.id} life={(life?.data ?? null) as Lifecycle | null} plans={(plans?.data ?? []) as PlanVersion[]} />
       ))}
       {subState && lifeData && <PlanUsageCard companyId={c.id} state={subState} plans={(plans?.data ?? []) as PlanVersion[]} terms={lifeData.terms} />}
+      {billing ? <Panel className="mt-5" id="billing" aria-label="Taviron billing"><BillingCard companyId={c.id} state={billing} configured={stripe.configured} notConfigured={notConfiguredReason(stripe)} /></Panel> : null}
 
       <Panel className="mt-5">
         <PanelHeader title="Imports" />

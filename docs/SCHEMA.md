@@ -946,6 +946,43 @@ A push delivers an in-app notice that already exists (`comm_notifications`); not
 
 Rollback: `supabase/rollbacks/20261120024800_push_devices.down.sql` (trigger first; notices keep working in the app).
 
+## Taviron billing (20261120025700, 20261120025710, PAY1)
+
+Taviron's own bill to its customer companies through Stripe (docs/BILLING.md). No card or bank numbers anywhere.
+
+- Permission `taviron_billing.manage`: owners only (trigger `role_permissions_taviron_billing_guard` refuses any other
+  role); a money permission (`private.money_permissions()`).
+- `private.company_billing` (one row per company, created on first use): `never_bill` + reason (Admin),
+  `agreement_signed_on/_at/_by/_via` (`console` or `owner`), `stripe_customer_id`, `stripe_subscription_id`,
+  `subscription_status` (Stripe's), `price_lookup_key` (`taviron_<tier>_<monthly|annual>_<cents>`),
+  `billing_starts_at` (Stripe trial_end), `current_period_end`, `cancel_at_period_end`, `onboarding_paid_at`,
+  `onboarding_failed_at`, `payment_failed_at` (first failure of the current episode; cleared when paid),
+  `open_invoice_url` (only Stripe's hosted invoice hosts), `last_payment_at`, `founding_percent_off` +
+  `founding_coupon_id` + who/when (Admin), `upgrade_*` (the owner's confirmed plan change and whether Stripe got it).
+  Stripe ids are written only by the service role.
+- `private.stripe_events`: every webhook event id once (`processing` / `done` / `failed`, attempts, outcome, company).
+- `private.billing_payments`: what Stripe reported paid (`stripe_ref` pi_/in_ primary key, `kind` onboarding or
+  subscription, cents, paid_at): the "collected" figures.
+- Rules: `private.billing_exempt` (demo, practice, never bill, free beta), `private.billing_start_on` (live day or
+  signing + 30, whichever first), `private.billing_grace()` (14 days), `private.billing_read_only`,
+  `private.billing_status`, `private.billing_next_plan` (SUB1 usage; `custom` above every plan).
+- Functions: owner `taviron_billing()`, `taviron_billing_accept_agreement(plan)`, `taviron_billing_begin(kind)`,
+  `taviron_billing_confirm_upgrade(plan)` (never a support visit); Admin `platform_billing(company)`,
+  `platform_billing_mark_signed`, `platform_billing_set_never_bill`, `platform_billing_set_founding` (fresh password),
+  `platform_billing_overview()`, `platform_billing_collected_by_month(months)`; either staff level
+  `platform_billing_statuses()` (status words only); service role `billing_service_*`; any member
+  `company_billing_notice()` (read-only for everyone; failed payment and grace end for owners).
+- Read-only guard (`20261120025710`): trigger `a_billing_read_only` (before insert/update/delete, each row) on every
+  public table with `company_id`, function `private.billing_write_guard()`; `private.billing_guard_attach()` adds it to
+  any company table without it (**a migration that creates a company table calls it**; `tests/db/billing-read-only.test.ts`
+  fails otherwise). Open while read-only: no signed-in person (service role), personal and bookkeeping tables
+  (`private.billing_open_table`), turning a membership off, and the entry points in `private.billing_open_path`
+  (drivers' day for people who drive; safety reports and a few personal actions for everyone), read from PostgREST's
+  `request.path`.
+
+Rollbacks: `supabase/rollbacks/20261120025710_billing_read_only.down.sql` first, then
+`20261120025700_taviron_billing.down.sql` (removes the billing records; Stripe keeps its own).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { authorizedCron } from "@/server/cron";
 import { createAdminClient } from "@/server/supabase/admin";
 import { sendSubscriptionNotices } from "@/server/subscription/notices";
+import { startDueSubscriptions } from "@/server/payments/billing";
+import { stripeOrNull } from "@/server/payments/stripe";
 
 // Scheduled go-live (Vercel Cron, vercel.json): customer companies whose go-live day has come become live
 // (public.lifecycle_activate_due_cron, idempotent — a second run activates nothing). Only a request carrying CRON_SECRET
@@ -34,5 +36,9 @@ export async function GET(request: Request) {
   // is installed this part reports itself as not installed and activation still succeeds.
   const subs = await admin.rpc("subscription_run_cron");
   const notices = subs.error ? null : await sendSubscriptionNotices(admin);
-  return json({ ok: true, activated: run.data, subscriptions: subs.error ? (subs.error.code === "PGRST202" ? "not installed" : "failed") : subs.data, notices });
+  // Taviron billing (PAY1 decision 1): a company that went live before day 30 starts its monthly plan now (idempotent;
+  // nothing without a Stripe key or before 20261120025700 is installed).
+  const stripe = stripeOrNull();
+  const billing = stripe ? await startDueSubscriptions(admin, stripe).catch(() => null) : "not set up";
+  return json({ ok: true, activated: run.data, subscriptions: subs.error ? (subs.error.code === "PGRST202" ? "not installed" : "failed") : subs.data, notices, billing });
 }

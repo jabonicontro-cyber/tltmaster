@@ -42,6 +42,9 @@ import { approvalChain } from "@/server/data/time-off";
 import { BasesPanel } from "@/components/settings/bases-panel";
 import { CompanyMfaPolicyForm } from "@/components/security/company-mfa-policy";
 import { DataExportIcon, DataExportPanel } from "@/components/settings/data-export";
+import { TavironBillingDemo, TavironBillingIcon, TavironBillingPanel } from "@/components/settings/taviron-billing";
+import { stripeConfig } from "@/server/payments/config";
+import type { BillingState } from "@/lib/payments/rules";
 import { MfaSetUp, MfaWho } from "@/components/security/mfa-who";
 import { memberMfaStatuses, moneyRoles } from "@/lib/mfa-policy";
 import { baseAllowance, baseMembers, baseSummary, listBases } from "@/server/data/bases";
@@ -107,6 +110,8 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "gps", label: "GPS and hours", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "costs", label: "Cost rates", group: "Operations", visible: (a) => can(a, "billing.view") },
   { key: "invoicing", label: "Invoicing", group: "Company", visible: (a) => can(a, "billing.view") },
+  // Your Taviron plan and billing (PAY1): the company's owners only (taviron_billing.manage), never a Taviron support visit.
+  { key: "plan", label: "Your Taviron plan", group: "Company", visible: (a) => can(a, "taviron_billing.manage") && a.role === "owner" && !a.support },
   { key: "permissions", label: "Roles and permissions", group: "Access", visible: (a) => can(a, "users.manage") },
   { key: "accountants", label: "Accountant access", group: "Access", visible: (a) => a.role === "owner" },
   { key: "support", label: "Taviron support", group: "Access", visible: (a) => a.role === "owner" },
@@ -118,12 +123,13 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "export", label: "Download your data", group: "System", visible: (a) => a.role === "owner" && !a.support },
 ];
 TAB_ICONS.export = DataExportIcon;
+TAB_ICONS.plan = TavironBillingIcon;
 const GROUPS: Group[] = ["Company", "Operations", "Access", "System"];
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string; stripe?: string }> }) {
   const say = await getSay();
   const access = await requireAccess();
-  const { tab: rawTab, saved, error: actionError } = await searchParams;
+  const { tab: rawTab, saved, error: actionError, stripe: stripeReturn } = await searchParams;
   // Sign-ins and roles live on People now (owner 2026-10-14); old links keep working.
   if (rawTab === "users") redirect("/employees?view=access");
   // My account is the profile page now (the profile menu's My profile).
@@ -324,7 +330,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     ]);
     const granted: Record<string, string[]> = {};
     for (const g of grants ?? []) (granted[g.role] ??= []).push(g.permission);
-    content = <PermissionsMatrix permissions={perms ?? []} granted={granted} />;
+    // Taviron billing stays with owners (a database trigger refuses it for other roles): not offered in the editor.
+    content = <PermissionsMatrix permissions={(perms ?? []).filter((p: { code: string }) => p.code !== "taviron_billing.manage")} granted={granted} />;
   } else if (tab === "email") {
     const status = emailStatusSummary();
     // End-of-day owner summary (B97): settings, today's figures as they stand, and the last sends.
@@ -532,6 +539,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         )}
       </>
     );
+  } else if (tab === "plan") {
+    // Your Taviron plan (PAY1, 20261120025700). A demo shows a labelled sample (DEMO_TENANTS §2): demos are never billed.
+    if (access.isDemo) content = <TavironBillingDemo />;
+    else {
+      const r = await supabase.rpc("taviron_billing");
+      const err = !r.error ? null : ["PGRST202", "42883"].includes(r.error.code ?? "") ? "not_installed" as const : r.error.code === "42501" ? "refused" as const : "failed" as const;
+      content = <TavironBillingPanel state={(r.data ?? null) as BillingState | null} error={err} configured={stripeConfig().configured} saved={saved} stripeReturn={stripeReturn} timeZone={timezone} />;
+    }
   } else if (tab === "export") {
     content = <DataExportPanel demo={Boolean(access.isDemo)} />;
   } else if (tab === "audit") {

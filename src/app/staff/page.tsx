@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/form";
 import { EmptyState, Notice } from "@/components/ui/states";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { HealthBadge } from "@/components/admin/company-insights";
+import { STATUS_LABELS, statusTone, type BillingStatus } from "@/lib/payments/rules";
 import { formatDateTime } from "@/lib/dates";
 import { stageLabel, type CompanyHealth } from "@/lib/platform/console";
 import { companyHealth, supportInbox } from "@/server/data/console";
@@ -35,7 +36,10 @@ export default async function StaffDeskPage({ searchParams }: { searchParams: Pr
   await requirePlatformStaff();
   const sp = await searchParams;
   const supabase = await createClient();
-  const [{ data, error }, health, inbox] = await Promise.all([supabase.rpc("platform_support_companies"), companyHealth(), supportInbox("new")]);
+  const [{ data, error }, health, inbox, billingRes] = await Promise.all([supabase.rpc("platform_support_companies"), companyHealth(), supportInbox("new"),
+    // Taviron billing status words (PAY1, 20261120025700): no amounts; nothing before that update.
+    supabase.rpc("platform_billing_statuses")]);
+  const billing = (billingRes.error ? {} : billingRes.data ?? {}) as Record<string, { status: BillingStatus; read_only: boolean }>;
   const q = (sp.q ?? "").trim().toLowerCase().slice(0, 80);
   const all = (data ?? []) as Row[];
   const rows = q ? all.filter((r) => r.name.toLowerCase().includes(q) || r.my_visit_ends_at) : all;
@@ -76,8 +80,8 @@ export default async function StaffDeskPage({ searchParams }: { searchParams: Pr
             <SubmitButton variant="secondary" size="sm">Find</SubmitButton>
             {q ? <a href="/staff" className="text-sm font-semibold whitespace-nowrap text-brand-fg hover:underline">Show all</a> : null}
           </form>
-          <CompanyList title="Customer companies" rows={customers} health={healthById} now={now} empty={q ? "No customer company matches that name." : "No customer companies yet."} />
-          {demos.length > 0 && <CompanyList title="Demo companies" rows={demos} health={healthById} now={now} empty="" />}
+          <CompanyList title="Customer companies" rows={customers} health={healthById} billing={billing} now={now} empty={q ? "No customer company matches that name." : "No customer companies yet."} />
+          {demos.length > 0 && <CompanyList title="Demo companies" rows={demos} health={healthById} billing={{}} now={now} empty="" />}
         </div>
       )}
     </>
@@ -101,7 +105,7 @@ function DeskLink({ href, icon, label, sub }: { href: string; icon: ReactNode; l
  * One row per company in the console's DataTable: a table from 768px, a card per company below (the reason box and
  * Go in at full width, nothing off the right edge of a phone).
  */
-function CompanyList({ title, rows, health, now, empty }: { title: string; rows: Row[]; health: Map<string, CompanyHealth>; now: number; empty: string }) {
+function CompanyList({ title, rows, health, billing, now, empty }: { title: string; rows: Row[]; health: Map<string, CompanyHealth>; billing: Record<string, { status: BillingStatus; read_only: boolean }>; now: number; empty: string }) {
   return (
     <Panel>
       <PanelHeader title={title} description={title.startsWith("Customer") ? "Say briefly what you are helping with: the company sees it in its visit history." : "Fictional data; nothing real is sent from a demo."} />
@@ -119,6 +123,7 @@ function CompanyList({ title, rows, health, now, empty }: { title: string; rows:
                   <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
                     <span>{stageLabel(r.stage)}</span>
                     {h ? <HealthBadge health={h} now={now} /> : null}
+                    {billing[r.id] && ["read_only", "payment_failed"].includes(billing[r.id].status) ? <Badge tone={statusTone(billing[r.id].status)}>{STATUS_LABELS[billing[r.id].status]}</Badge> : null}
                   </span>
                 </DataCell>
                 <DataCell label="Taviron access"><Badge tone={a.tone}>{a.label}</Badge></DataCell>

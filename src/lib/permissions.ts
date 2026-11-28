@@ -56,6 +56,8 @@ export const PERMISSIONS = [
   "safety.view",
   "safety.manage",
   "accounting.view",
+  // Taviron's own bill (PAY1): owners only; the database refuses it for any other role.
+  "taviron_billing.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -84,6 +86,7 @@ export const MONEY_PERMISSIONS = [
   // Company settings set the default sales tax rate; user management can hand any money permission to any account.
   "settings.manage",
   "users.manage",
+  "taviron_billing.manage",
 ] as const;
 
 export function isMoneyPermission(permission: string): boolean {

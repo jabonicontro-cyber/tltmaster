@@ -59,6 +59,7 @@ export const PERMISSION_WORDS: Record<Permission, string> = {
   "safety.view": "seeing safety incidents",
   "safety.manage": "handling safety incidents",
   "accounting.view": "the accountant view",
+  "taviron_billing.manage": "seeing and paying the company's Taviron plan (owners only)",
 };
 
 /** Plain words for a permission code; a generic phrase for an unknown one (never the code itself). */

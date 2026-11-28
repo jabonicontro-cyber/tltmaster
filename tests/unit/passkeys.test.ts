@@ -1,6 +1,6 @@
 // Face or fingerprint sign-in (DS1): the browser-side conversions between Supabase Auth's JSON options and the WebAuthn
 // API, matching the WebAuthn Level 3 JSON format that @supabase/auth-js sends.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { base64UrlToBytes, bytesToBase64Url, creationOptionsFromJson, credentialToJson, passkeyErrorMessage, passkeyRefusalMessage, requestOptionsFromJson } from "@/lib/passkeys";
 import { isMoneyPermission, MONEY_PERMISSIONS, PERMISSIONS } from "@/lib/permissions";
@@ -76,7 +76,7 @@ describe("passkey conversions", () => {
 describe("who may sign in without typing (SEC4)", () => {
   it("treats every billing, pricing, pay, compensation, accounting, cost, audit, settings and user-management permission as money", () => {
     const money = PERMISSIONS.filter(isMoneyPermission);
-    expect([...money].sort()).toEqual(["accounting.view", "audit.view", "billing.manage", "billing.view", "employees.compensation", "maintenance.costs", "payroll.manage", "pricing.edit", "pricing.override", "settings.manage", "users.manage"]);
+    expect([...money].sort()).toEqual(["accounting.view", "audit.view", "billing.manage", "billing.view", "employees.compensation", "maintenance.costs", "payroll.manage", "pricing.edit", "pricing.override", "settings.manage", "taviron_billing.manage", "users.manage"]);
     expect(isMoneyPermission("billing.anything_new")).toBe(true);
     expect(isMoneyPermission("pricing.anything_new")).toBe(true);
     for (const p of ["driver.portal", "comms.message", "tickets.edit", "maintenance.view", "quotes.view"]) expect(isMoneyPermission(p), p).toBe(false);
@@ -87,9 +87,14 @@ describe("who may sign in without typing (SEC4)", () => {
     const fn = sql.slice(sql.indexOf("function private.is_money_permission"), sql.indexOf("function private.holds_money_permission"));
     expect(fn).toContain("p_permission like 'billing.%'");
     expect(fn).toContain("p_permission like 'pricing.%'");
-    const listed = [...fn.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]).sort();
-    // billing.* and pricing.* are matched by prefix in SQL; every other money permission is named.
-    expect(listed).toEqual(MONEY_PERMISSIONS.filter((p) => !/^(billing|pricing)\./.test(p)).sort());
+    // Since 20261120018000 the named ones live in private.money_permissions(); its newest definition is the list
+    // (20261120025700 added taviron_billing.manage).
+    const files = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql")).sort();
+    const latest = files.filter((f) => readFileSync(`supabase/migrations/${f}`, "utf8").includes("function private.money_permissions()")).pop()!;
+    const body = readFileSync(`supabase/migrations/${latest}`, "utf8");
+    const def = body.slice(body.indexOf("function private.money_permissions()"), body.indexOf("]::text[]", body.indexOf("function private.money_permissions()")));
+    const listed = [...def.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]).sort();
+    expect(listed).toEqual([...MONEY_PERMISSIONS].sort());
   });
 
   it("says why face or fingerprint is refused and what to do instead", () => {

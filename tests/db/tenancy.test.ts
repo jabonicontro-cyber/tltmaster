@@ -476,6 +476,23 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // companies. Claim, report and housekeeping are for the service role only (authenticated cannot execute them).
   "public.push_register_device", "public.push_unregister_device", "public.push_claim", "public.push_report", "public.push_housekeeping",
   "private.push_from_notification", "private.push_queue_deliveries", "private.push_release_holds", "private.push_time_label",
+  // Taviron billing (PAY1, 20261120025700 and 20261120025710; tests/db/taviron-billing.test.ts, billing-read-only.test.ts).
+  // Owner functions take the company from require_billing_owner (current company, a real active owner membership with
+  // taviron_billing.manage, never a support visit). platform_* check the Admin level (platform_billing_statuses: either
+  // staff level, status words only). billing_service_* are service role only (the server after a Stripe call and the
+  // signature-verified webhook; authenticated cannot execute them). company_billing_notice reads the current company.
+  // The read-only guard's helpers read only the row's own company.
+  "public.taviron_billing", "public.taviron_billing_accept_agreement", "public.taviron_billing_begin", "public.taviron_billing_confirm_upgrade",
+  "public.platform_billing", "public.platform_billing_statuses", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill",
+  "public.platform_billing_set_founding", "public.platform_billing_overview", "public.platform_billing_collected_by_month",
+  "public.billing_service_context", "public.billing_service_company_for_customer", "public.billing_service_set_customer",
+  "public.billing_service_event_begin", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
+  "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
+  "public.billing_service_invoice_paid", "public.billing_service_starts_due", "public.billing_service_store_coupon",
+  "public.billing_service_upgrade_result", "public.company_billing_notice",
+  "private.billing_exempt", "private.billing_start_on", "private.company_day_start", "private.billing_row", "private.billing_read_only",
+  "private.billing_status", "private.billing_next_plan", "private.billing_json", "private.billing_company_log", "private.require_billing_owner",
+  "private.require_billable", "private.billing_drives_for",
 ];
 
 /**
@@ -491,7 +508,13 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   // PC1: the company the staff member picked (health, usage, timeline) or filters by (audit log); staff levels checked in each.
   "public.platform_company_health", "public.platform_company_timeline", "public.platform_company_usage", "public.platform_audit_search",
   // PC2: the company the Admin invites a first owner for, or whose invitations they read (Admin level checked in each).
-  "public.platform_owner_invite", "public.platform_owner_invites"]; // delivery_proof_issue: service role only (L2)
+  "public.platform_owner_invite", "public.platform_owner_invites",
+  // PAY1: the company an Admin manages billing for (Admin level checked in each), or, service role only, the company the
+  // server resolved from the owner's own session or from the Stripe customer Taviron recorded.
+  "public.platform_billing", "public.platform_billing_mark_signed", "public.platform_billing_set_never_bill", "public.platform_billing_set_founding",
+  "public.billing_service_context", "public.billing_service_set_customer", "public.billing_service_event_finish", "public.billing_service_onboarding_paid",
+  "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
+  "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;
