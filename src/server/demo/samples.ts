@@ -197,6 +197,9 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   note("driver reports", await rpcCount(db, "demo_field_report_samples"));
   // A driver's "Mistake on my ticket" (TM1): after the driver samples, in the office's ticket review and on the phone.
   note("ticket mistake report", await ticketMistake(db));
+  // Pit tickets (PT1, 20261120025500): after the ticket samples, a fictional pit report at the demo's main pickup with
+  // matches, a difference, a suggestion, loads hauled but not ticketed and one "not ours". Once per demo.
+  note("pit tickets", await rpcCount(db, "demo_pit_ticket_samples"));
   // Truck-day job (UX11): one of today's orders runs as trucks for the day, billed by truck-hours; two trucks from
   // 06:30, the first released. Aggregate demos only; once per demo (any truck-day order counts).
   note("truck-day job", await truckDaySample(db, today));

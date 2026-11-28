@@ -23,7 +23,7 @@ import { adaptWording } from "@/lib/industry";
  * → what the paper ticket says → optional truck and driver → photo. The database checks everything again and records
  * the delivery with the ticket; billing prices it from the job.
  */
-export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, initialCustomerId = "", industry }: { data: TicketEntryWithoutDispatch; canCreateJob: boolean; /** May create a job for a customer on credit hold, with a reason (orders.edit, as for a new order). */ canGoAheadForJob?: boolean; initialCustomerId?: string; /** A freight carrier reads "BOL" and "commodity" (T3). */ industry?: string }) {
+export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, initialCustomerId = "", industry, prefill }: { data: TicketEntryWithoutDispatch; canCreateJob: boolean; /** May create a job for a customer on credit hold, with a reason (orders.edit, as for a new order). */ canGoAheadForJob?: boolean; initialCustomerId?: string; /** A freight carrier reads "BOL" and "commodity" (T3). */ industry?: string; /** Figures from a pit ticket "hauled but not ticketed" (PT1); the office checks them. */ prefill?: { deliveredDate?: string; deliveredTime?: string; quantity?: string; externalReference?: string; notes?: string } }) {
   const router = useRouter();
   const say = (text: string) => adaptWording(text, industry);
   const [jobs, setJobs] = useState<TicketJob[]>(data.jobs);
@@ -32,7 +32,7 @@ export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, in
   const [orderId, setOrderId] = useState("");
   const job = jobs.find((j) => j.id === orderId) ?? null;
   const [lineId, setLineId] = useState("");
-  const [v, setV] = useState({ deliveredDate: data.today, deliveredTime: "", quantity: "", unitCode: "", externalReference: "", notes: "", truckId: "", trailerId: "", driverId: "" });
+  const [v, setV] = useState({ deliveredDate: data.today, deliveredTime: "", quantity: "", unitCode: "", externalReference: "", notes: "", truckId: "", trailerId: "", driverId: "", ...prefill });
   const [photos, setPhotos] = useState<File[]>([]);
   const [submissionKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);

@@ -661,6 +661,29 @@ when). Read by tickets.view in the company and by the reporting driver (own only
 `ticket_mistake_report` (the driver, own sent ticket), `ticket_mistake_photo_begin`, `ticket_mistake_resolve`
 (tickets.review) and the correction trigger (a new revision handles open reports). Removed with its ticket.
 
+**Pit ticket matching (20261120025500, PT1; Command Center 20261120025510):** a pit's ticket report compared with the
+company's tickets. `pit_file_layouts` (per pit location: column name → field, the layout remembered), `pit_ticket_uploads`
+(one per file, unique per pit + SHA-256 of the file; counts new / already uploaded / with other figures),
+`pit_tickets` (one per pit ticket, unique per pit + normalized ticket number + date, so an overlapping report never adds a
+row twice and the first upload's figures are kept; truck as written and its compare key, quantity with the unit as written
+and as a company unit when it is one, optional time and material; people's decisions: `confirmed_ticket_number` with who
+and when, `not_ours_reason` with who and when, `kept_quantity`/`kept_unit_code`/`kept_note` for "keep the ticket's figure"),
+`pit_ticket_prices` (price per unit in cents from the file, read and written only through `private.pit_costs_ok()`: the
+**FIN1 hook**, billing.view until FIN1's costs.view is merged) and `pit_ticket_rejections` (a suggestion or match a person
+said is not this pit ticket). Read: tickets.review (prices also the costs check); written only through the functions.
+**Matching is derived on every read** (`private.pit_ticket_states`): matched = one live ticket (submitted, needs review or
+accepted, current revision) whose paper / scale number equals the pit's number (both `private.pit_key`: capitals, letters
+and digits only, as `ticket_ref_key`; index `delivery_tickets_pit_ref`), or the pair a person confirmed; difference = a
+match whose quantity or unit differs, not kept; suggested = no match, and live tickets of the same truck
+(`private.pit_truck_key`), same day (company time zone), same unit and quantity within `private.pit_suggest_tolerance()`
+(10 %, a display aid only), or more than one ticket with the number; not_ticketed = none of these; not_ours = marked.
+Functions (tickets.review, own company): `pit_ticket_locations`, `pit_ticket_upload` (checks every row again, refuses
+prices without the costs check, audits the upload and, separately, prices recorded), `pit_ticket_list`,
+`pit_ticket_differences` (ticket review), `pit_ticket_confirm`, `pit_ticket_reject`, `pit_ticket_not_ours`,
+`pit_ticket_not_ours_undo`, `pit_ticket_keep_difference` (each audited, entity `pit_ticket`), `pit_ticket_for_entry`
+(also tickets.edit: the candidate loads for Create ticket; the ticket itself goes through `submit_delivery_ticket`).
+Nothing changes a delivery ticket. Command Center kind `pit_not_ticketed` (one item per pit, priority 3, tickets.review).
+
 ## Vehicle inspections (20261120006000)
 
 `vehicle_inspections` (truck, driver, kind `pre_trip`/`post_trip`, day, odometer, `items` = every DVIR item with OK and

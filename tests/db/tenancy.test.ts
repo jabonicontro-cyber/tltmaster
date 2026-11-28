@@ -50,6 +50,7 @@ const TENANT_TABLES = [
   "billing_entities", "billing_entity_rules",
   "accounting_connections", "accounting_connection_secrets", "accounting_customer_links", "accounting_invoice_sends",
   "ticket_mistake_reports",
+  "pit_file_layouts", "pit_ticket_uploads", "pit_tickets", "pit_ticket_prices", "pit_ticket_rejections",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -356,6 +357,19 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.ticket_mistake_report", "public.ticket_mistake_photo_begin", "public.ticket_mistake_photo_path",
   "public.ticket_mistake_resolve", "private.ticket_mistake_corrected", "public.demo_ticket_mistake_sample",
   "private.ticket_mistake_base_ok",
+  // PT1 pit tickets (20261120025500): every public function starts with require_company() and tickets.review
+  // (pit_ticket_for_entry also tickets.edit), reads and writes only that company's pit rows and tickets (no company id
+  // argument; a pit must be one of its own active pickup locations), and the ticket of another dispatch base only as
+  // "other base" (ticket_mistake_base_ok). pit_costs_ok (the FIN1 hook) only answers has_permission for the caller;
+  // pit_unit_code reads the given company's units for the caller's own upload; pit_ticket_states, pit_ticket_brief,
+  // pit_row_json, pit_person, pit_state_of and pit_row_for_change are private, called only with the caller's company.
+  // 20261120025510 adds the pit kind to operational_exceptions_all (gated by tickets.review, the caller's company).
+  // demo_pit_ticket_samples: demo_owner_company() (a real company is refused).
+  "private.pit_costs_ok", "private.pit_unit_code", "private.pit_ticket_states", "private.pit_ticket_brief", "private.pit_row_json",
+  "private.pit_person", "private.pit_row_for_change", "private.pit_state_of", "public.pit_ticket_locations", "public.pit_ticket_upload",
+  "public.pit_ticket_list", "public.pit_ticket_differences", "public.pit_ticket_confirm", "public.pit_ticket_reject",
+  "public.pit_ticket_not_ours", "public.pit_ticket_not_ours_undo", "public.pit_ticket_keep_difference", "public.pit_ticket_for_entry",
+  "public.demo_pit_ticket_samples",
   // Opportunity values (owner 2026-11-18, 20261120024700): crm_opportunity_values needs customers.view and money access,
   // require_company(); crm_value_guard refuses a value change without money access.
   "public.crm_opportunity_values", "private.crm_value_guard",

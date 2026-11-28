@@ -1673,6 +1673,55 @@ export const HELP_ARTICLES: HelpArticle[] = [
     limitations: ["Accepting confirms the ticket matches the paper record. It does not bill the customer or change the order."],
   },
   {
+    id: "pit-tickets",
+    title: "Pit tickets: matching the pit's report",
+    summary: "Upload the pit's or quarry's ticket report and see which loads match your tickets, which differ and which were hauled but never ticketed.",
+    category: "tickets-billing",
+    routes: ["/tickets/pit", "/tickets/pit/*"],
+    permissions: ["tickets.review"],
+    audience: "Office reviewers and owners.",
+    whatYouSee: [
+      "Lists with counts: **Differences**, **Hauled but not ticketed**, **Suggested matches**, **Matched** and **Not ours**, and **Recent pit files**.",
+      "Each pit ticket with its number, day, truck and quantity next to your ticket (or the suggested tickets).",
+      "Differences also show in ticket review (**To check**) and on the ticket itself, with the pit's figure first, for example \"Pit says 22.4 t, driver entered 21.4 t\".",
+      "Pit prices only for people who may see material costs.",
+    ],
+    tasks: [
+      {
+        title: "Upload a pit file",
+        steps: [
+          "Select **Upload a pit file** and choose the pit (add it first under **Fleet → Locations** as a Quarry, Plant or Pickup).",
+          "Choose the pit's Excel (.xlsx) or CSV file, up to 4 MB and 2,000 rows.",
+          "Check **Which column is which**: ticket number, truck, quantity, unit and date are needed; time, material and price are optional. The columns are remembered for that pit.",
+          "Check the preview and select **Save … pit tickets**. Rows with a problem are left out and listed; the same file or the same pit ticket is never added twice.",
+        ],
+      },
+      {
+        title: "Handle a difference",
+        steps: ["Open **Differences** and compare with the scale ticket.", "Select **Correct the ticket** if your ticket is wrong, or **Keep the ticket's figure** with a short note if it is right."],
+      },
+      {
+        title: "Create a ticket for a load hauled but not ticketed",
+        steps: ["Open **Hauled but not ticketed** and select **Create ticket**.", "Choose the load it was; the ticket entry opens with the pit's figures filled in.", "Check them against the paper ticket and submit. The ticket then matches the pit ticket by its number."],
+      },
+      {
+        title: "Confirm or reject a suggestion",
+        steps: ["Open **Suggested matches**: same truck, same day, similar quantity, but not the same number.", "Select **Confirm match** if it is the same load, or **Not this ticket**."],
+      },
+    ],
+    prerequisites: ["Uploading and matching need the permission to review tickets; creating a ticket also needs the permission to enter tickets.", "Recording pit prices needs access to material costs."],
+    troubleshooting: [
+      { problem: "\"This spreadsheet format cannot be read.\"", fix: "In Excel, save the file as an Excel Workbook (.xlsx) or as CSV UTF-8 and choose that file." },
+      { problem: "\"The file is larger than 4 MB.\"", fix: "Split the pit's report by date (for example one week per file) and upload each part." },
+      { problem: "A pit ticket stays in Hauled but not ticketed after the ticket was entered.", fix: "The ticket's paper / scale number must be the pit's ticket number. Correct the ticket's number, or confirm the pair if it shows as a suggestion." },
+      { problem: "\"No assigned load that day\" on Create ticket.", fix: "Plan and assign the load in Dispatch first, then create the ticket; or mark the pit ticket Not ours if it was not your load." },
+    ],
+    next: ["ticket-review", "billing"],
+    related: ["delivery-tickets", "ticket-review"],
+    reviewed: REVIEWED,
+    limitations: ["PDF reports are not read yet.", "Nothing is matched, changed or created on a suggestion: a person decides every pair.", "Pit prices are recorded as material costs; the Profit page that uses them is not built yet."],
+  },
+  {
     id: "billing-invoices",
     title: "Invoices and receivables",
     summary: "Issue invoices from handed-off orders with your branding, email them, record payments and see what each customer owes.",
