@@ -13,7 +13,7 @@ import { formatBp, formatCents } from "@/lib/money";
 import { buildOrderTimeline } from "@/lib/orders/history";
 import { formatScheduleDates, formatTime, formatWindow, isPastRequested } from "@/lib/orders/schedule";
 import { canEditOrderLines, ORDER_STATUS_LABELS } from "@/lib/orders/status";
-import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, isOwnDirectOrder } from "@/lib/permissions";
+import { can, canChangeOrderUrgencyAndStops, canConfirmPrices, canCreateOrders, isOwnDirectOrder } from "@/lib/permissions";
 import { correctableLines, lastPriceCorrection, priceCheckPending, typedPriceLines } from "@/lib/orders/price-check";
 import { PriceCheckNotice } from "@/components/orders/price-check";
 import { orderCostIncreases } from "@/server/data/costs";
@@ -45,6 +45,9 @@ import { baseOptions, recordBase } from "@/server/data/bases";
 import { OrderTrackingCard } from "@/components/portal/order-tracking-card";
 import { getSay } from "@/server/industry";
 import { getModulesOff } from "@/server/modules";
+import { RepeatOrder } from "@/components/orders/repeat-order";
+import { getOrderOrigin } from "@/server/data/standing-jobs";
+import { weekdayName, isoWeekday } from "@/lib/orders/standing-jobs";
 
 export const metadata = { title: "Order" };
 
@@ -61,7 +64,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const detail = await getOrderDetail(id);
   if (!detail) notFound();
   const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
-  const [{ timezone, today }, dispatch] = await Promise.all([businessToday(), getOrderDispatch(id)]);
+  const [{ timezone, today }, dispatch, origin] = await Promise.all([businessToday(), getOrderDispatch(id), getOrderOrigin(id)]);
+  // Repeat this order / Make this a standing job (RO1): for people who can start orders, once the update is installed.
+  // Only a settled order is repeated (security review RO1): never a draft, a canceled order or one with a price to be checked.
+  const canRepeat = origin.installed && canCreateOrders(access) && lines.length > 0 && order.status !== "draft" && order.status !== "canceled" && !priceCheckPending(order);
   const [loadTickets, readiness, urgency] = await Promise.all([
     liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
     can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
@@ -170,6 +176,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               ownNewOrder: ownOrder,
             }}
             completionCheck={completionCheck}
+            extra={canRepeat ? (
+              <RepeatOrder orderId={order.id} orderNumber={order.order_number} today={today} poRequired={Boolean(customer.po_required)}
+                standingHref={origin.standingJob ? undefined : `/orders/standing/new?from=${order.id}`} />
+            ) : undefined}
           />
         }
       />
@@ -199,6 +209,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               typedAt: formatDateTime(order.price_check_requested_at!, timezone),
               lines: typedPriceLines(lines),
               correctable: correctableLines(lines),
+              copiedFrom: origin.repeatedFrom ? origin.repeatedFrom.order_number : lines.some((l) => l.price_entered_by && l.price_source === "override") ? "an earlier order" : null,
             }}
             canConfirm={canConfirmPrices(access)}
             canCorrect={can(access, "billing.manage")}
@@ -207,6 +218,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         {order.price_checked_at && (
           <Notice title="Price checked">
             {who(order.price_checked_by ?? null)} {priceCorrection ? "corrected and confirmed" : "confirmed"} the typed price on {formatDateTime(order.price_checked_at, timezone)}{order.price_check_note ? `: ${order.price_check_note}` : "."}
+          </Notice>
+        )}
+        {(origin.repeatedFrom || origin.standingJob) && (
+          <Notice title={origin.standingJob ? `From standing job ${origin.standingJob.name}` : `Repeated from ${origin.repeatedFrom!.order_number}`}>
+            {origin.standingJob && origin.standingDate ? `Prepared for ${weekdayName(isoWeekday(origin.standingDate))}, ${formatDate(origin.standingDate)}. ` : ""}
+            {origin.repeatedFrom ? <>Customer, job site, contact, instructions, materials and rates were copied from <Link href={`/orders/${origin.repeatedFrom.id}`} className="font-semibold underline">{origin.repeatedFrom.order_number}</Link>; the PO was left empty. </> : null}
+            {order.status === "draft" ? (origin.standingJob ? <>Check it, then confirm it here or on <Link href="/orders/standing/confirm" className="font-semibold underline">Standing jobs to confirm</Link>.</> : "Check it, then confirm it.") : null}
           </Notice>
         )}
         {order.status === "draft" && (

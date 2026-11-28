@@ -31,6 +31,7 @@ import { DocumentRulesForm } from "@/components/settings/document-rules-form";
 import { CostRatesForm } from "@/components/settings/cost-rates-form";
 import { TruckHealthForm } from "@/components/settings/truck-health-form";
 import { DailySummaryForm } from "@/components/settings/daily-summary-form";
+import { StandingJobsDayForm } from "@/components/settings/standing-jobs-day-form";
 import { IndustryForm } from "@/components/settings/industry-form";
 import { AiAssistantForm } from "@/components/settings/ai-assistant-form";
 import { ModulesForm } from "@/components/settings/modules-form";
@@ -160,6 +161,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         {"modules_off" in settings && (
           <div className="border-t border-line" id="modules">
             <ModulesForm off={modulesOff(settings.modules_off)} canEdit={can(access, "settings.manage")} />
+          </div>
+        )}
+        {/* Standing jobs (RO1): shown once the database update 20261120025100 is in, while Orders is switched on. */}
+        {typeof settings.standing_jobs_weekday === "number" && !modulesOff(settings.modules_off).includes("orders") && (
+          <div className="border-t border-line" id="standing-jobs">
+            <StandingJobsDayForm weekday={settings.standing_jobs_weekday} canEdit={can(access, "settings.manage")} />
           </div>
         )}
         <div className="border-t border-line">

@@ -324,7 +324,7 @@ export async function getOrderBilling(orderId: string) {
   const [checkRes, typedRes] = (status as BillingOrderRow).price_check_pending
     ? await Promise.all([
         supabase.from("orders").select("price_check_requested_at, price_check_requested_by").eq("id", orderId).maybeSingle(),
-        supabase.from("order_lines").select("id, line_no, description, calc_method, unit_code, unit_label, unit_rate_cents, percent_bp, price_entered_by").eq("order_id", orderId).not("price_entered_by", "is", null).order("line_no"),
+        supabase.from("order_lines").select("id, line_no, description, calc_method, unit_code, unit_label, unit_rate_cents, percent_bp, price_entered_by, price_source, catalog_rate_cents").eq("order_id", orderId).not("price_entered_by", "is", null).order("line_no"),
       ])
     : [null, null];
   const check = checkRes?.data as { price_check_requested_at: string | null; price_check_requested_by: string | null } | null | undefined;

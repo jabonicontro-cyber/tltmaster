@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { DateInput } from "@/components/ui/date-input";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CalendarDays, CheckCircle2, PauseCircle, Pencil, Play, Truck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -39,6 +39,8 @@ interface Props {
   permissions: { edit: boolean; schedule: boolean; ownNewOrder?: boolean };
   /** Facts shown before completing the order (completing never waits for tickets; billing readiness does). */
   completionCheck?: { loadsWithoutTicket: number; ticketsAwaitingReview: number; loadsStillToRun: number };
+  /** Further actions shown before Cancel (Repeat this order, RO1). */
+  extra?: ReactNode;
 }
 
 const FORWARD: OrderStatus[] = ["confirmed", "scheduled", "dispatched", "in_progress", "completed"];
@@ -66,7 +68,7 @@ function iconFor(to: OrderStatus) {
 /** "HH:MM:SS" → "HH:MM" for <input type="time">. */
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : "");
 
-export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck }: Props) {
+export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck, extra }: Props) {
   const router = useRouter();
   // The server returns the new status and edit counter immediately; the page
   // props catch up after router.refresh(). Use whichever is newer so a quick
@@ -132,6 +134,7 @@ export function OrderActions({ orderId, orderNumber, status: shownStatus, source
         </Button>
       )}
       {allowed.filter((t) => t !== primaryStep && t !== "canceled").map((t) => transitionButton(t, "ghost"))}
+      {extra}
       {allowed.includes("canceled") && <span className="sm:ml-auto">{transitionButton("canceled", "ghost", "text-red-700 hover:bg-red-50")}</span>}
 
       <ConfirmDialog

@@ -21,6 +21,8 @@ export interface PriceCheckView {
   lines: string[];
   /** The typed per-unit lines billing may correct while confirming (20261120016400). */
   correctable: CorrectableLine[];
+  /** Rates kept from an earlier order that differ from today's price list (Repeat this order, RO1): that order's number. */
+  copiedFrom?: string | null;
 }
 
 /**
@@ -32,7 +34,9 @@ export function PriceCheckNotice({ check, canConfirm, canCorrect }: { check: Pri
   return (
     <Notice tone="warning" title="Price to be checked">
       <p>
-        {check.typedBy} typed {check.lines.length === 1 ? "a price" : "prices"} without a price-list rate on {check.typedAt}. The order can be
+        {check.copiedFrom
+          ? <>This order keeps the rates of {check.copiedFrom}, and today&apos;s price list is different (marked by {check.typedBy} on {check.typedAt}).</>
+          : <>{check.typedBy} typed {check.lines.length === 1 ? "a price" : "prices"} without a price-list rate on {check.typedAt}.</>} The order can be
         dispatched and delivered; it is not billed until {canConfirm ? "you confirm" : "someone who sets prices or manages billing confirms"} the price.
       </p>
       {check.lines.length > 0 && (

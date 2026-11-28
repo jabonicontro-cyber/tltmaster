@@ -804,6 +804,37 @@ only by `public.set_ai_assistant_allowed(boolean)` (settings.manage, own company
 column grant). The first-use notice is `user_preferences` key `ai_notice` (`{"version", "acknowledged_at"}`), written
 only by `public.acknowledge_ai_notice(integer)` for the caller in the current company (members only).
 
+## Repeat an order and standing jobs (20261120025100, master plan RO1)
+
+| Object | Purpose |
+| --- | --- |
+| `orders.repeated_from_order_id` | The order a draft copied (Repeat this order, or a standing job's order). Same company (composite foreign key, set null if that order went). |
+| `orders.standing_job_id`, `standing_job_date` | The pattern that prepared the draft and the day it is for. Unique per pattern and day (`orders_standing_job_day`), whatever the order's status later, so a day is never prepared twice (a skipped day is a canceled draft and stays). |
+| `company_settings.standing_jobs_weekday` | ISO weekday (1 = Monday) from which the following week's drafts are prepared, company time; default 4 (Thursday). Column update grant, `settings.manage` (RLS), audited by the settings trigger. |
+| `standing_jobs` | The weekly pattern: `name`, `source_order_id` (the order copied each week) and its `customer_id`, `weekdays` (ISO, 1 to 7 values), `job_type` (`loads` with `loads_per_day` and at most one first-load time, or `truck_day` with one `start_times` entry per truck, 1 to 50), `start_date`, optional `end_date`, `paused`, `skipped_dates`, `last_prepared_at`, `last_problem` (why a day was not prepared, for example a credit hold), `edit_seq`. Read with `orders.view` (and the dispatch-base rule through the copied order); written only through `save_standing_job`. |
+
+Functions (all `SECURITY DEFINER`, `search_path = ''`, caller's company only, `orders.create` or `orders.edit`, Orders
+switched on): `repeat_order(order, dates[])` makes one draft per date (1 to 14, today or later, within a year), all or
+none, each through `save_order_draft` (its permission, credit hold, tax and price rules and totals). Copied: customer,
+contact, site/address, project name, job instructions, terms, lines (item, description, unit, quantity, rate or
+percent), job type. Never copied: the PO, internal notes, status, schedule, loads, assignments, tickets, billing state,
+price checks; tax follows the current company default and item defaults. `save_standing_job(payload)` creates or changes
+a pattern (edit counter), audited as `standing_job.created/updated/paused/resumed`. `prepare_standing_jobs()` prepares
+the week after the latest chosen weekday (`private.standing_week`) for every active pattern: its weekdays within its
+first and last day, not skipped, today or later, not prepared before (`private.standing_job_days`), as drafts through the
+same path, with the pattern's plan in the scheduling notes ("Standing job X: 3 loads a day, first at 7:00 AM."); a
+customer on credit hold is not prepared (`last_problem`); nothing during a support visit or while Orders is off; an
+advisory lock per company and the unique day index make it idempotent; audited as `standing_job.prepared` and
+`order.repeated`. There is no scheduled job: the app calls it (a server action) when someone who can create orders opens
+the Command Center or the standing jobs pages, and the demo samples call it.
+
+Copied rates (owner decision 2026-11-28): `save_order_draft` accepts, without `pricing.override`, a rate that differs from
+the price list only when it is exactly the rate of a line of the order it was repeated from (`private.order_rates_copied`;
+the source is `repeated_from_order_id`, or the transaction-local `tlt.repeat_source` set only inside the repeat functions).
+`private.order_price_check_after_save` then marks such a line (`price_entered_by`), for everyone, and a copied discount
+for people without `pricing.override`, so the order shows "Price to be checked" and billing waits for
+`order_confirm_price`, as for a typed price. Rollback: `supabase/rollbacks/20261120025100_repeat_orders.down.sql`.
+
 ## Truck-day start times (20261120022100)
 
 `public.truck_day_slots(order, date, time[], end, note)`: one truck-day slot per start time, all or none (dispatch.edit,

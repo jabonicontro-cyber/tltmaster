@@ -53,6 +53,7 @@ const TENANT_TABLES = [
   "accounting_connections", "accounting_connection_secrets", "accounting_customer_links", "accounting_invoice_sends",
   "ticket_mistake_reports",
   "pit_file_layouts", "pit_ticket_uploads", "pit_tickets", "pit_ticket_prices", "pit_ticket_rejections",
+  "standing_jobs",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -504,6 +505,11 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "private.cost_line_check", "private.order_rate_date", "private.fuel_price_at", "private.truck_mpg_at", "private.profit_load_rows",
   "public.material_prices", "public.cost_warnings", "public.orders_below_markup", "public.set_material_cost", "public.remove_material_cost",
   "public.set_markup", "public.set_fuel_price", "public.set_truck_mpg", "public.fuel_cost_status", "public.profit_loads", "public.demo_cost_samples",
+  // Repeat an order and standing jobs (RO1, 20261120025100): require_company(); orders.create or orders.edit and Orders
+  // switched on; the source order is read in the caller's company under the dispatch-base rule; every draft goes through
+  // save_order_draft (its permission, credit hold, tax and price rules). prepare_standing_jobs acts on the caller's own
+  // company only and does nothing during a support visit.
+  "public.repeat_order", "public.save_standing_job", "public.prepare_standing_jobs",
 ];
 
 /**

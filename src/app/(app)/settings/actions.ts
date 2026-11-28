@@ -217,6 +217,26 @@ export async function saveDailySummary(formData: FormData): Promise<ActionResult
   });
 }
 
+/**
+ * Standing jobs (RO1, owner decision 2026-11-28): the weekday from which next week's drafts are prepared (company time;
+ * Thursday unless changed). settings.manage, checked again by row-level security; recorded by the settings audit.
+ */
+export async function saveStandingJobsWeekday(formData: FormData): Promise<ActionResult> {
+  return guard(async () => {
+    const access = await assertPermission("settings.manage");
+    const day = Number(formData.get("weekday"));
+    if (!Number.isInteger(day) || day < 1 || day > 7) return fail("Choose a day of the week.");
+    const supabase = await createClient();
+    const { data, error } = await supabase.from("company_settings").update({ standing_jobs_weekday: day, updated_by: access.userId }).eq("company_id", access.companyId!).select("company_id");
+    if (error) return fail(error.code === "42703" || error.code === "PGRST204" ? "Standing jobs need a database update that is not installed yet." : dbErrorMessage(error));
+    if (!data?.length) return fail("You do not have permission to change settings.");
+    revalidatePath("/settings");
+    revalidatePath("/orders/standing");
+    const name = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][day];
+    return ok(undefined, `Next week's standing job drafts are now prepared on ${name}.`);
+  });
+}
+
 
 /** The company's own cost rates for profit per load (B104; costs.manage since FIN1, checked again by the database). Empty = not set. */
 export async function saveCostRates(formData: FormData): Promise<ActionResult> {

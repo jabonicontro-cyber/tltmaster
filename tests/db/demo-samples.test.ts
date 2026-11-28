@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT } from "@/server/demo/samples";
+import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -219,6 +219,18 @@ describe.skipIf(!available)("demo feature samples", () => {
     // follow-up; all on real demo customers.
     const opps = await q<{ stage: string; valued: boolean }>("select stage, value_cents is not null valued from public.crm_opportunities where company_id = $1 order by stage", [w.company]);
     expect(opps.rows).toEqual([{ stage: "negotiation", valued: false }, { stage: "quoting", valued: true }]);
+    // Standing jobs (RO1, 20261120025100): one weekly pattern with the coming week's drafts (drafts only, never confirmed
+    // for the demo), copied from one of the demo's own orders, with a day skipped when the week has another day left.
+    const standing = await q<{ name: string; skipped: number; drafts: string; others: string; source_ok: boolean }>(
+      `select j.name, cardinality(j.skipped_dates) skipped,
+              (select count(*) from public.orders o where o.standing_job_id = j.id and o.status = 'draft') drafts,
+              (select count(*) from public.orders o where o.standing_job_id = j.id and o.status <> 'draft') others,
+              exists (select 1 from public.orders s where s.id = j.source_order_id and s.company_id = j.company_id) source_ok
+         from public.standing_jobs j where j.company_id = $1`, [w.company]);
+    expect(standing.rows).toHaveLength(1);
+    expect(standing.rows[0]).toMatchObject({ name: STANDING_JOB_SAMPLE, others: "0", source_ok: true });
+    expect(Number(standing.rows[0].drafts)).toBeGreaterThanOrEqual(1);
+    expect(Number(standing.rows[0].drafts) + standing.rows[0].skipped).toBeGreaterThanOrEqual(2);
     // Mistake on my ticket (TM1, 20261120024720): one open report on a demo driver's ticket, in the office's review.
     const mistakes = await q<{ n: string }>("select count(*) n from public.ticket_mistake_reports where company_id = $1 and status = 'open'", [w.company]);
     expect(Number(mistakes.rows[0].n)).toBe(1);
@@ -759,6 +771,11 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(after.employees).toBe(before.employees); // no second People record for any driver
     expect(Number((await q<{ n: string }>("select count(*) n from public.dispatch_assignments a join public.order_loads l on l.id = a.load_id join public.drivers d on d.id = a.driver_id where a.company_id = $1 and a.status = 'active' and d.user_id is not null and l.load_date < (now() at time zone $2)::date and not exists (select 1 from public.delivery_tickets t where t.load_id = l.id)", [w.company, TZ])).rows[0].n)).toBe(1);
     expect({ ...after, loads: 0 }).toMatchObject({ workOrders: before.workOrders, quotes: before.quotes, workspaces: before.workspaces, timeOff: before.timeOff });
+    // Standing jobs (RO1): Refresh keeps the one pattern and never prepares a day twice.
+    const standing = await q<{ jobs: string; days: string; drafts: string }>(
+      "select (select count(*) from public.standing_jobs where company_id = $1) jobs, (select count(distinct (standing_job_id, standing_job_date)) from public.orders where company_id = $1 and standing_job_id is not null) days, (select count(*) from public.orders where company_id = $1 and standing_job_id is not null) drafts", [w.company]);
+    expect(standing.rows[0].jobs).toBe("1");
+    expect(standing.rows[0].drafts).toBe(standing.rows[0].days);
     expect(r1.added).toBeGreaterThanOrEqual(0);
   }, 240_000);
 
