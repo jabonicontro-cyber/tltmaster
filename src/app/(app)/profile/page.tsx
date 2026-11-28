@@ -14,6 +14,8 @@ import { getMyAccessibility } from "@/server/data/accessibility";
 import { PushOffer } from "@/components/companion/native-push";
 import { pushAllowed } from "@/lib/push";
 import { pushPlatforms } from "@/server/push";
+import { myDeletionState } from "@/server/account-deletion";
+import { createClient } from "@/server/supabase/server";
 
 export const metadata = { title: "My profile" };
 
@@ -24,7 +26,9 @@ export const metadata = { title: "My profile" };
  */
 export default async function ProfilePage() {
   const access = await requireAccess();
-  const [profile, accessibility] = await Promise.all([getMyProfile(), getMyAccessibility()]);
+  const [profile, accessibility, deletion] = await Promise.all([getMyProfile(), getMyAccessibility(), createClient().then(myDeletionState)]);
+  // Delete my account is offered only once its database update is installed (owner 2026-11-28: no dead end).
+  const canOfferDeletion = deletion.state !== "unavailable";
   const name = profile?.displayName || access.fullName || access.email;
   return (
     <div className="max-w-3xl">
@@ -71,6 +75,7 @@ export default async function ProfilePage() {
         </div>
       </Card>
       {/* APP1: Delete my account (Apple 5.1.1(v)). Folded away: it is never the main action of this page. */}
+      {canOfferDeletion && (
       <section aria-label="Account">
         <Card className="mt-5">
           <details className="group px-5 py-4 text-sm sm:px-6">
@@ -85,6 +90,7 @@ export default async function ProfilePage() {
           </details>
         </Card>
       </section>
+      )}
     </div>
   );
 }
