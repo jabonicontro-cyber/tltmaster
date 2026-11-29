@@ -26,6 +26,11 @@ export default function PrivacyPage() {
         and the operational data needed to answer it (for example order and load references, dates, quantities and statuses) are sent to OpenAI, our AI provider.
         Before anything is sent, names of people and customers, email addresses and phone numbers are removed or replaced, and internal record identifiers are never sent.
       </p>
+      <p>
+        If a company turns on ticket photo reading, the photo a driver takes of a paper delivery ticket is sent to OpenAI so the ticket number, quantity and
+        time can be read and suggested to the driver, who confirms them before anything is saved. A ticket photo can show whatever is printed or written on the
+        ticket, such as a name or a signature, so it cannot be cleaned the way text is. The same OpenAI terms below apply to these photos.
+      </p>
       <ul>
         <li>OpenAI does not use this data to train its models.</li>
         <li>OpenAI may keep requests for up to 30 days to detect abuse, then deletes them, unless the law requires longer.</li>
