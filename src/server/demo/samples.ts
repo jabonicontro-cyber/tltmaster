@@ -231,6 +231,9 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // delivered order and an open order priced before the increase, so Material costs, Markups, the cost-increase
   // warning and Profit by material have data. Once per demo.
   note("sample materials", await materialSamples(db, today));
+  // Its delivered order was assigned and accepted just now, after the speed history above: the same realistic times
+  // (a second run moves nothing), so Command Center "Speed" is not skewed.
+  note("speed history", await speedHistory(db));
   // Yard fuel tanks (FUEL3, 20261120026500), after the cost samples: a sample diesel and gas tank with priced deliveries,
   // drivers' fills over the last 19 days (topped up at each Refresh, once per day), weekly tank checks with one gap on
   // Fuel to check, and the fuel price back to receipts and yard tank after FIN1's sample price (only while that sample
@@ -922,6 +925,13 @@ async function cashSampleInvoice(db: Db, tmpl: BillingTemplate, today: string, t
   type Inv = { id: string; status: string; total_cents: number; due_date: string | null; invoice_payments: Array<{ amount_cents: number; voided_at: string | null }> };
   const read = async (q: { col: "order_id" | "id"; value: string }) =>
     ((await must("cash invoice", db.from("invoices").select("id, status, total_cents, due_date, invoice_payments(amount_cents, voided_at)").eq(q.col, q.value).neq("status", "void").limit(1))) as Inv[])[0];
+  // On an invoice for several orders (e.g. the combined invoice sample took this handed-off order): left as it is, never
+  // issued or paid as a cash sample, and never invoiced a second time (invoice_create refuses it).
+  const billed = ((await db.from("invoice_orders").select("invoice_id").eq("handoff_order_id", handoff).eq("active", true).limit(1)).data ?? []) as Array<{ invoice_id: string }>;
+  if (billed.length) {
+    const lines = await db.from("invoice_orders").select("id").eq("invoice_id", billed[0].invoice_id).eq("active", true).limit(2);
+    if ((lines.data ?? []).length > 1) return n;
+  }
   let invoice = await read({ col: "order_id", value: orderId });
   if (!invoice) {
     const id = (await must("cash invoice", db.rpc("invoice_create", { p_handoff_order: handoff }))) as string;

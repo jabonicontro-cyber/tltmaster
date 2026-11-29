@@ -229,7 +229,7 @@ test("live demo: a separate company with fictional data; role previews only narr
   const history = page.getByRole("list", { name: "My recent tickets" });
   expect(await history.getByRole("listitem").count()).toBeGreaterThanOrEqual(3);
   // Only his own loads (truck 103, a 15 t tandem) — not every ticket the demo seeded.
-  const quantities = await history.getByRole("listitem").locator("span.tabular").filter({ hasText: /ton$/ }).allTextContents();
+  const quantities = await history.getByRole("listitem").locator("span.tabular").filter({ hasText: /tons?$/ }).allTextContents();
   expect(quantities.length).toBeGreaterThanOrEqual(3);
   for (const q of quantities) {
     expect(Number(q.replace(/[^\d.]/g, "")), q).toBeLessThanOrEqual(15);
