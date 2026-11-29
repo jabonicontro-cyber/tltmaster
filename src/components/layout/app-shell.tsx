@@ -22,6 +22,7 @@ import { ROLE_LABELS, type Access } from "@/lib/permissions";
 import type { MyCompany } from "@/server/data/companies";
 import { brandingStyle } from "@/lib/branding";
 import { HelpPanel } from "@/components/help/help-panel";
+import { FeedbackButton } from "@/components/feedback/feedback-button";
 import { Search, Sparkles } from "lucide-react";
 import { capability, mayUse } from "@/lib/ai/capabilities";
 import { GuidePlayer } from "@/components/help/guide-player";
@@ -91,6 +92,8 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
             <Sparkles className="size-5" aria-hidden />
           </Link>
         )}
+        {/* Something's wrong / Suggest (FB1): a header button from tablets up; the profile menu opens it on phones. */}
+        <FeedbackButton />
         <HelpPanel {...helpPanelData(access.permissions, branding?.modulesOff)} />
         <UserMenu
           name={me?.name || access.fullName}

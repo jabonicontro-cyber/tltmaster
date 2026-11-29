@@ -100,6 +100,7 @@ export const ACTIVITY_TEXT: Record<string, string> = {
   support_left: "Left a company",
   support_request: "Asked an owner to approve a change",
   support_request_status: "Support request status changed",
+  feedback_update: "App feedback updated",
   support_request_note: "Note added to a support request",
   support_request_reply: "Reply written to a support request",
   // Demos and the Testing Lab

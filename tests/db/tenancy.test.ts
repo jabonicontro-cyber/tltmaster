@@ -54,10 +54,18 @@ const TENANT_TABLES = [
   "ticket_mistake_reports",
   "pit_file_layouts", "pit_ticket_uploads", "pit_tickets", "pit_ticket_prices", "pit_ticket_rejections",
   "standing_jobs",
+  // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
+  "feedback_reports",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // Something's wrong / Suggest (FB1, 20261120026300): submit and the screenshot path use require_company() and the
+  // caller's own rows (auth.uid()); company, role and demo come from the database; the screenshot path is the reporter's
+  // own or the Taviron team's (staff, with two-step when enforced); list and update need require_platform_staff
+  // (update audited); the delivery record and the email read are service role only.
+  "public.feedback_submit", "public.feedback_screenshot_begin", "public.feedback_screenshot_path", "public.feedback_record_delivery",
+  "public.feedback_for_email", "public.platform_feedback_list", "public.platform_feedback_update",
   // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
   // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
   // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);

@@ -2,7 +2,7 @@
 
 import { DropdownMenu as M } from "radix-ui";
 import Link from "next/link";
-import { Building2, Check, ChevronDown, CircleUserRound, Info, ListChecks, LogOut, MonitorPlay, Plus, ShieldCheck, UsersRound } from "lucide-react";
+import { Building2, Check, ChevronDown, CircleUserRound, Info, ListChecks, LogOut, MessageSquareText, MonitorPlay, Plus, ShieldCheck, UsersRound } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { PresenceDot } from "@/components/communications/status";
 import type { Presence } from "@/lib/communications";
@@ -19,6 +19,7 @@ import { clearOffline, readOutbox } from "@/lib/offline/store";
 import { stopNativePush } from "@/lib/native-push";
 import { unregisterPushDevice } from "@/app/(app)/push-actions";
 import { switchCompany } from "@/app/account/actions";
+import { openFeedback } from "@/components/feedback/feedback-button";
 
 type CompanyItem = { id: string; name: string; current: boolean; role: string };
 
@@ -90,6 +91,10 @@ export function UserMenu({ name, email, photo = "", fallbackPhoto = "", roleLabe
                 <span className="max-w-[8rem] truncate text-xs text-muted">{currentView ? PREVIEW_LABELS[currentView] : "Myself"}</span>
               </M.Item>
             )}
+            {/* Something's wrong / Suggest (FB1): on phones this is where it lives (the header button is for wider screens). */}
+            <M.Item onSelect={() => openFeedback()} className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-2 text-sm text-ink outline-none hover:bg-surface focus:bg-surface">
+              <MessageSquareText className="size-4" aria-hidden /> Something&apos;s wrong? Suggest
+            </M.Item>
             <M.Separator className="my-1 h-px bg-line" />
             {companies.length > 1 && (
               <>

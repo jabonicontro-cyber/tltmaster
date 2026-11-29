@@ -34,6 +34,8 @@ const APP_PAGES = [
   "/communications",
   "/time-off",
   "/profile",
+  // The person's own Something's wrong / Suggest reports and their status (FB1).
+  "/help/my-reports",
   // Delete my account (Apple requires it inside the app) and the page shown afterwards.
   "/account",
   // Landing addresses: they send each person to their app home.

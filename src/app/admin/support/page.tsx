@@ -5,6 +5,9 @@ import { INBOX_FILTERS, type InboxFilter } from "@/lib/platform/console";
 import { supportInbox } from "@/server/data/console";
 import { createClient } from "@/server/supabase/server";
 import { ConsolePageHeader, Panel, PanelBody, PanelHeader, groupOf } from "@/components/admin/ui";
+import { FeedbackList } from "@/components/admin/feedback-list";
+import { isFeedbackFilter, type FeedbackFilter } from "@/lib/feedback";
+import { feedbackInbox } from "@/server/feedback";
 
 export const metadata = { title: "Support" };
 
@@ -16,18 +19,24 @@ type Overview = {
 };
 
 /** The support inbox (requests sent from Help, with status, notes and replies) and what Help is missing. */
-export default async function SupportPage({ searchParams }: { searchParams: Promise<{ status?: string; error?: string }> }) {
+export default async function SupportPage({ searchParams }: { searchParams: Promise<{ status?: string; error?: string; feedback?: string; feedback_saved?: string; feedback_error?: string }> }) {
   const sp = await searchParams;
   const filter: InboxFilter = INBOX_FILTERS.some((f) => f.key === sp.status) ? (sp.status as InboxFilter) : "open";
+  const feedbackFilter: FeedbackFilter = isFeedbackFilter(sp.feedback) ? sp.feedback : "open";
   const supabase = await createClient();
-  const [{ data, error }, inbox] = await Promise.all([supabase.rpc("platform_help_overview"), supportInbox(filter)]);
+  const [{ data, error }, inbox, feedback] = await Promise.all([supabase.rpc("platform_help_overview"), supportInbox(filter), feedbackInbox(feedbackFilter)]);
   const o = data as Overview | null;
   const title = new Map(HELP_ARTICLES.map((a) => [a.id, a.title]));
   return (
     <>
-      <ConsolePageHeader eyebrow={groupOf("/admin/support")} title="Support" description="Requests customers sent from Help, and where the Help Center falls short, read live from what people did (last 90 days for searches)." crumbs={[{ label: "Launchpad", href: "/admin" }, { label: "Support" }]} />
+      <ConsolePageHeader eyebrow={groupOf("/admin/support")} title="Support" description="Reports sent from the app, requests customers sent from Help, and where the Help Center falls short, read live from what people did (last 90 days for searches)." crumbs={[{ label: "Launchpad", href: "/admin" }, { label: "Support" }]} />
       {sp.error ? <div className="mb-4"><Notice tone="warning" title="Not saved">{sp.error}</Notice></div> : null}
       <div className="space-y-5">
+        {feedback.ok ? (
+          <FeedbackList inbox={feedback.data} filter={feedbackFilter} base="/admin/support" saved={Boolean(sp.feedback_saved)} error={sp.feedback_error?.slice(0, 300)} />
+        ) : (
+          <Notice tone={feedback.reason === "error" ? "warning" : "info"} title="Feedback from the app">{feedback.message}</Notice>
+        )}
         {inbox.ok ? (
           <SupportInboxList inbox={inbox.data} filter={filter} base="/admin/support" />
         ) : (

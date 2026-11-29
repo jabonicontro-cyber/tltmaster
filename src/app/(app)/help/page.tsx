@@ -100,6 +100,7 @@ export default async function HelpCenterPage({ searchParams }: { searchParams: P
       </div>
       <p className="mt-6 text-sm text-muted">
         Did not find it? <Link href="/help/contact?from=/help" className="font-semibold text-brand-fg underline">Contact Taviron support</Link>.
+        {" "}Sent a report with Something&apos;s wrong or a suggestion? <Link href="/help/my-reports" className="font-semibold text-brand-fg underline">See your reports</Link>.
       </p>
     </>
   );

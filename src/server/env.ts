@@ -22,6 +22,8 @@ const optional = {
   EMAIL_TEST_RECIPIENT: z.email(),
   /** Where new website leads are announced (the Taviron team's inbox). */
   LEAD_NOTIFY_EMAIL: z.email(),
+  /** Where reports from the app's "Something's wrong / Suggest" button go (FB1); LEAD_NOTIFY_EMAIL when unset. */
+  FEEDBACK_NOTIFY_EMAIL: z.email(),
   /** QuickBooks Online app (Intuit developer portal; master plan B82). Server-only. */
   QBO_CLIENT_ID: z.string().min(10).max(200),
   QBO_CLIENT_SECRET: z.string().min(10).max(200),
@@ -46,6 +48,7 @@ export interface ServerEnv {
   EMAIL_REPLY_TO?: string;
   EMAIL_TEST_RECIPIENT?: string;
   LEAD_NOTIFY_EMAIL?: string;
+  FEEDBACK_NOTIFY_EMAIL?: string;
   QBO_CLIENT_ID?: string;
   QBO_CLIENT_SECRET?: string;
   QBO_ENVIRONMENT: "sandbox" | "production";
@@ -90,6 +93,7 @@ export function parseEnv(source: Record<string, string | undefined>): ServerEnv 
     EMAIL_REPLY_TO: values.EMAIL_REPLY_TO,
     EMAIL_TEST_RECIPIENT: values.EMAIL_TEST_RECIPIENT,
     LEAD_NOTIFY_EMAIL: values.LEAD_NOTIFY_EMAIL,
+    FEEDBACK_NOTIFY_EMAIL: values.FEEDBACK_NOTIFY_EMAIL,
     QBO_CLIENT_ID: values.QBO_CLIENT_ID,
     QBO_CLIENT_SECRET: values.QBO_CLIENT_SECRET,
     QBO_ENVIRONMENT: (values.QBO_ENVIRONMENT as ServerEnv["QBO_ENVIRONMENT"] | undefined) ?? "sandbox",
