@@ -54,10 +54,26 @@ const TENANT_TABLES = [
   "ticket_mistake_reports",
   "pit_file_layouts", "pit_ticket_uploads", "pit_tickets", "pit_ticket_prices", "pit_ticket_rejections",
   "standing_jobs",
+  // TKP1 (20261120026100): read by tickets.edit or tickets.review; written only by ticket_pad_reserve / _set_start.
+  "ticket_pad_counters", "ticket_pad_ranges",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // TKP1 printable tickets (20261120026100): ticket_pad_reserve needs require_company() and tickets.edit and writes only
+  // that company's counter and range (no company id argument; the per-company row is locked FOR UPDATE);
+  // ticket_pad_set_start needs require_company() and settings.manage, once, before the first print;
+  // ticket_print_details needs require_company() and tickets.view, finds the ticket only in that company and returns
+  // the pit ticket number only with tickets.review; ticket_pad_prefix_ok is private (the given company's ticket prefix,
+  // called with the caller's company); ticket_pad_prefix_guard is the document_sequences trigger (the row's own company).
+  "public.ticket_pad_reserve", "public.ticket_pad_set_start", "public.ticket_print_details", "private.ticket_pad_prefix_ok",
+  "private.ticket_pad_prefix_guard",
+  // The pad ticket number (same migration): ticket_pad_number_apply is the delivery_tickets insert trigger (reads only
+  // the new row's own company's ranges and tickets); the *_tkp1_base functions are the unchanged originals of
+  // driver_submit_ticket, submit_ticket_without_dispatch and correct_delivery_ticket (reviewed under those names),
+  // not granted to anyone, called only by their public wrappers.
+  "private.ticket_pad_number_apply", "private.driver_submit_ticket_tkp1_base", "private.submit_ticket_without_dispatch_tkp1_base",
+  "private.correct_delivery_ticket_tkp1_base",
   // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
   // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
   // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);

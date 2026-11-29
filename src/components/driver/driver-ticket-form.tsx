@@ -49,6 +49,7 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
   const [date, setDate] = useState(loadDate);
   const [time, setTime] = useState(defaultTime);
   const [reference, setReference] = useState("");
+  const [pad, setPad] = useState("");
   const [notes, setNotes] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [errors, setErrors] = useState<TicketErrors>({});
@@ -100,7 +101,7 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
     setState({ kind: "sending" });
     const input = {
       assignmentId, orderLineId: lineId, deliveredDate: date, deliveredTime: time, quantity, unitCode: unit,
-      externalReference: reference, notes, submissionKey, confirmDuplicate: confirmed, photoIds: photos.ids,
+      externalReference: reference, padNumber: pad.trim(), notes, submissionKey, confirmDuplicate: confirmed, photoIds: photos.ids,
     };
     const paper = reference.trim() ? ` (paper ticket ${reference.trim()})` : "";
     // No signal (B133): the ticket waits on this phone and sends itself later, with the same key, so it can never
@@ -190,6 +191,11 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
       <div>
         <label htmlFor="d-ref" className="mb-2 block text-base font-bold">Paper / scale ticket number <span className="font-normal text-muted">(optional)</span></label>
         <input id="d-ref" autoComplete="off" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} className={field} />
+      </div>
+      {/* The company's own printed blank ticket (TKP1): its red number, kept apart from the pit's scale number. */}
+      <div>
+        <label htmlFor="d-pad" className="mb-2 block text-base font-bold">Pad ticket number <span className="font-normal text-muted">(the red number on our blank ticket, if you used one)</span></label>
+        <input id="d-pad" autoComplete="off" inputMode="numeric" maxLength={9} value={pad} onChange={(e) => setPad(e.target.value.replace(/[^0-9]/g, ""))} className={field} />
       </div>
 
       <fieldset id="d-line" tabIndex={-1} aria-describedby={errors.line ? "d-line-error" : undefined} className="focus:outline-none">

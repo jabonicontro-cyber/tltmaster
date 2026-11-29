@@ -12,9 +12,13 @@ import { getLoadForTicket, getTicket } from "@/server/data/tickets";
 
 export const metadata = { title: "Correct delivery ticket" };
 
-export default async function CorrectTicketPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CorrectTicketPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pad?: string; scale?: string }> }) {
   const access = await requirePagePermission("tickets.edit");
   const { id } = await params;
+  // Filled from the AI ticket reading (B84, TKP1): a suggestion in the form, saved only when a person corrects.
+  const sp = await searchParams;
+  const readPad = sp.pad && /^\d{1,9}$/.test(sp.pad) ? sp.pad : null;
+  const readScale = sp.scale && /^[A-Za-z0-9 ./#-]{1,60}$/.test(sp.scale) ? sp.scale : null;
   const detail = await getTicket(id);
   if (!detail) notFound();
   const t = detail.ticket;
@@ -39,6 +43,13 @@ export default async function CorrectTicketPage({ params }: { params: Promise<{ 
           Saving creates revision {t.revision + 1} of {t.ticket_number}. The current figures ({trimNumber(t.quantity)} {t.unit_code}) remain visible in the history, and the
           corrected ticket is reviewed again.
         </Notice>
+        {readPad || readScale ? (
+          <div className="mt-3">
+            <Notice title="Filled from the AI reading">
+              {readPad ? `Pad ticket # ${readPad}` : `Paper / scale ticket # ${readScale}`} was read from the photo (AI reading). Compare it with the paper before saving.
+            </Notice>
+          </div>
+        ) : null}
       </div>
       <TicketForm
         mode="correct"
@@ -51,7 +62,8 @@ export default async function CorrectTicketPage({ params }: { params: Promise<{ 
           deliveredTime: t.snapshot.time_entered === false ? "" : `${part("hour")}:${part("minute")}`,
           quantity: trimNumber(t.quantity),
           unitCode: t.unit_code,
-          externalReference: t.external_reference,
+          externalReference: readScale ?? t.external_reference,
+          padNumber: readPad ?? (t.pad_number ? String(t.pad_number) : ""),
           notes: t.notes,
           truckId: t.truck_id ?? "",
           trailerId: t.trailer_id ?? "",

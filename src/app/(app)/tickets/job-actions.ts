@@ -6,6 +6,7 @@ import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { isIsoDate } from "@/lib/dates";
 import { parseMoneyToCents } from "@/lib/money";
 import { quantityError } from "@/lib/tickets/rules";
+import { padNumberError } from "@/lib/tickets/pads";
 import { can } from "@/lib/permissions";
 import { rolesPhrase } from "@/lib/permission-words";
 import { creditHoldSentence } from "@/lib/dispatch/board";
@@ -32,6 +33,8 @@ const ticketInput = z
     quantity: z.string().trim(),
     unitCode: z.string().min(1, "Choose the unit of the delivered quantity."),
     externalReference: z.string().trim().max(60).default(""),
+    /** The company's printed pad number (TKP1): "" for none. */
+    padNumber: z.string().trim().max(9, "Digits only.").default(""),
     notes: z.string().trim().max(2000).default(""),
     truckId: optionalUuid,
     trailerId: optionalUuid,
@@ -44,6 +47,8 @@ const ticketInput = z
   .superRefine((t, ctx) => {
     const q = quantityError(t.quantity, t.unitCode);
     if (q) ctx.addIssue({ code: "custom", message: q, path: ["quantity"] });
+    const pad = padNumberError(t.padNumber);
+    if (pad) ctx.addIssue({ code: "custom", message: pad, path: ["padNumber"] });
   });
 
 export type TicketWithoutDispatchInput = z.input<typeof ticketInput>;
@@ -57,6 +62,7 @@ const payload = (t: z.output<typeof ticketInput>) => ({
   quantity: t.quantity,
   unit_code: t.unitCode,
   external_reference: t.externalReference,
+  pad_number: t.padNumber,
   notes: t.notes,
   truck_id: t.truckId,
   trailer_id: t.trailerId,
@@ -99,7 +105,7 @@ export async function submitTicketWithoutDispatch(input: TicketWithoutDispatchIn
 /** Correct a ticket entered without dispatch: same rules as at entry; time, truck and driver optional. */
 export async function correctTicketWithoutDispatch(
   ticketId: string,
-  input: { loadId: string; orderId: string; orderLineId: string; deliveredDate: string; deliveredTime: string; quantity: string; unitCode: string; externalReference: string; notes: string; truckId: string | null; trailerId: string | null; driverId: string | null; confirmDuplicate?: boolean; reason: string },
+  input: { loadId: string; orderId: string; orderLineId: string; deliveredDate: string; deliveredTime: string; quantity: string; unitCode: string; externalReference: string; padNumber?: string; notes: string; truckId: string | null; trailerId: string | null; driverId: string | null; confirmDuplicate?: boolean; reason: string },
 ): Promise<Outcome<{ ticketId: string; revision: number }>> {
   return guard(async () => {
     await assertPermission("tickets.edit");

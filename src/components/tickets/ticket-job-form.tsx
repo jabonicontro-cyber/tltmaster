@@ -32,7 +32,7 @@ export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, in
   const [orderId, setOrderId] = useState("");
   const job = jobs.find((j) => j.id === orderId) ?? null;
   const [lineId, setLineId] = useState("");
-  const [v, setV] = useState({ deliveredDate: data.today, deliveredTime: "", quantity: "", unitCode: "", externalReference: "", notes: "", truckId: "", trailerId: "", driverId: "", ...prefill });
+  const [v, setV] = useState({ deliveredDate: data.today, deliveredTime: "", quantity: "", unitCode: "", externalReference: "", padNumber: "", notes: "", truckId: "", trailerId: "", driverId: "", ...prefill });
   const [photos, setPhotos] = useState<File[]>([]);
   const [submissionKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
@@ -127,7 +127,7 @@ export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, in
     setFieldErrors({});
     const r = await submitTicketWithoutDispatch({
       orderId, orderLineId: lineId, deliveredDate: v.deliveredDate, deliveredTime: v.deliveredTime, quantity: v.quantity, unitCode: v.unitCode,
-      externalReference: v.externalReference, notes: v.notes, truckId: v.truckId || null, trailerId: v.trailerId || null, driverId: v.driverId || null,
+      externalReference: v.externalReference, padNumber: v.padNumber, notes: v.notes, truckId: v.truckId || null, trailerId: v.trailerId || null, driverId: v.driverId || null,
       submissionKey, confirmDuplicate: confirmed, creditReason: hold ? creditReason : undefined,
     });
     if (!r.ok) {
@@ -250,6 +250,9 @@ export function TicketJobForm({ data, canCreateJob, canGoAheadForJob = false, in
           {job && job.lines.length === 1 && <p className="text-sm text-muted sm:col-span-6">Material: <span className="font-medium text-ink">{job.lines[0].description}</span></p>}
           <Field label={say("Ticket number")} htmlFor="t-ref" required={data.referenceRequired} error={fieldErrors.externalReference} className="sm:col-span-2" hint={data.referenceRequired ? say("The number printed on the paper ticket.") : undefined}>
             <Input id="t-ref" maxLength={60} value={v.externalReference} onChange={set("externalReference")} autoComplete="off" />
+          </Field>
+          <Field label="Pad ticket #" htmlFor="t-pad" error={fieldErrors.padNumber} className="sm:col-span-2" hint="The red number on your company's printed blank ticket, if one was used.">
+            <Input id="t-pad" inputMode="numeric" maxLength={9} value={v.padNumber} onChange={set("padNumber")} autoComplete="off" className="tabular" />
           </Field>
           <Field label="Delivery date" htmlFor="t-date" required error={fieldErrors.deliveredDate} className="sm:col-span-2">
             <DateInput id="t-date" value={v.deliveredDate} onChange={set("deliveredDate")} />

@@ -115,6 +115,30 @@ export interface RecordedTicket {
   truckUnit: string | null;
   /** Other live tickets of this company whose paper ticket number matches what was read. */
   otherTicketsWithNumber: string[];
+  /** The company's own printed pad number on the ticket (TKP1); absent before that feature. */
+  padNumber?: string | null;
+  /**
+   * The number read is one of the company's own printed blank tickets (digits only, inside a range it printed): it is
+   * compared with the pad number instead of the paper / scale number. Decided by Taviron from its records, not by the AI.
+   */
+  readIsPad?: boolean;
+}
+
+/** A read ticket number that could be one of the company's printed pad numbers (digits only, 1 to 9 of them). */
+export function padCandidate(read: string | null): number | null {
+  if (!read) return null;
+  const n = normalizeRef(read);
+  return /^\d{1,9}$/.test(n) && Number(n) >= 1 ? Number(n) : null;
+}
+
+/** What the reading suggests for the correction form: the pad number or the paper / scale number. */
+export function readingSuggestion(reading: TicketReading, t: Pick<RecordedTicket, "readIsPad">): { pad?: string; scale?: string } {
+  if (!reading.ticket_number) return {};
+  if (t.readIsPad) {
+    const n = padCandidate(reading.ticket_number);
+    return n ? { pad: String(n) } : {};
+  }
+  return /^[A-Za-z0-9 ./#-]{1,60}$/.test(reading.ticket_number) ? { scale: reading.ticket_number } : {};
 }
 
 /** Printed units to the product's unit codes. Unknown units are compared as "differs" with a note, never converted. */
@@ -142,10 +166,21 @@ export function crossCheck(reading: TicketReading, t: RecordedTicket): CrossChec
   const checks: CrossCheck[] = [];
   const cmp = (read: string | null, recorded: string | null, eq: () => boolean): CheckVerdict => (read === null ? "not_read" : recorded === null ? "nothing_to_compare" : eq() ? "matches" : "differs");
 
-  checks.push({
-    key: "ticket_number", label: "Paper ticket #", read: reading.ticket_number, recorded: t.externalReference,
-    verdict: cmp(reading.ticket_number, t.externalReference, () => normalizeRef(reading.ticket_number!) === normalizeRef(t.externalReference!)),
-  });
+  if (t.readIsPad) {
+    // One of the company's own printed blank tickets (TKP1): its number is the pad number, not the pit's scale number.
+    const pad = t.padNumber ? String(t.padNumber) : null;
+    checks.push({
+      key: "ticket_number", label: "Pad ticket #", read: reading.ticket_number, recorded: pad,
+      // Not entered yet counts as a difference, so the reviewer is offered the correction with the number filled in.
+      verdict: pad === null ? "differs" : cmp(reading.ticket_number, pad, () => padCandidate(reading.ticket_number) === Number(pad)),
+      note: pad === null ? "A number from your company's printed blank tickets, not entered on this ticket yet." : "A number from your company's printed blank tickets.",
+    });
+  } else {
+    checks.push({
+      key: "ticket_number", label: "Paper ticket #", read: reading.ticket_number, recorded: t.externalReference,
+      verdict: cmp(reading.ticket_number, t.externalReference, () => normalizeRef(reading.ticket_number!) === normalizeRef(t.externalReference!)),
+    });
+  }
 
   const dateVerdict = cmp(reading.date, t.deliveredDate, () => reading.date === t.deliveredDate);
   checks.push({
@@ -192,7 +227,7 @@ export function crossCheck(reading: TicketReading, t: RecordedTicket): CrossChec
     checks.push({
       key: "duplicate", label: "Used on another ticket", read: reading.ticket_number, recorded: t.otherTicketsWithNumber.length ? t.otherTicketsWithNumber.join(", ") : "none",
       verdict: t.otherTicketsWithNumber.length ? "differs" : "matches",
-      note: t.otherTicketsWithNumber.length ? "The same paper ticket number is on another ticket: possibly entered twice." : undefined,
+      note: t.otherTicketsWithNumber.length ? `The same ${t.readIsPad ? "pad" : "paper"} ticket number is on another ticket: possibly entered twice.` : undefined,
     });
   }
   return checks;

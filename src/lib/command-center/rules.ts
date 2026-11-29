@@ -122,6 +122,8 @@ const REVIEW_CODES: Record<string, true> = {
   missing_external_reference: true,
   additional_ticket_for_load: true,
   duplicate_external_reference: true,
+  pad_number_not_printed: true,
+  duplicate_pad_number: true,
 };
 
 /** Every reason code the app knows (for the parity test). */

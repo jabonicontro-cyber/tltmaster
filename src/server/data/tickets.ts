@@ -49,6 +49,8 @@ export interface TicketRow {
   quantity: number | string;
   unit_code: string;
   external_reference: string;
+  /** The company's own printed pad number (TKP1, 20261120026100); absent before that migration. */
+  pad_number?: number | string | null;
   notes: string;
   review_reasons: string[];
   snapshot: TicketSnapshot;

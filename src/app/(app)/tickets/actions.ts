@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
-import { crossCheck, normalizeRef, type CrossCheck, type TicketReading } from "@/lib/ai/ticket-reading";
+import { crossCheck, normalizeRef, padCandidate, readingSuggestion, type CrossCheck, type TicketReading } from "@/lib/ai/ticket-reading";
 import { isIsoDate, todayIn } from "@/lib/dates";
 import { quantityError } from "@/lib/tickets/rules";
+import { padNumberError } from "@/lib/tickets/pads";
 import { aiConfig, runSettings } from "@/server/ai/config";
 import { capabilityGate, provider, sessionLedger } from "@/server/ai/gates";
 import { runCapability } from "@/server/ai/run";
@@ -27,6 +28,8 @@ const ticketInput = z
     quantity: z.string().trim(),
     unitCode: z.string().min(1, "Choose the unit of the delivered quantity."),
     externalReference: z.string().trim().max(60).default(""),
+    /** The company's printed pad number (TKP1): "" for none. */
+    padNumber: z.string().trim().max(9, "Digits only.").default(""),
     notes: z.string().trim().max(2000).default(""),
     truckId: z.uuid("Choose the truck."),
     trailerId: optionalUuid,
@@ -38,6 +41,8 @@ const ticketInput = z
   .superRefine((t, ctx) => {
     const q = quantityError(t.quantity, t.unitCode);
     if (q) ctx.addIssue({ code: "custom", message: q, path: ["quantity"] });
+    const pad = padNumberError(t.padNumber);
+    if (pad) ctx.addIssue({ code: "custom", message: pad, path: ["padNumber"] });
   });
 
 export type TicketInput = z.input<typeof ticketInput>;
@@ -51,6 +56,7 @@ function toPayload(t: z.output<typeof ticketInput>) {
     quantity: t.quantity,
     unit_code: t.unitCode,
     external_reference: t.externalReference,
+    pad_number: t.padNumber,
     notes: t.notes,
     truck_id: t.truckId,
     trailer_id: t.trailerId,
@@ -182,6 +188,8 @@ const readInput = z.object({ ticketId: z.uuid(), photoId: z.uuid() });
 export interface TicketReadingView {
   reading: TicketReading;
   checks: CrossCheck[];
+  /** For "Correct the ticket": the number read, as the pad number or the paper / scale number (the person checks it). */
+  suggestion: { pad?: string; scale?: string };
   model: string;
   tokens: { input: number | null; output: number | null };
   estimatedCostUsd: number | null;
@@ -208,7 +216,7 @@ export async function readTicketPhoto(input: z.input<typeof readInput>): Promise
     if (!gate.canRun || !ai) return fail(`AI ticket reading is not available: ${gate.reasons[0] ?? "not configured"}`);
 
     const supabase = await createClient();
-    const { data: t } = await supabase.from("delivery_tickets").select("id, ticket_number, external_reference, delivered_at, quantity, unit_code, snapshot").eq("id", parsed.data.ticketId).maybeSingle();
+    const { data: t } = await supabase.from("delivery_tickets").select("*").eq("id", parsed.data.ticketId).maybeSingle();
     if (!t) return fail("Ticket not found.");
     // The photo must belong to this ticket number (RLS already limits both to the person's company).
     const { data: photo } = await supabase.from("ticket_attachments").select("object_path, mime_type, size_bytes").eq("id", parsed.data.photoId).eq("ticket_number", t.ticket_number).maybeSingle();
@@ -229,13 +237,22 @@ export async function readTicketPhoto(input: z.input<typeof readInput>): Promise
     }
 
     const s = (t.snapshot ?? {}) as { load_date?: string; line_description?: string; truck_unit?: string };
-    const [{ timezone }, unit, others] = await Promise.all([
+    // TKP1: a digits-only number inside a range this company printed is one of its own blank tickets (the pad number).
+    const padRead = padCandidate(run.value.ticket_number);
+    const [{ timezone }, unit, others, printed, samePad] = await Promise.all([
       businessToday(),
       supabase.from("units_of_measure").select("label").eq("code", t.unit_code).maybeSingle(),
       run.value.ticket_number
         ? supabase.from("delivery_tickets").select("ticket_number, external_reference").ilike("external_reference", normalizeRef(run.value.ticket_number).split("").join("%")).neq("ticket_number", t.ticket_number).not("status", "in", "(voided,superseded)").limit(20)
         : Promise.resolve({ data: [] }),
+      padRead !== null
+        ? supabase.from("ticket_pad_ranges").select("id").lte("first_number", padRead).gte("last_number", padRead).limit(1)
+        : Promise.resolve({ data: [] }),
+      padRead !== null
+        ? supabase.from("delivery_tickets").select("ticket_number").eq("pad_number", padRead).neq("ticket_number", t.ticket_number).not("status", "in", "(voided,superseded)").limit(20)
+        : Promise.resolve({ data: [] }),
     ]);
+    const readIsPad = padRead !== null && (printed.data ?? []).length > 0;
     const readRef = run.value.ticket_number ? normalizeRef(run.value.ticket_number) : null;
     const checks = crossCheck(run.value, {
       externalReference: t.external_reference,
@@ -246,9 +263,13 @@ export async function readTicketPhoto(input: z.input<typeof readInput>): Promise
       unitCode: t.unit_code,
       unitLabel: (unit.data?.label as string | undefined) ?? t.unit_code,
       truckUnit: s.truck_unit ?? null,
-      otherTicketsWithNumber: ((others.data ?? []) as Array<{ ticket_number: string; external_reference: string | null }>).filter((o) => o.external_reference && normalizeRef(o.external_reference) === readRef).map((o) => o.ticket_number),
+      otherTicketsWithNumber: readIsPad
+        ? ((samePad.data ?? []) as Array<{ ticket_number: string }>).map((o) => o.ticket_number)
+        : ((others.data ?? []) as Array<{ ticket_number: string; external_reference: string | null }>).filter((o) => o.external_reference && normalizeRef(o.external_reference) === readRef).map((o) => o.ticket_number),
+      padNumber: t.pad_number === null || t.pad_number === undefined ? null : String(t.pad_number),
+      readIsPad,
     });
-    return ok({ reading: run.value, checks, model: run.model, tokens: { input: run.usage.inputTokens, output: run.usage.outputTokens }, estimatedCostUsd: run.estimatedCostUsd });
+    return ok({ reading: run.value, checks, suggestion: readingSuggestion(run.value, { readIsPad }), model: run.model, tokens: { input: run.usage.inputTokens, output: run.usage.outputTokens }, estimatedCostUsd: run.estimatedCostUsd });
   });
 }
 
