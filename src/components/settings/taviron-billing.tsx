@@ -10,7 +10,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { afterDiscount, pricesForPlan, tierByKey } from "@/lib/payments/plans";
 import type { BillingState } from "@/lib/payments/rules";
-import { TIERS, annualMonthlyCents, usd } from "@/lib/site/pricing";
+import { TIERS, annualMonthlyCents, tierFor, usd } from "@/lib/site/pricing";
 
 /** The settings menu's icon for this section. */
 export const TavironBillingIcon = CreditCard;
@@ -221,10 +221,11 @@ function Upgrade({ s, pct }: { s: BillingState; pct: number | null }) {
 
 /**
  * Demo companies are never billed (DEMO_TENANTS §2): a labelled sample of the same page, built from the published
- * prices, with buttons that do nothing. No figure here is a real company's.
+ * prices, with buttons that do nothing. No figure here is a real company's. The sample plan is the one that fits the
+ * demo's own trucks and dispatch bases (owner walkthrough 2026-11-29: a 10-truck demo showed Growth, up to 50 trucks).
  */
-export function TavironBillingDemo() {
-  const tier = TIERS.find((t) => t.key === "growth") ?? TIERS[0];
+export function TavironBillingDemo({ trucks, bases }: { trucks: number; bases: number }) {
+  const tier = tierFor(trucks, bases) ?? TIERS[TIERS.length - 1];
   const next = TIERS[TIERS.indexOf(tier) + 1];
   return (
     <>
@@ -238,7 +239,7 @@ export function TavironBillingDemo() {
         <dl className="divide-y divide-line rounded-2xl border border-line px-4" aria-label="Plan details">
           <Row label="Plan">{tier.name}, annual commitment paid monthly (10% off)</Row>
           <Row label="Monthly price">{usd(annualMonthlyCents(tier.monthlyCents))} a month</Row>
-          <Row label="Covers">{`Up to ${tier.trucks} trucks and ${tier.bases} dispatch bases`}</Row>
+          <Row label="Covers">{`Up to ${tier.trucks} trucks and ${tier.bases} dispatch ${tier.bases === 1 ? "base" : "bases"} (this demo has ${trucks === 1 ? "1 truck" : `${trucks} trucks`})`}</Row>
           <Row label="Onboarding fee">{usd(tier.onboardingCents)}, paid</Row>
         </dl>
         {next ? (

@@ -164,7 +164,7 @@ export function OrderActions({ orderId, orderNumber, status: shownStatus, source
             <p className="font-semibold">Before you complete it:</p>
             <ul className="list-disc pl-5">
               {completionCheck.loadsStillToRun > 0 && <li>{completionCheck.loadsStillToRun} planned load(s) have not run yet.</li>}
-              {completionCheck.loadsWithoutTicket > 0 && <li>{completionCheck.loadsWithoutTicket} load(s) past their window have no delivery ticket.</li>}
+              {completionCheck.loadsWithoutTicket > 0 && <li>{completionCheck.loadsWithoutTicket === 1 ? "1 load past its window has" : `${completionCheck.loadsWithoutTicket} loads past their window have`} no delivery ticket.</li>}
               {completionCheck.ticketsAwaitingReview > 0 && <li>{completionCheck.ticketsAwaitingReview} ticket(s) are received but not verified.</li>}
             </ul>
             <p className="mt-1">You can still complete it (paper tickets often arrive later); billing stays blocked until every load has a verified ticket.</p>

@@ -145,8 +145,9 @@ export default async function TodayPage() {
               <h2 className="mb-2 flex items-center gap-2 text-base font-semibold text-ink"><CalendarOff className="size-5 text-muted" aria-hidden />Time off waiting for you ({waiting.length})</h2>
               <ul className="space-y-3">
                 {waiting.slice(0, 10).map((r) => (
-                  <li key={r.id} className="rounded-panel border border-line/70 bg-card p-4 shadow-card" aria-label={`${r.name}, ${r.when}`}>
+                  <li key={r.id} className="rounded-panel border border-line/70 bg-card p-4 shadow-card" aria-label={`${r.name}, ${r.what}, ${r.when}`}>
                     <p className="font-semibold text-ink">{r.name}</p>
+                    <p className="text-sm text-ink">{r.what}</p>
                     <p className="mb-3 text-sm text-muted">{r.when}</p>
                     <TimeOffDecision id={r.id} name={r.name} />
                   </li>

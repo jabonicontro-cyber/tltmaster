@@ -54,7 +54,7 @@ test("a closed day over scheduled work: listed, flagged, refused until kept with
 
   // Settings → Company → Closed days: add the day; the order already on it is listed, nothing is moved.
   await signIn(page, "owner");
-  await page.goto("/settings?tab=company#closed-days");
+  await page.goto("/settings?tab=closed-days");
   const section = page.getByRole("region", { name: "Closed days" });
   await expect(section.getByText("Common holidays")).toBeVisible();
   // The six main holidays start ticked (owner 2026-11-28); the others do not; nothing is added until Add is clicked.

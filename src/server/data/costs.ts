@@ -122,7 +122,7 @@ export interface PricingLineInput {
 
 export type { LinePricing };
 
-type CheckRow = { key: string; cost_cents: number | null; cost_basis: string; markup_bp: number | null; markup_scope: string | null; price_cents: number | null; cost_then_cents: number | null };
+type CheckRow = { key: string; cost_cents: number | null; cost_basis: string; cost_location_id?: string | null; markup_bp: number | null; markup_scope: string | null; price_cents: number | null; cost_then_cents: number | null };
 
 /**
  * Calculated prices (and, with Costs and profit, what is behind them) for material lines. The database decides again:
@@ -139,10 +139,21 @@ export async function priceLines(access: Access, ctx: { customerId: string | nul
   if (canSeeCosts(access)) {
     const { data, error } = await supabase.rpc("cost_warnings", { p_lines: payload });
     if (error) return null;
-    return ((data ?? []) as CheckRow[]).map((r) => ({
+    const rows = (data ?? []) as CheckRow[];
+    // The name of the pit whose cost was used, so the editor can say which (the caller's own locations, under RLS).
+    const ids = [...new Set(rows.map((r) => r.cost_location_id).filter((x): x is string => Boolean(x)))];
+    const names = new Map<string, string>();
+    if (ids.length) {
+      const { data: places } = await supabase.from("company_locations").select("id, name").in("id", ids);
+      for (const p of (places ?? []) as Array<{ id: string; name: string }>) names.set(p.id, p.name);
+    }
+    return rows.map((r) => ({
       key: r.key,
       priceCents: r.price_cents,
-      detail: { costCents: r.cost_cents, costBasis: r.cost_basis, markupBp: r.markup_bp, markupScope: r.markup_scope, costThenCents: r.cost_then_cents },
+      detail: {
+        costCents: r.cost_cents, costBasis: r.cost_basis, markupBp: r.markup_bp, markupScope: r.markup_scope, costThenCents: r.cost_then_cents,
+        costPlace: r.cost_location_id ? names.get(r.cost_location_id) ?? null : null,
+      },
     }));
   }
   // The price only: the rate date is not needed (and nothing about the cost comes back).

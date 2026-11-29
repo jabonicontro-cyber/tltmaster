@@ -1057,6 +1057,11 @@ database, never widened, no AI tool, audited.
   `unpriced_ticket`, `material_cost`, `hired_truck`, `cost_rates`, `hours`, `miles`, `fuel_price`, `mpg`). An
   incomplete load has no profit. `report_profit` (replaced) sums complete loads only and adds the new parts and counts.
 - `demo_cost_samples()`: demo owner only, once per part (see DEMO_TENANTS §5).
+- `20261120027200_owner_walk_fixes`: `private.profit_load_rows` / `public.profit_loads` gain `load_count` (a ticket written
+  in the unit "load" counts as that many loads; at least 1). Time (planned hours × load_count × rates), fixed cost per load
+  and fuel (miles × load_count) cover every load; `hours` and `miles` stay one trip's. `report_profit` counts loads and
+  hours by load_count. `demo_material_samples()`: demo owner only, once (DEMO_TENANTS §5). Rollback
+  `supabase/rollbacks/20261120027200_owner_walk_fixes.down.sql`.
 - Data download (EX1): `material_costs`, `markup_entries`, `fuel_price_entries`, `truck_mpg_entries` are part of the
   owner's download only with costs.view (`private.data_export_cost_table`; summary leaves them out, rows refuse them).
 

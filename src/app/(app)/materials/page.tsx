@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChargesTable, MaterialsTable, PriceListsTable, UnitsTable } from "@/components/catalog/catalog-client";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
+import { Notice } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { can } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
@@ -21,12 +22,19 @@ const TABS = [
   { key: "units", label: "Units" },
 ] as const;
 
-export default async function MaterialsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+/** Where a person came from in Settings, so the page offers the way back (owner walkthrough 2026-11-29). */
+const BACK: Record<string, { href: string; label: string }> = {
+  "material-costs": { href: "/settings?tab=material-costs", label: "Material costs" },
+  markups: { href: "/settings?tab=markups", label: "Markups" },
+};
+
+export default async function MaterialsPage({ searchParams }: { searchParams: Promise<{ tab?: string; from?: string }> }) {
   const industry = await getIndustry();
   const words = vocabulary(industry);
   const aggregate = haulsAggregate(industry);
   const access = await requirePagePermission("materials.view");
-  const { tab: rawTab } = await searchParams;
+  const { tab: rawTab, from } = await searchParams;
+  const back = from ? BACK[from] ?? null : null;
   const tab = TABS.some((t) => t.key === rawTab) ? rawTab! : "materials";
   const canEdit = can(access, "materials.edit");
 
@@ -51,11 +59,18 @@ export default async function MaterialsPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader title={words.pricing} description={aggregate ? "Catalog and rates used to build quotes. Changing a rate never changes a saved quote." : "Linehaul and accessorial rates used to build quotes, plus any commodities you price separately. Changing a rate never changes a saved quote."} />
+      {back && (
+        <div className="mb-4">
+          <Notice title={`Adding materials for ${back.label}`}>
+            Add the material below, then <Link href={back.href} className="font-semibold text-brand-fg underline">go back to Settings → {back.label}</Link> to enter {back.label === "Markups" ? "its markup" : "what it costs you"}.
+          </Notice>
+        </div>
+      )}
       <nav aria-label="Catalog sections" className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
         {TABS.map((t) => (
           <Link
             key={t.key}
-            href={`/materials?tab=${t.key}`}
+            href={`/materials?tab=${t.key}${back ? `&from=${from}` : ""}`}
             aria-current={tab === t.key ? "page" : undefined}
             className={cn(
               "flex h-8 pointer-coarse:h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-150",

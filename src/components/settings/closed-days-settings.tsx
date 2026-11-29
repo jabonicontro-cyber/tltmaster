@@ -8,13 +8,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Checkbox, Field, FormError, Input, Select } from "@/components/ui/form";
-import { affectedLine, closedDayDate, defaultTicked, type ClosedDay, type ClosedDaySuggestion } from "@/lib/closed-days";
+import { affectedLine, closedDayDate, defaultTicked, holidayRows, type ClosedDay, type ClosedDaySuggestion } from "@/lib/closed-days";
 import { addClosedDays, removeClosedDay, type AddedClosedDay } from "@/app/(app)/settings/closed-day-actions";
 
 type Base = { id: string; name: string };
 
 /**
- * Settings → Company → Closed days (CD1, owner decisions 2026-11-28). Company-wide by default; a base can be chosen only
+ * Settings → Closed days and holidays (CD1, owner decisions 2026-11-28; its own entry since the owner walkthrough
+ * 2026-11-29). Company-wide by default; a base can be chosen only
  * when the company has more than one. Each year the common US holidays are suggested as checkboxes: only the ticked ones
  * become closed days. Adding one over existing work lists that work; nothing is moved, canceled or sent.
  */
@@ -38,7 +39,8 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
   const [pending, setPending] = useState<"one" | "ticked" | string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<AddedClosedDay[] | null>(null);
-  const shown = years.find((y) => y.year === year)?.items ?? [];
+  // Holidays still to come; past ones are folded away and a day listed twice appears once (owner walkthrough 2026-11-29).
+  const { upcoming: shown, past } = holidayRows(years.find((y) => y.year === year)?.items ?? [], today);
 
   async function add(items: Array<{ day: string; name: string; holidayKey?: string }>, which: "one" | "ticked") {
     setPending(which);
@@ -69,14 +71,14 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
   const tick = (key: string, on: boolean) => setTicked((t) => { const n = new Set(t); if (on) n.add(key); else n.delete(key); return n; });
   // Each ticked box is a day: "thanksgiving" is the holiday itself, "thanksgiving:observed" its observed weekday.
   const tickedItems = shown.flatMap((s) => [
-    ...(ticked.has(s.key) ? [{ day: s.day, name: s.name, holidayKey: s.key }] : []),
+    ...(ticked.has(s.key) && s.day >= today ? [{ day: s.day, name: s.name, holidayKey: s.key }] : []),
     ...(s.observed && ticked.has(`${s.key}:observed`) ? [{ day: s.observed, name: `${s.name} (observed)`, holidayKey: s.key }] : []),
   ]);
 
   return (
     <section className="space-y-4 px-5 py-5 sm:px-6" aria-labelledby="closed-days-title" id="closed-days">
       <div>
-        <h2 id="closed-days-title" className="text-base font-semibold text-ink">Closed days</h2>
+        <h2 id="closed-days-title" className="text-base font-semibold text-ink">Closed days and holidays</h2>
         <p className="mt-0.5 text-sm text-muted">
           Days the company does not haul, such as holidays. Loads and orders cannot be scheduled on them, standing jobs skip them, Smart Dispatch never proposes them, and customers cannot book them in the portal. An owner, or someone given &ldquo;Schedule on closed days&rdquo;, can still schedule work on one with a reason.
         </p>
@@ -137,7 +139,7 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
             <fieldset className="space-y-2 rounded-xl border border-line p-3">
               <legend className="px-1 text-sm font-semibold text-ink">Common holidays</legend>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm text-muted">The main holidays are ticked for you. Change the ticks to the days you close; nothing is added until you click Add.</p>
+                <p className="text-sm text-muted">The main holidays are ticked for you; when one falls on a weekend, the weekday it is observed on is ticked instead. Change the ticks to the days you close; nothing is added until you click Add.</p>
                 {years.length > 1 && (
                   <div className="ml-auto flex gap-1" role="group" aria-label="Year">
                     {years.map((y) => (
@@ -148,23 +150,36 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
               </div>
               <ul className="grid gap-1.5 sm:grid-cols-2" aria-label={`Holidays in ${year}`}>
                 {shown.map((s) => {
-                  const past = s.day < today;
+                  const gone = s.day < today;
                   return (
                     <li key={s.key} className="space-y-0.5">
                       {s.closed ? (
                         <p className="text-sm text-muted"><span className="font-semibold">{closedDayDate(s.day)}</span> {s.name}: already closed</p>
+                      ) : gone ? (
+                        <p className="text-sm text-muted"><span className="font-semibold">{closedDayDate(s.day)}</span> {s.name}: passed</p>
                       ) : (
-                        <Checkbox label={<><span className="font-semibold">{closedDayDate(s.day)}</span> {s.name}</>} checked={ticked.has(s.key)} disabled={past} onChange={(e) => tick(s.key, e.target.checked)} />
+                        <Checkbox label={<><span className="font-semibold">{closedDayDate(s.day)}</span> {s.name}{s.observed ? " (on a weekend)" : ""}</>} checked={ticked.has(s.key)} onChange={(e) => tick(s.key, e.target.checked)} />
                       )}
+                      {s.observed && s.observed_closed && <p className="pl-6 text-sm text-muted">Observed {closedDayDate(s.observed)}: already closed</p>}
                       {s.observed && !s.observed_closed && s.observed >= today && (
                         <div className="pl-6">
-                          <Checkbox label={<>Also the observed day, {closedDayDate(s.observed)}</>} checked={ticked.has(`${s.key}:observed`)} onChange={(e) => tick(`${s.key}:observed`, e.target.checked)} />
+                          <Checkbox
+                            label={<>Observed weekday, <span className="font-semibold">{closedDayDate(s.observed)}</span>{s.also ? ` (also ${s.also})` : ""}</>}
+                            checked={ticked.has(`${s.key}:observed`)} onChange={(e) => tick(`${s.key}:observed`, e.target.checked)} />
                         </div>
                       )}
                     </li>
                   );
                 })}
               </ul>
+              {past.length > 0 && (
+                <details className="text-sm text-muted">
+                  <summary className="cursor-pointer">{past.length === 1 ? "1 holiday" : `${past.length} holidays`} already passed in {year}</summary>
+                  <ul className="mt-1 space-y-0.5 pl-5" aria-label={`Holidays already passed in ${year}`}>
+                    {past.map((s) => <li key={s.key}>{closedDayDate(s.day)} {s.name}</li>)}
+                  </ul>
+                </details>
+              )}
               <Button onClick={() => add(tickedItems, "ticked")} loading={pending === "ticked"} disabled={tickedItems.length === 0}>
                 {tickedItems.length > 1 ? `Add ${tickedItems.length} closed days` : "Add the ticked day"}
               </Button>

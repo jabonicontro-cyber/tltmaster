@@ -24,7 +24,6 @@ import { getOrderDispatch } from "@/server/data/dispatch";
 import { liveTicketsForLoads, orderLineTickets } from "@/server/data/tickets";
 import { lineProgress } from "@/lib/tickets/context";
 import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
-import { trimNumber } from "@/lib/fleet/labels";
 import { getOrderDetail, getOrderDocuments, getOrderJobType, getOrderPickup, getOrderStops } from "@/server/data/orders";
 import { OrderDocuments } from "@/components/orders/order-documents";
 import { getUserNames } from "@/server/data/quotes";
@@ -52,6 +51,7 @@ import { closedDaysOrEmpty } from "@/server/data/closed-days";
 import { closedDayLabels } from "@/lib/closed-days";
 import { getOrderOrigin } from "@/server/data/standing-jobs";
 import { weekdayName, isoWeekday } from "@/lib/orders/standing-jobs";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Order" };
 
@@ -219,21 +219,24 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </Notice>
           </div>
         )}
-        {priceCheckPending(order) && order.status !== "canceled" && (
+        {priceCheckPending(order) && order.status !== "canceled" && (() => {
+          const copiedFrom = origin.repeatedFrom ? origin.repeatedFrom.order_number : origin.standingJob ? `standing job ${origin.standingJob.name}` : lines.some((l) => l.price_entered_by && l.price_source === "override") ? "an earlier order" : null;
+          return (
           <PriceCheckNotice
             check={{
               orderId: order.id,
               orderNumber: order.order_number,
               typedBy: who(order.price_check_requested_by ?? null),
               typedAt: formatDateTime(order.price_check_requested_at!, timezone),
-              lines: typedPriceLines(lines),
+              lines: typedPriceLines(lines, Boolean(copiedFrom)),
               correctable: correctableLines(lines),
-              copiedFrom: origin.repeatedFrom ? origin.repeatedFrom.order_number : lines.some((l) => l.price_entered_by && l.price_source === "override") ? "an earlier order" : null,
+              copiedFrom,
             }}
             canConfirm={canConfirmPrices(access)}
             canCorrect={can(access, "billing.manage")}
           />
-        )}
+          );
+        })()}
         {order.price_checked_at && (
           <Notice title="Price checked">
             {who(order.price_checked_by ?? null)} {priceCorrection ? "corrected and confirmed" : "confirmed"} the typed price on {formatDateTime(order.price_checked_at, timezone)}{order.price_check_note ? `: ${order.price_check_note}` : "."}
@@ -394,7 +397,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                         .map((t) => (
                           <Link key={t.id} href={`/tickets/${t.id}`} className="flex w-full items-center justify-end gap-2 text-sm hover:underline">
                             <span className="font-semibold tabular">{t.ticket_number}</span>
-                            <span className="tabular">{trimNumber(t.quantity)} {t.unit_code}</span>
+                            <span className="tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</span>
                             <TicketStatusBadge status={t.status} />
                           </Link>
                         ))}

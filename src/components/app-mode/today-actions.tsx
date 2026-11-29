@@ -94,7 +94,7 @@ export function TimeOffDecision({ id, name }: { id: string; name: string }) {
         onOpenChange={(o) => !o && setAction(null)}
         title={action === "approved" ? `Approve ${name}'s time off?` : `Deny ${name}'s time off?`}
         description={action === "approved"
-          ? "Approved leave blocks the driver for overlapping loads. Existing assignments are not canceled. You will see which ones need review."
+          ? "Approved leave blocks the driver for overlapping loads. Loads already assigned to them are not canceled: after you approve, you are told how many overlap the leave."
           : "The employee sees the decision and your reason."}
         confirmLabel={action === "approved" ? "Approve" : "Deny"}
         tone={action === "approved" ? "primary" : "danger"}

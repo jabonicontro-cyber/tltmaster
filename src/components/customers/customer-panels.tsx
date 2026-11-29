@@ -37,6 +37,8 @@ export function ContactsPanel({ customerId, contacts, canEdit }: { customerId: s
   const visible = contacts.filter((c) => showArchived || c.active);
 
   return (
+    // The Contacts section is a link target (#contacts), e.g. from Cash coming in: "Add a billing contact".
+    <div id="contacts" className="scroll-mt-24">
     <Card>
       <CardHeader
         title="Contacts"
@@ -116,6 +118,7 @@ export function ContactsPanel({ customerId, contacts, canEdit }: { customerId: s
         />
       )}
     </Card>
+    </div>
   );
 }
 

@@ -45,7 +45,11 @@ export function SecurityCard({ enrolled, aal2, required, reason, recoveryLeft, i
       <div className="space-y-4 px-5 pb-5 text-sm sm:px-6">
         {reason ? <p className="text-muted">{reason}</p> : null}
         {!enrolled ? (
-          <Link href="/mfa?next=/profile" className={buttonClasses("primary")}>Set Up Two-Step Verification</Link>
+          <>
+            <Link href="/mfa?next=/profile" className={buttonClasses("primary")}>Set Up Two-Step Verification</Link>
+            {/* Owner walkthrough 2026-11-29: say where "Move to a new phone" is before it exists. */}
+            <p className="text-muted">Once it is set up, this is also where you make new recovery codes and move to a new phone.</p>
+          </>
         ) : (
           <>
             {installed ? (

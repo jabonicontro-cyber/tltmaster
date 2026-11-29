@@ -1,7 +1,7 @@
 import { AccountantAccess, type AccountantRow } from "@/components/settings/accountant-access";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Building2, BookOpenCheck, LifeBuoy, Calculator, CalendarDays, CalendarPlus, Fuel, Navigation, Percent, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
+import { Building2, BookOpenCheck, LifeBuoy, Calculator, CalendarDays, CalendarPlus, CalendarX2, ClockAlert, Fuel, Navigation, Percent, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
 import {
   BrandingForm,
   CompanySettingsForm,
@@ -99,7 +99,7 @@ const IMPORT_STATUS: Record<string, { label: string; tone: "amber" | "green" | "
 };
 
 const TAB_ICONS: Record<string, LucideIcon> = {
-  company: Building2, numbering: Hash, costs: Calculator, "material-costs": Calculator, markups: Percent, fuel: Fuel, invoicing: Receipt, email: Mail, dispatch: Route, bases: MapPin, "time-off": CalendarDays,
+  company: Building2, "closed-days": CalendarX2, "end-of-day": ClockAlert, numbering: Hash, costs: Calculator, "material-costs": Calculator, markups: Percent, fuel: Fuel, invoicing: Receipt, email: Mail, dispatch: Route, bases: MapPin, "time-off": CalendarDays,
   permissions: Users, accountants: BookOpenCheck, support: LifeBuoy, security: Lock, sample: Database, import: Upload, "shift-offers": CalendarPlus, gps: Navigation, audit: ScrollText,
 };
 
@@ -111,6 +111,9 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "numbering", label: "Numbering", group: "Company", visible: (a) => can(a, "settings.manage") },
   { key: "email", label: "Email", group: "Company", visible: () => true },
   { key: "dispatch", label: "Dispatch rules", group: "Operations", visible: (a) => can(a, "settings.manage") || can(a, "dispatch.view") },
+  // Their own entries since the owner walkthrough 2026-11-29 (they were buried under Company and branding).
+  { key: "closed-days", label: "Closed days and holidays", group: "Operations", visible: () => true },
+  { key: "end-of-day", label: "End of day", group: "Operations", visible: () => true },
   { key: "bases", label: "Dispatch Bases", group: "Operations", visible: (a) => can(a, "settings.manage") || can(a, "users.manage") || can(a, "dispatch.view") },
   { key: "time-off", label: "Time off", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "shift-offers", label: "Shift offers", group: "Operations", visible: (a) => can(a, "settings.manage") },
@@ -159,16 +162,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   let content: React.ReactNode = null;
 
   if (tab === "company") {
-    const year = Number(today.slice(0, 4));
-    // Closed days (CD1, 20261120026200): shown once the database update is in.
-    const [settings, closed, thisYear, nextYear, allBases, closeOut] = await Promise.all([
-      getSettings(),
-      listClosedDays(today, addDays(today, 800)).catch(() => null),
-      closedDaySuggestions(year).catch(() => null),
-      closedDaySuggestions(year + 1).catch(() => null),
-      listBases().catch(() => null),
-      loadCloseOutTimes(),
-    ]);
+    const settings = await getSettings();
     content = (
       <>
         <CompanySettingsForm settings={settings} canEdit={can(access, "settings.manage")} />
@@ -181,28 +175,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         {"modules_off" in settings && (
           <div className="border-t border-line" id="modules">
             <ModulesForm off={modulesOff(settings.modules_off)} canEdit={can(access, "settings.manage")} />
-          </div>
-        )}
-        {/* Standing jobs (RO1): shown once the database update 20261120025100 is in, while Orders is switched on. */}
-        {typeof settings.standing_jobs_weekday === "number" && !modulesOff(settings.modules_off).includes("orders") && (
-          <div className="border-t border-line" id="standing-jobs">
-            <StandingJobsDayForm weekday={settings.standing_jobs_weekday} canEdit={can(access, "settings.manage")} />
-          </div>
-        )}
-        {closed !== null && (
-          <div className="border-t border-line">
-            <ClosedDaysSettings
-              closed={closed}
-              today={today}
-              suggestions={[{ year, items: thisYear ?? [] }, { year: year + 1, items: nextYear ?? [] }]}
-              bases={(allBases ?? []).filter((b) => b.active).map((b) => ({ id: b.id, name: b.name }))}
-              canEdit={can(access, "settings.manage")}
-            />
-          </div>
-        )}
-        {closeOut && (
-          <div className="border-t border-line">
-            <CloseOutSettings remindAt={closeOut.remindAt} showFrom={closeOut.showFrom} canEdit={can(access, "settings.manage")} />
           </div>
         )}
         <div className="border-t border-line">
@@ -220,6 +192,44 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </div>
         )}
       </>
+    );
+  } else if (tab === "closed-days") {
+    const year = Number(today.slice(0, 4));
+    // Closed days (CD1, 20261120026200): shown once the database update is in.
+    const [settings, closed, thisYear, nextYear, allBases] = await Promise.all([
+      getSettings(),
+      listClosedDays(today, addDays(today, 800)).catch(() => null),
+      closedDaySuggestions(year).catch(() => null),
+      closedDaySuggestions(year + 1).catch(() => null),
+      listBases().catch(() => null),
+    ]);
+    content = (
+      <>
+        {closed !== null ? (
+          <ClosedDaysSettings
+            closed={closed}
+            today={today}
+            suggestions={[{ year, items: thisYear ?? [] }, { year: year + 1, items: nextYear ?? [] }]}
+            bases={(allBases ?? []).filter((b) => b.active).map((b) => ({ id: b.id, name: b.name }))}
+            canEdit={can(access, "settings.manage")}
+          />
+        ) : (
+          <CardBody><p className="text-sm text-muted">Closed days need a database update that has not been installed yet.</p></CardBody>
+        )}
+        {/* Standing jobs (RO1): shown once the database update 20261120025100 is in, while Orders is switched on. */}
+        {typeof settings.standing_jobs_weekday === "number" && !modulesOff(settings.modules_off).includes("orders") && (
+          <div className="border-t border-line" id="standing-jobs">
+            <StandingJobsDayForm weekday={settings.standing_jobs_weekday} canEdit={can(access, "settings.manage")} />
+          </div>
+        )}
+      </>
+    );
+  } else if (tab === "end-of-day") {
+    const closeOut = await loadCloseOutTimes();
+    content = closeOut ? (
+      <CloseOutSettings remindAt={closeOut.remindAt} showFrom={closeOut.showFrom} canEdit={can(access, "settings.manage")} />
+    ) : (
+      <CardBody><p className="text-sm text-muted">End of day needs a database update that has not been installed yet.</p></CardBody>
     );
   } else if (tab === "costs") {
     // The cost per empty mile (B113, 20261120005300) when installed; otherwise the three original rates.
@@ -586,7 +596,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     );
   } else if (tab === "plan") {
     // Your Taviron plan (PAY1, 20261120025700). A demo shows a labelled sample (DEMO_TENANTS §2): demos are never billed.
-    if (access.isDemo) content = <TavironBillingDemo />;
+    if (access.isDemo) {
+      // The sample plan fits the demo's own size: its active trucks (not hired) and active dispatch bases.
+      const [trucks, bases] = await Promise.all([
+        supabase.from("trucks").select("id", { count: "exact", head: true }).eq("active", true).is("hauler_id", null),
+        listBases().catch(() => null),
+      ]);
+      content = <TavironBillingDemo trucks={trucks.count ?? 0} bases={Math.max(1, (bases ?? []).filter((b) => b.active).length)} />;
+    }
     else {
       const r = await supabase.rpc("taviron_billing");
       const err = !r.error ? null : ["PGRST202", "42883"].includes(r.error.code ?? "") ? "not_installed" as const : r.error.code === "42501" ? "refused" as const : "failed" as const;
@@ -654,10 +671,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                     <Link
                       href={`/settings?tab=${t.key}`}
                       aria-current={tab === t.key ? "page" : undefined}
-                      className={cn("flex h-9 items-center gap-2.5 rounded-control px-3 text-sm font-medium transition-colors", tab === t.key ? "bg-card text-ink shadow-xs ring-1 ring-line/60" : "text-muted hover:bg-ink/[0.04] hover:text-ink")}
+                      className={cn("flex min-h-9 items-center gap-2.5 rounded-control px-3 py-1.5 text-sm font-medium transition-colors", tab === t.key ? "bg-card text-ink shadow-xs ring-1 ring-line/60" : "text-muted hover:bg-ink/[0.04] hover:text-ink")}
                     >
                       <Icon className={cn("size-4 shrink-0", tab === t.key ? "text-brand-fg" : "")} aria-hidden />
-                      <span className="truncate">{t.label}</span>
+                      {/* Wraps rather than cutting a longer name ("Closed days and holidays"). */}
+                      <span className="min-w-0 leading-snug">{t.label}</span>
                     </Link>
                   </li>
                 );

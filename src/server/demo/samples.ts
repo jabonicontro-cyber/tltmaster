@@ -225,6 +225,11 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // days ago, so open orders priced before show the cost-increase warning), markups, an entered fuel price and typed miles
   // per gallon for all but one truck (its loads read "fuel cost not known"). Each part once per demo.
   note("costs, markups and fuel", await rpcCount(db, "demo_cost_samples"));
+  // Materials for a demo whose orders carry none (the hauling prospect demos; owner walkthrough 2026-11-29,
+  // 20261120027200): fictional materials with costs at the demo's pits (one went up two days ago) and a markup, then a
+  // delivered order and an open order priced before the increase, so Material costs, Markups, the cost-increase
+  // warning and Profit by material have data. Once per demo.
+  note("sample materials", await materialSamples(db, today));
   // Yard fuel tanks (FUEL3, 20261120026500), after the cost samples: a sample diesel and gas tank with priced deliveries,
   // drivers' fills over the last 19 days (topped up at each Refresh, once per day), weekly tank checks with one gap on
   // Fuel to check, and the fuel price back to receipts and yard tank after FIN1's sample price (only while that sample
@@ -999,6 +1004,59 @@ async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: str
     delivered++;
   }
   return { orderId: o.order_id, delivered };
+}
+
+export const SAMPLE_MATERIAL = "Crushed limestone 3/4 in (sample)";
+export const SAMPLE_MATERIAL_NOTE = "Demo: sample material order (fictional).";
+
+/**
+ * Sample materials for a demo without any (public.demo_material_samples, demo owner only), then, once, a delivered
+ * order of the sample limestone at the demo's first pit (two loads of 12 tons, three weekdays back, before the cost
+ * increase) and an open order priced five days ago, now below cost + markup. Through the normal order, dispatch and
+ * ticket paths; nothing before 20261120027200 is installed.
+ */
+async function materialSamples(db: Db, today: string): Promise<number> {
+  let n = await rpcCount(db, "demo_material_samples");
+  const mat = ((await db.from("materials").select("id").eq("name", SAMPLE_MATERIAL).eq("is_sample", true).maybeSingle()).data ?? null) as { id: string } | null;
+  if (!mat) return n;
+  const used = await db.from("order_lines").select("id").eq("material_id", mat.id).limit(1);
+  if (used.error || (used.data ?? []).length) return n;
+  const pit = (((await db.from("company_locations").select("id").eq("active", true).in("kind", ["quarry", "plant"]).order("name").limit(1)).data ?? [])[0] ?? null) as { id: string } | null;
+  // A customer of its own: not on credit hold, without a customer markup (so the material's markup applies), without
+  // invoices and without an order ready to bill (so the invoice and cash samples' customers are not changed).
+  const holds = await db.rpc("customer_credit_holds", { p_customers: null });
+  const exclude = new Set(((holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
+  for (const r of ((await db.from("markup_entries").select("customer_id").not("customer_id", "is", null)).data ?? []) as Array<{ customer_id: string }>) exclude.add(r.customer_id);
+  for (const r of ((await db.from("invoices").select("customer_id").limit(1000)).data ?? []) as Array<{ customer_id: string }>) exclude.add(r.customer_id);
+  const ready = ((await db.from("billing_order_status").select("order_id").eq("readiness", "ready").limit(1000)).data ?? []) as Array<{ order_id: string }>;
+  if (ready.length) {
+    for (const r of ((await db.from("orders").select("customer_id").in("id", ready.map((x) => x.order_id))).data ?? []) as Array<{ customer_id: string }>) exclude.add(r.customer_id);
+  }
+  const base = await billingTemplate(db, exclude);
+  if (!base) return n;
+  const line = (rate: number): BillingLine => ({ kind: "material", calc_method: "per_unit", material_id: mat.id, description: SAMPLE_MATERIAL, unit_code: "ton", unit_rate_cents: rate, taxable: true });
+  const setPickup = async (orderId: string) => {
+    if (!pit) return;
+    const { error } = await db.rpc("set_order_pickup", { p_order: orderId, p_location: pit.id });
+    if (error && !missing(error)) throw new Error(`Demo samples (sample material pickup): ${error.message}`);
+  };
+  // Delivered, $26.50 a ton delivered (the haul included).
+  const delivered = await deliveredOrder(db, { ...base, src: line(2650) }, weekdayOnOrBefore(addDays(today, -3)), SAMPLE_MATERIAL_NOTE);
+  await setPickup(delivered.orderId);
+  n += 1 + delivered.delivered;
+  // Open, priced five days ago at $21.00 a ton (cost $11.50 + 80% = $20.70 then): the cost went up to $13.35 since, so
+  // it is now below cost + markup ($24.03).
+  const day = weekdayOnOrAfter(addDays(today, 2));
+  const open = (await must("sample material order", db.rpc("save_order_draft", { p_payload: {
+    customer_id: base.customer_id, order_date: addDays(today, -5), project_name: `${base.site_label ?? "Site"} · ${SAMPLE_MATERIAL}`,
+    job_instructions: SAMPLE_MATERIAL_NOTE, site_label: base.site_label, site_line1: base.site_line1, site_city: base.site_city,
+    lines: [{ ...line(2100), quantity: "48" }],
+  } }))) as { order_id: string };
+  await must("confirm", db.rpc("set_order_status", { p_order_id: open.order_id, p_status: "confirmed", p_note: "" }));
+  await must("schedule", db.rpc("update_order_schedule", { p_order_id: open.order_id, p_expected_edit_seq: null, p_payload: { scheduled_start: day, scheduled_end: day } }));
+  await must("scheduled", db.rpc("set_order_status", { p_order_id: open.order_id, p_status: "scheduled", p_note: "" }));
+  await setPickup(open.order_id);
+  return n + 1;
 }
 
 /**

@@ -27,6 +27,7 @@ import { businessToday, getSettings } from "@/server/data/settings";
 import { CHECK_FILTERS, listLoadsAwaitingTickets, listTickets, photoCounts, resourceNames, ticketCounts, ticketViewFromParams, TICKET_VIEWS, type CheckFilter, type TicketView } from "@/server/data/tickets";
 import { getSay } from "@/server/industry";
 import { moduleIsOn } from "@/server/modules";
+import { formatUnitQuantity } from "@/lib/units";
 
 export async function generateMetadata() {
   const s = await getSettings().catch(() => null);
