@@ -84,13 +84,13 @@ export function TypedDateInput({
             setShown(true);
           }}
           onInvalid={() => setShown(true)}
-          className="h-10 w-[9.5rem] rounded-control border border-line bg-card pr-10 pl-2.5 text-[15px] text-ink tabular placeholder:text-muted/70 aria-invalid:border-critical"
+          className="h-10 pointer-coarse:h-11 w-[9.5rem] rounded-control border border-line bg-card pr-10 pl-2.5 text-[16px] sm:text-[15px] text-ink tabular placeholder:text-muted/70 aria-invalid:border-critical"
         />
         <button
           type="button"
           onClick={openCalendar}
           aria-label={`Open calendar for ${label}`}
-          className="absolute right-1 inline-flex size-8 items-center justify-center rounded text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-strong"
+          className="absolute right-1 inline-flex size-8 pointer-coarse:size-9 items-center justify-center rounded text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-strong"
         >
           <CalendarDays className="size-4" aria-hidden />
         </button>

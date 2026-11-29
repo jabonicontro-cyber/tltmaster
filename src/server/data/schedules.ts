@@ -28,14 +28,20 @@ export async function getScheduleWeek(from: string, days = 7): Promise<{ install
     if (MISSING.has(error.code ?? "")) return { installed: false, people: [] };
     throw new Error(error.message);
   }
-  const rows = (data ?? []) as Array<{ employee_id: string; full_name: string; department: string | null; work_date: string; status: ScheduleDay["status"]; start_time: string | null; end_time: string | null; overnight: boolean; break_minutes: number; source: ScheduleDay["source"]; reason: string; driver_id: string | null }>;
+  return { installed: true, people: toPeople(data) };
+}
+
+type RangeRow = { employee_id: string; full_name: string; department: string | null; work_date: string; status: ScheduleDay["status"]; start_time: string | null; end_time: string | null; overnight: boolean; break_minutes: number; source: ScheduleDay["source"]; reason: string; driver_id: string | null };
+
+function toPeople(data: unknown): SchedulePerson[] {
+  const rows = (data ?? []) as RangeRow[];
   const people = new Map<string, SchedulePerson>();
   for (const r of rows) {
     const p = people.get(r.employee_id) ?? { employeeId: r.employee_id, name: r.full_name, department: r.department, driverId: r.driver_id ?? null, days: [] };
     p.days.push({ date: r.work_date, status: r.status, start: r.start_time?.slice(0, 5) ?? null, end: r.end_time?.slice(0, 5) ?? null, overnight: r.overnight, breakMinutes: r.break_minutes, source: r.source, reason: r.reason ?? "" });
     people.set(r.employee_id, p);
   }
-  return { installed: true, people: [...people.values()] };
+  return [...people.values()];
 }
 
 /**
@@ -47,6 +53,11 @@ export async function getMyShifts(userId: string, from: string, days = 2): Promi
   const me = await supabase.from("employees").select("id").eq("user_id", userId).maybeSingle();
   const id = me.data?.id;
   if (me.error || !id) return null;
+  // Only the caller's own days (20261120026800, public.my_schedule_range): the company-wide range worked out every
+  // person's days first (about 13 s on My Day with 720 people). Before that update, the company-wide range as before.
+  const own = await supabase.rpc("my_schedule_range", { p_from: from, p_days: days });
+  if (!own.error) return toPeople(own.data).find((p) => p.employeeId === id)?.days ?? null;
+  if (!MISSING.has(own.error.code ?? "")) return null;
   const week = await getScheduleWeek(from, days).catch(() => null);
   if (!week?.installed) return null;
   return week.people.find((p) => p.employeeId === id)?.days ?? null;

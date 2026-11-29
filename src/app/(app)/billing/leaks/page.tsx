@@ -65,7 +65,7 @@ export default async function RevenueCheckPage({ searchParams }: { searchParams:
         <nav aria-label="Views" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">
           {[{ k: undefined, label: `Open (${open.length})` }, { k: "checked", label: `Checked (${checked.length})` }].map((v) => (
             <Link key={v.label} href={q({ show: v.k })} aria-current={(v.k === "checked") === showChecked ? "page" : undefined}
-              className={cn("flex h-8 items-center rounded-full px-4 font-semibold", (v.k === "checked") === showChecked ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
+              className={cn("flex h-8 pointer-coarse:h-11 items-center rounded-full px-4 font-semibold", (v.k === "checked") === showChecked ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
               <span className="pill-text">{v.label}</span>
             </Link>
           ))}

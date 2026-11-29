@@ -266,7 +266,7 @@ export function SmartDispatch({ plans, from, to, horizon, canEdit, timezone, bac
       <nav aria-label="Smart Dispatch period" className="flex justify-end border-b border-line/70 px-5 py-2 sm:px-6"><span className="flex gap-0.5 rounded-full bg-ink/[0.05] p-0.5 text-xs font-semibold">
         {[1, 3, 7].map((d) => (
           <Link key={d} href={`/dispatch?horizon=${d}`} aria-current={d === horizon ? "page" : undefined}
-            className={`rounded-full px-3 py-1 transition-colors ${d === horizon ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"}`}>
+            className={`inline-flex items-center rounded-full px-3 py-1 pointer-coarse:min-h-10 transition-colors ${d === horizon ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"}`}>
             {d === 1 ? "Today" : `${d} days`}
           </Link>
         ))}

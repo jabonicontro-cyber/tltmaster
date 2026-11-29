@@ -17,7 +17,7 @@ export function QuoteLinesTable({ lines }: { lines: Array<Omit<QuoteLineRow, "qu
   const amounts = lines.some((l) => l.amount_cents !== null);
   return (
     <TableWrap>
-      <Table>
+      <Table stack>
         <thead>
           <tr>
             <Th className="w-10">#</Th>
@@ -31,8 +31,8 @@ export function QuoteLinesTable({ lines }: { lines: Array<Omit<QuoteLineRow, "qu
         <tbody>
           {lines.map((l) => (
             <Tr key={l.id}>
-              <Td className="text-muted tabular">{l.line_no}</Td>
-              <Td>
+              <Td empty className="text-muted tabular">{l.line_no}</Td>
+              <Td primary>
                 <div className="font-medium">{l.description}</div>
                 <div className="mt-0.5 flex flex-wrap gap-1.5 text-xs text-muted">
                   <span>{CHARGE_KIND_LABELS[l.kind]}</span>
@@ -47,11 +47,11 @@ export function QuoteLinesTable({ lines }: { lines: Array<Omit<QuoteLineRow, "qu
                   {l.taxable && <span>· Taxable</span>}
                 </div>
               </Td>
-              <Td align="right">{l.quantity !== null ? formatQuantity(numericToMilli(l.quantity) ?? 0) : ""}</Td>
-              <Td>{l.unit_label}</Td>
-              <Td align="right">{l.calc_method === "per_unit" ? formatCents(l.unit_rate_cents ?? 0) : formatBp(l.percent_bp ?? 0)}</Td>
+              <Td align="right" label="Qty">{l.quantity !== null ? formatQuantity(numericToMilli(l.quantity) ?? 0) : ""}</Td>
+              <Td label="Unit">{l.unit_label}</Td>
+              <Td align="right" label="Rate">{l.calc_method === "per_unit" ? formatCents(l.unit_rate_cents ?? 0) : formatBp(l.percent_bp ?? 0)}</Td>
               {amounts && (
-                <Td align="right" className={(l.amount_cents ?? 0) < 0 ? "font-semibold text-green-800" : "font-semibold"}>
+                <Td align="right" label="Amount" className={(l.amount_cents ?? 0) < 0 ? "font-semibold text-green-800" : "font-semibold"}>
                   {formatCents(l.amount_cents ?? 0)}
                 </Td>
               )}

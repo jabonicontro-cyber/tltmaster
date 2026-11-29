@@ -7,7 +7,8 @@ import { driverTabs, isDriverOnly, isMechanicOnly, mechanicTabs, type DriverTab 
  * shows the focused phone app (drivers My Day, mechanics My jobs, everyone else Today) and sends anything else to the
  * full website. App mode only ever narrows what is shown: it grants nothing, every page and action still checks the
  * person's permissions on the server and in the database, and a spoofed marker only gives a narrower screen. Without the
- * marker (the normal website and the home-screen install) nothing changes. docs/COMPANION_APP.md §2a.
+ * marker, phones get the same focused app too (MOB1 below, docs/COMPANION_APP.md §2c); tablets and computers keep the
+ * full website. docs/COMPANION_APP.md §2a.
  */
 
 /** The marker the native shell appends to the user agent (Capacitor `appendUserAgent`). */
@@ -19,6 +20,46 @@ const MARKER = /(?:^|[\s;(])TavironApp\/1(?:\.\d+)*(?=$|[\s;)])/;
 /** Whether a request comes from the store app. Only narrows the interface (see above). */
 export function isAppUserAgent(userAgent: string | null | undefined): boolean {
   return Boolean(userAgent) && MARKER.test(userAgent!);
+}
+
+/**
+ * Phones get the focused app too (MOB1, owner 2026-11-28): on an iPhone or Android phone, in the browser or added to the
+ * home screen, Taviron opens the same per-role app as the store app (drivers My Day, mechanics My jobs, everyone else
+ * Today), with "Full website" one tap away. Tablets, iPads and computers keep the full website. Like the store app it
+ * only narrows what is shown first; it grants nothing.
+ *
+ * The person's choice, remembered on this phone: "full" (the full website) or "phone" (the focused app, the default).
+ */
+export const VIEW_COOKIE = "taviron-view";
+export type ViewChoice = "full" | "phone";
+export const parseViewChoice = (value: string | null | undefined): ViewChoice | null => (value === "full" || value === "phone" ? value : null);
+
+/**
+ * Whether a request comes from a phone, from its user agent and the `Sec-CH-UA-Mobile` client hint, never from the screen
+ * width. iPads (including iPadOS's desktop-class "Macintosh" user agent), Android tablets (no "Mobile" in the user agent,
+ * `?0` from Chromium) and computers are not phones. A computer's user agent wins over a `?1` hint (a desktop browser's
+ * device emulation), and Chromium's own `?0` wins over a phone user agent ("Request desktop site").
+ */
+export function isPhoneRequest(userAgent: string | null | undefined, chMobile?: string | null): boolean {
+  const ua = userAgent ?? "";
+  if (!ua) return false;
+  if (/iPad|Tablet|PlayBook|Kindle|Silk\//i.test(ua)) return false;
+  const phoneOs = /iPhone|iPod|Android/.test(ua);
+  if (!phoneOs && /Macintosh|Windows NT|X11|CrOS/.test(ua)) return false;
+  const hint = chMobile?.trim();
+  if (hint === "?0") return false;
+  if (hint === "?1") return true;
+  return /iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua)) || /Windows Phone|IEMobile/.test(ua);
+}
+
+/** Phone app mode: a phone whose person has not chosen the full website. */
+export function isPhoneAppMode(userAgent: string | null | undefined, chMobile: string | null | undefined, choice: string | null | undefined): boolean {
+  return isPhoneRequest(userAgent, chMobile) && parseViewChoice(choice) !== "full";
+}
+
+/** The switch between the two views: sets the choice on this phone and opens `next` (a path on this site). */
+export function viewSwitchHref(to: ViewChoice, next: string): string {
+  return `/api/view-mode?to=${to}&next=${encodeURIComponent(next)}`;
 }
 
 /**

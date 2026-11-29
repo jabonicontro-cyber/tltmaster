@@ -779,6 +779,34 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(r1.added).toBeGreaterThanOrEqual(0);
   }, 240_000);
 
+  // Owner 2026-11-28 (iPhone, 7:16 PM): the Driver preview's My Day read "Loads today 0". Every driver who signs in has,
+  // at any hour, a load under way (left the pickup), one still to come, and one delivered today without its ticket; the
+  // relief day used to be given once, at fixed clock times. A repeat adds none.
+  it("drivers who sign in have a day under way at any hour: a load now, one to come, one delivered awaiting its ticket", async () => {
+    const today = todayIn(TZ);
+    await ensureFeatureSamples(as(w.owner), today);
+    const nowMin = (await q<{ m: number }>("select (extract(hour from now() at time zone $1) * 60 + extract(minute from now() at time zone $1))::int m", [TZ])).rows[0].m;
+    const loads = (await q<{ starts_at: Date; ends_at: Date; load_date: string; ticketed: boolean; left_pickup: boolean }>(
+      `select l.starts_at, l.ends_at, l.load_date::text, exists (select 1 from public.delivery_tickets t where t.load_id = l.id) ticketed,
+              exists (select 1 from public.load_stop_times s where s.load_id = l.id and s.stop = 'pickup' and s.departed_at is not null) left_pickup
+         from public.dispatch_assignments a join public.order_loads l on l.id = a.load_id join public.drivers d on d.id = a.driver_id
+        where a.company_id = $1 and a.status = 'active' and d.user_id = $2 and l.status <> 'canceled' and l.load_date >= $3::date`, [w.company, w.owner, today])).rows;
+    const now = Date.now();
+    const todays = loads.filter((l) => l.load_date === today);
+    if (nowMin >= 20 && nowMin <= 1430) {
+      const under = todays.filter((l) => l.starts_at.getTime() <= now && now < l.ends_at.getTime());
+      expect(under.length, "a load under way now").toBeGreaterThan(0);
+      if (nowMin >= 60) expect(under.some((l) => l.left_pickup), "left the pickup").toBe(true);
+    }
+    expect(loads.some((l) => l.starts_at.getTime() > now), "a load still to come (today, or tomorrow morning late at night)").toBe(true);
+    if (nowMin >= 120) expect(todays.some((l) => l.ends_at.getTime() <= now && !l.ticketed), "delivered today, ticket not entered").toBe(true);
+    // My Day itself (the driver's own view) lists today's loads.
+    const home = (await as(w.owner).rpc("driver_portal_home")).data as { assignments?: Array<{ load: { date: string } }> } | null;
+    expect((home?.assignments ?? []).filter((a) => a.load?.date === today).length).toBeGreaterThan(0);
+    // A repeat adds nothing.
+    expect((await ensureFeatureSamples(as(w.owner), today)).features).not.toContain("today's loads for drivers who sign in");
+  }, 240_000);
+
   // Late in the day the seed's own same-day orders are delivered and become ready by themselves; the Handed off example
   // must still be added (it was skipped whenever any order was ready). Recreated here on this fictional demo company by
   // removing its handoff (fixture only: the guard triggers are bypassed inside this one transaction).

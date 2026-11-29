@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  implausibleQuantity, nextLoad, nextLoadLine, pickInspectionTruck, preTripBanner, preTripProgress, reportEquipmentLabel,
+  dayLine, implausibleQuantity, nextLoad, nextLoadLine, pickInspectionTruck, preTripBanner, preTripProgress, reportEquipmentLabel,
   restrictedTrucks, stopButtonLabel, ticketRef, todaysTrucks,
 } from "@/lib/driver/my-day";
 import { hoursBetween, hoursShort, scheduleSummary, scheduledHours, usesText } from "@/lib/time-off";
@@ -19,6 +19,33 @@ describe("the next load", () => {
     expect(nextLoad([load(TODAY, "07:30:00", "103", 1), load(TODAY, "09:00:00", "101")], TODAY)?.truck).toBe("101");
     expect(nextLoad([load(TODAY, "07:30:00", "103", 1)], TODAY)).toBeNull();
     expect(nextLoad([load("2030-04-03", "05:00:00", "103")], TODAY)).toBeNull();
+  });
+
+  // Owner 2026-11-28: "Next: 7:30 AM" showed in the evening. A load is done once it has a ticket, the job site was
+  // left, or its window is over without the driver on it.
+  it("skips loads that are done, and says so when the whole day is done, with tomorrow's first load", () => {
+    type L = ReturnType<typeof load> & { load: { end_time?: string }; id: string };
+    const timed = (id: string, date: string, start: string, end: string, truck: string, tickets = 0): L => ({ ...load(date, start, truck, tickets), load: { date, start_time: start, end_time: end }, id });
+    const morning = timed("a", TODAY, "07:30:00", "08:30:00", "103");
+    const noon = timed("b", TODAY, "12:00:00", "13:00:00", "101");
+    const evening = timed("c", TODAY, "18:00:00", "19:30:00", "101");
+    const tomorrow = timed("d", "2030-04-03", "07:00:00", "08:00:00", "103");
+    const all = [morning, noon, evening, tomorrow];
+    const place = () => ({ pickup: "North Pit" });
+    // At 2 PM: the morning's and noon's windows are over, so the evening load is next.
+    expect(nextLoad(all, TODAY, { nowTime: "14:00:00" })?.id).toBe("c");
+    // Still on the noon load (arrived, not left the site): it stays next.
+    expect(nextLoad(all, TODAY, { nowTime: "14:00:00", started: (a) => a.id === "b" })?.id).toBe("b");
+    // Delivered (left the site) before its window ends: done.
+    expect(nextLoad(all, TODAY, { nowTime: "18:30:00", delivered: (a) => a.id === "c" })).toBeNull();
+    // At 8 PM everything is done: one plain line, with tomorrow's first load.
+    expect(dayLine(all, TODAY, { nowTime: "20:00:00" }, place)).toMatchObject({ text: "All loads done for today · Tomorrow: 7:00 AM · Pick up at North Pit · Truck 103", allDone: true, load: null });
+    expect(dayLine([morning], TODAY, { nowTime: "20:00:00" }, place)?.text).toBe("All loads done for today");
+    expect(dayLine(all, TODAY, { nowTime: "07:00:00" }, place)?.text).toBe("Next: 7:30 AM · Pick up at North Pit · Truck 103");
+    // No loads today: no line (the figures say so).
+    expect(dayLine([tomorrow], TODAY, { nowTime: "07:00:00" }, place)).toBeNull();
+    // An overnight window (ends after midnight) is not over in the evening.
+    expect(nextLoad([timed("n", TODAY, "22:00:00", "02:00:00", "101")], TODAY, { nowTime: "23:00:00" })?.id).toBe("n");
   });
 
   it("reads as one plain line, with the pickup when known", () => {

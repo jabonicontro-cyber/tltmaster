@@ -23,19 +23,29 @@ import { BillingBanner } from "@/components/layout/billing-banner";
 import { getBillingNotice } from "@/server/payments/notice";
 import { createClient } from "@/server/supabase/server";
 import { autoRefreshDemo } from "@/server/demo/auto-refresh";
-import { isAppMode } from "@/server/app-mode";
+import { appModeSource, isPhoneOnFullWebsite } from "@/server/app-mode";
 
-/** The store app draws edge to edge (under the status bar and the home indicator); the shell keeps clear of both. */
-export async function generateViewport(): Promise<Viewport> {
-  return (await isAppMode()) ? { viewportFit: "cover" } : {};
-}
+/**
+ * Edge to edge on every phone (mobile polish 2026-11-29): the store app draws under the status bar and the home
+ * indicator, and a phone browser under the home indicator and, in landscape, beside the notch. Without viewport-fit=cover
+ * every env(safe-area-inset-*) is 0, so the floating tab bar, sticky Send buttons and the selected-loads bar sat on the
+ * home indicator; the shell and those bars pad themselves back out (globals.css .app-root, driver-tab-bar.tsx).
+ * The browser bar follows the app's page colour (light and dark surface), not the website's navy.
+ */
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f3f4f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#0e0f11" },
+  ],
+};
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const access = await requireAccess();
   // Own employee avatar (fallback when there is no profile photo) and whether this login drives.
   const supabase = await createClient();
   // Everything the shell shows, read together after the access check (one round trip, not two in a row).
-  const [companies, staffLevel, profile, persona, branding, accessibility, appMode, billingNotice, ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
+  const [companies, staffLevel, profile, persona, branding, accessibility, appSource, billingNotice, ownEmployee, ownDriver, ownPresence, commSettings, welcomed, invitations] = await Promise.all([
     myCompanies(),
     platformStaffLevel(),
     getMyProfile(),
@@ -47,7 +57,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     ),
     getMyAccessibility(),
     // The Taviron store app (APP1): its own tabs and no website menu. It only narrows what is shown.
-    isAppMode(),
+    appModeSource(),
     // Taviron billing (PAY1): a failed payment for the owner; read-only for everyone (20261120025710).
     getBillingNotice(),
     supabase.from("employees").select("avatar_key").eq("user_id", access.userId).maybeSingle(),
@@ -88,5 +98,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const shownPersona = platformAdmin ? null : persona;
   const picture = platformAdmin ? personPhoto(access.userId, profile?.photoUpdatedAt, "") : personPhoto(access.userId, profile?.photoUpdatedAt, persona?.avatarKey || ownAvatarKey);
   const me = shownPersona || profile ? { name: shownPersona?.name || profile?.displayName || profile?.fullName || access.fullName || "", photo: picture.src, fallbackPhoto: picture.fallbackSrc, presence } : null;
-  return <AppShell access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} /><BillingBanner notice={billingNotice} />{children}</AppShell>;
+  const appMode = appSource !== null;
+  // Phones (MOB1): the switch to the full website from the phone view, and back from the full website on a phone.
+  const viewSwitch = appSource === "phone" ? "full" : appSource === null && (await isPhoneOnFullWebsite()) ? "phone" : null;
+  return <AppShell viewSwitch={viewSwitch} access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} /><BillingBanner notice={billingNotice} />{children}</AppShell>;
 }

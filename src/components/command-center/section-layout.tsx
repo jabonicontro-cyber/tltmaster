@@ -75,7 +75,7 @@ export function SectionLayout({ sections, initial }: { sections: Section[]; init
             onClick={() => toggle(id)}
             aria-expanded={!isCollapsed}
             aria-controls={`section-body-${id}`}
-            className="group flex min-w-0 items-center gap-2 rounded-full text-left"
+            className="group flex min-w-0 items-center gap-2 rounded-full text-left pointer-coarse:min-h-11"
           >
             <h2 id={`section-${id}`} className="text-lg font-semibold tracking-[-0.015em] text-ink">{s.title}</h2>
             {isCollapsed ? <ChevronRight className="size-4 shrink-0 text-muted transition-colors group-hover:text-ink" aria-hidden /> : <ChevronDown className="size-4 shrink-0 text-muted transition-colors group-hover:text-ink" aria-hidden />}

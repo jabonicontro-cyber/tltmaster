@@ -9,19 +9,21 @@ import { ensureFeatureSamples, refreshSummary } from "./samples";
 
 // Demos refresh themselves (owner 2026-10-25; migration 20261120002800). When a demo owner opens a demo company, the
 // same additive refresh as Admin → Demo → "Refresh demo data" runs after the page is sent, once per deployed version,
-// day and six-hour window (refreshKey). The database decides whether to run (demo_auto_refresh_claim: demo, owner, not yet at this version
+// day and two-hour window (refreshKey). The database decides whether to run (demo_auto_refresh_claim: demo, owner, not yet at this version
 // and day, nothing in progress); real companies are never refreshed. A failure is recorded and retried an hour later.
 
 /** The deployed build; each deployment is a new version. */
 export const DEMO_SAMPLES_VERSION = process.env.VERCEL_GIT_COMMIT_SHA || "local";
 
 /**
- * The claim key: the build plus a six-hour window. A database update applied after the deployment (the migration
- * workflow runs after CI, and destructive-looking ones wait for the owner) therefore reaches the demos within six
- * hours instead of the next day. The refresh only adds what is missing, so the extra runs change nothing otherwise.
+ * The claim key: the build plus a two-hour window. A database update applied after the deployment (the migration
+ * workflow runs after CI, and destructive-looking ones wait for the owner) therefore reaches the demos within two
+ * hours instead of the next day, and the drivers who sign in keep a load under way and one still to come at any time
+ * of day (samples.ts signedInDriverDay, whose windows match this interval; owner 2026-11-28). The refresh only adds
+ * what is missing, so the extra runs change nothing otherwise. It was six hours before 2026-11-29.
  */
 export function refreshKey(now = new Date()): string {
-  return `${DEMO_SAMPLES_VERSION}@${Math.floor(now.getUTCHours() / 6)}`;
+  return `${DEMO_SAMPLES_VERSION}@${Math.floor(now.getUTCHours() / 2)}`;
 }
 
 export async function autoRefreshDemo(db: SupabaseClient): Promise<void> {

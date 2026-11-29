@@ -174,7 +174,7 @@ function Figure({ id, href, children, ...tile }: { id: string; href: string; ico
       data-testid={`today-${id}`}
       data-value={tile.value}
       aria-label={`${tile.label}: ${tile.value}. Show the list`}
-      className="group relative block min-w-0 rounded-panel focus-visible:outline-2 focus-visible:outline-strong [&>div]:h-full active:[&>div]:bg-surface"
+      className="group relative block min-w-0 rounded-panel focus-visible:outline-2 focus-visible:outline-strong [&>div]:h-full [&>div]:pr-8 active:[&>div]:bg-surface"
     >
       <StatTile {...tile}>{children}</StatTile>
       <ChevronRight className="absolute top-4 right-3 size-4 text-muted" aria-hidden />

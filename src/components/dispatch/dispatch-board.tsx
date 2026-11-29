@@ -1227,14 +1227,14 @@ function LoadTickets({ tickets, canEnter, loadId, enterLabel }: { tickets: Dispa
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
       {tickets.map((t) => (
-        <Link key={t.id} href={`/tickets/${t.id}`} className="inline-flex items-center gap-1.5 hover:underline">
+        <Link key={t.id} href={`/tickets/${t.id}`} className="inline-flex items-center gap-1.5 pointer-coarse:min-h-11 hover:underline">
           <span className="font-semibold tabular">{t.ticket_number}</span>
           <span className="tabular">{trimNumber(t.quantity)} {t.unit_code}</span>
           <TicketStatusBadge status={t.status} />
         </Link>
       ))}
       {!tickets.length && canEnter && (
-        <Link href={`/tickets/new?load=${loadId}`} className="font-semibold text-brand-fg underline">
+        <Link href={`/tickets/new?load=${loadId}`} className="inline-flex items-center font-semibold text-brand-fg underline pointer-coarse:min-h-11">
           {enterLabel}
         </Link>
       )}

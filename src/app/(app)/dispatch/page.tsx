@@ -57,7 +57,7 @@ function ViewTabs({ view, date }: { view: View; date: string }) {
         const Icon = v.icon;
         return (
           <Link key={v.key} href={href} aria-current={view === v.key ? "page" : undefined}
-            className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold", view === v.key ? "bg-strong text-white" : "text-muted hover:bg-surface hover:text-ink")}>
+            className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 pointer-coarse:min-h-11 text-sm font-semibold", view === v.key ? "bg-strong text-white" : "text-muted hover:bg-surface hover:text-ink")}>
             <Icon className="size-4" aria-hidden /> {v.label}
           </Link>
         );

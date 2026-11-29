@@ -1,3 +1,4 @@
+import { addDays } from "@/lib/dates";
 import { formatTime } from "@/lib/orders/schedule";
 import type { Stop } from "@/lib/dispatch/wait-times";
 
@@ -12,21 +13,61 @@ export function todayInOrder<T extends LoadRef>(assignments: T[], today: string)
   return assignments.filter((a) => a.load.date === today).sort((a, b) => a.load.start_time.localeCompare(b.load.start_time));
 }
 
-/** The next load today: the earliest one without a ticket yet; null when every load of today has one (or there are none). */
-export function nextLoad<T extends LoadRef>(assignments: T[], today: string): T | null {
-  return todayInOrder(assignments, today).find((a) => a.tickets.length === 0) ?? null;
+/** What My Day knows about a load beyond its times: delivered (left the job site) or under way (arrived somewhere). */
+export interface LoadProgress<T> {
+  /** The time now in the company's time zone, "HH:MM:SS". Without it, loads are not judged by the clock. */
+  nowTime?: string;
+  delivered?: (a: T) => boolean;
+  started?: (a: T) => boolean;
+}
+
+/** A load whose planned window has ended by `nowTime` (an overnight window, ending after midnight, never has today). */
+function windowOver(a: LoadRef, nowTime: string | undefined): boolean {
+  const end = a.load.end_time;
+  if (!nowTime || !end) return false;
+  if (end <= a.load.start_time) return false;
+  return end <= nowTime;
+}
+
+/**
+ * The next load today that is not done: no ticket yet, not delivered, and either its planned window has not ended or
+ * the driver is still on it (arrived but not left the site). The evening no longer shows the morning's load as "Next"
+ * (owner 2026-11-28). Null when every load of today is done (or there are none).
+ */
+export function nextLoad<T extends LoadRef>(assignments: T[], today: string, progress: LoadProgress<T> = {}): T | null {
+  return todayInOrder(assignments, today).find((a) =>
+    a.tickets.length === 0 && !progress.delivered?.(a) && (!windowOver(a, progress.nowTime) || Boolean(progress.started?.(a))),
+  ) ?? null;
+}
+
+/** The first load tomorrow, or null. */
+export function tomorrowFirstLoad<T extends LoadRef>(assignments: T[], today: string): T | null {
+  return todayInOrder(assignments, addDays(today, 1))[0] ?? null;
 }
 
 /**
  * One plain line for the top of My Day: "Next: 7:30 AM · Pick up at River Gravel Pit · Truck 103". The pickup is
- * named when known, otherwise where the load goes; the truck only when one is assigned.
+ * named when known, otherwise where the load goes; the truck only when one is assigned. `label` "Tomorrow" for
+ * tomorrow's first load.
  */
-export function nextLoadLine(a: LoadRef, place: { pickup?: string | null; site?: string | null }): string {
+export function nextLoadLine(a: LoadRef, place: { pickup?: string | null; site?: string | null }, label = "Next"): string {
   const parts = [formatTime(a.load.start_time)];
   if (place.pickup) parts.push(`Pick up at ${place.pickup}`);
   else if (place.site) parts.push(`Deliver to ${place.site}`);
   if (a.truck) parts.push(`Truck ${a.truck}`);
-  return `Next: ${parts.filter(Boolean).join(" · ")}`;
+  return `${label}: ${parts.filter(Boolean).join(" · ")}`;
+}
+
+/**
+ * The top line of My Day: the next load that is not done; when every load of today is done, "All loads done for today",
+ * with tomorrow's first load after it when there is one. Null without loads today (the figures below say so).
+ */
+export function dayLine<T extends LoadRef>(assignments: T[], today: string, progress: LoadProgress<T>, place: (a: T) => { pickup?: string | null; site?: string | null }): { text: string; load: T | null; allDone: boolean } | null {
+  const next = nextLoad(assignments, today, progress);
+  if (next) return { text: nextLoadLine(next, place(next)), load: next, allDone: false };
+  if (todayInOrder(assignments, today).length === 0) return null;
+  const tomorrow = tomorrowFirstLoad(assignments, today);
+  return { text: tomorrow ? `All loads done for today · ${nextLoadLine(tomorrow, place(tomorrow), "Tomorrow")}` : "All loads done for today", load: null, allDone: true };
 }
 
 /** Unique trucks of today's loads, in the order the loads start (the trucks the driver needs today). */

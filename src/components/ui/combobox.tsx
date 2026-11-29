@@ -67,7 +67,7 @@ export function Combobox({
         disabled={disabled}
         autoComplete="off"
         className={cn(
-          "block h-10 w-full rounded-control border border-line bg-card pr-9 pl-3 text-[15px] shadow-xs placeholder:text-muted/70 focus:border-strong focus:ring-2 focus:ring-strong/15 focus:outline-none disabled:bg-surface",
+          "block h-10 pointer-coarse:h-11 w-full rounded-control border border-line bg-card pr-9 pl-3 text-[16px] sm:text-[15px] shadow-xs placeholder:text-muted/70 focus:border-strong focus:ring-2 focus:ring-strong/15 focus:outline-none disabled:bg-surface",
           invalid && "border-red-500",
         )}
         placeholder={selected ? selected.label : placeholder}
@@ -116,7 +116,7 @@ export function Combobox({
                   choose(o);
                 }}
                 onMouseEnter={() => setActive(i)}
-                className={cn("cursor-pointer px-3 py-2 text-[15px]", i === active && "bg-surface", o.value === value && "font-semibold")}
+                className={cn("cursor-pointer px-3 py-2 text-[15px] pointer-coarse:py-3", i === active && "bg-surface", o.value === value && "font-semibold")}
               >
                 {o.label}
                 {o.detail && <span className="ml-2 text-sm text-muted">{o.detail}</span>}

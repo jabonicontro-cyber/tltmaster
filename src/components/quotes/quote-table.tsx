@@ -23,13 +23,13 @@ export async function QuoteTable({ rows, today, showCustomer = true, timezone }:
   const showTotals = await seesSalesTotals();
   return (
     <TableWrap>
-      <Table>
+      <Table stack>
         <thead>
           <tr>
             <Th>Quote</Th>
             {showCustomer && <Th>Customer</Th>}
             <Th className="hidden md:table-cell">{say("Job site / project")}</Th>
-            <Th className="hidden sm:table-cell">Expires</Th>
+            <Th>Expires</Th>
             {showActivity && <Th className="hidden lg:table-cell">Last activity</Th>}
             <Th>Status</Th>
             {showTotals && <Th align="right">Total</Th>}
@@ -40,7 +40,7 @@ export async function QuoteTable({ rows, today, showCustomer = true, timezone }:
             const overdue = isPastExpiration(q.status, q.valid_until, today);
             return (
               <Tr key={q.id}>
-                <Td>
+                <Td primary>
                   <Link href={`/quotes/${q.id}`} className="font-semibold text-ink tabular hover:text-brand-fg hover:underline">
                     {q.quote_number}
                   </Link>
@@ -52,30 +52,30 @@ export async function QuoteTable({ rows, today, showCustomer = true, timezone }:
                   </div>
                 </Td>
                 {showCustomer && (
-                  <Td>
+                  <Td label="Customer">
                     <Link href={`/customers/${q.customer_id}`} className="hover:underline">
                       {q.customer_name}
                     </Link>
                   </Td>
                 )}
-                <Td className="hidden md:table-cell">
+                <Td label={say("Job site / project")} className="hidden md:table-cell">
                   <div>{q.project_name || q.site_label || q.site_line1 || <span className="text-muted">–</span>}</div>
                   {q.site_city && <div className="text-sm text-muted">{q.site_city}</div>}
                 </Td>
-                <Td className={`hidden whitespace-nowrap sm:table-cell ${overdue ? "font-semibold text-amber-800" : ""}`}>
+                <Td label="Expires" className={`whitespace-nowrap ${overdue ? "font-semibold text-amber-800" : ""}`}>
                   {formatDate(q.valid_until)}
                   {overdue && <div className="text-xs">Past expiration</div>}
                 </Td>
                 {showActivity && (
-                  <Td className="hidden whitespace-nowrap lg:table-cell">
+                  <Td label="Last activity" className="hidden whitespace-nowrap lg:table-cell">
                     {q.activity ? <><span className="text-ink">{activityLabel(q.activity, q.status)}</span> <span className="text-muted">{formatDate(todayIn(timezone, new Date(q.activity.at)))}</span></> : <span className="text-muted">–</span>}
                   </Td>
                 )}
-                <Td>
+                <Td label="Status">
                   <QuoteStatusBadge status={q.status} won={won} />
                 </Td>
                 {showTotals && (
-                  <Td align="right" className="font-semibold whitespace-nowrap">
+                  <Td align="right" label="Total" className="font-semibold whitespace-nowrap">
                     {q.total_cents !== null ? formatCents(q.total_cents) : "–"}
                   </Td>
                 )}

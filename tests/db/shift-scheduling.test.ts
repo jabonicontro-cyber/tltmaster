@@ -1,5 +1,7 @@
 // Shift scheduling and the dispatch shift check (20261120003300): weekly patterns, rotations, overnight shifts,
 // one-day changes, who may change them, company isolation, and dispatch assigning outside a shift only with a reason.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { addDays } from "@/lib/dates";
 import { pgError, pool, sampleIds, TOP_LINE, withSession, type Session } from "./helpers";
@@ -180,6 +182,65 @@ describe("dispatch shift check", () => {
       })();
       await s.as(dispatcher);
       expect((await pgError(s.query("select public.assign_load($1, $2, null, $3, '', null)", [tue, await (async () => { await s.as(office); const t = await truck(); await s.as(dispatcher); return t; })(), scheduled]))).message).toMatch(/Day off/);
+    });
+  });
+});
+
+// My Day's own shift (20261120026800, public.my_schedule_range): the same rows as schedule_range, for the caller's own
+// employee record only, whatever the caller may see of others; quick in the shared test company (hundreds of people).
+describe("my own schedule", () => {
+  it("returns only the caller's own days, never anyone else's, and is quick in a large company", async () => {
+    await withSession(async (s) => {
+      const mon = nextMonday(await businessToday(s));
+      const owner = await s.createUser("owner");
+      const driverUser = await s.createUser("driver");
+      await s.as(owner);
+      const ownerEmp = await insert(s, "employees", { full_name: "Owner With Login", department: "management", user_id: owner });
+      const driverEmp = await insert(s, "employees", { full_name: "Driver With Login", department: "operations", user_id: driverUser });
+      const other = await insert(s, "employees", { full_name: "Someone Else", department: "operations" });
+      const day = JSON.stringify([{ day: 0, start: "06:00", end: "14:00" }]);
+      for (const e of [ownerEmp, driverEmp, other]) await s.query("select public.schedule_set_pattern($1, 'weekly', 7, null, $2, $3::jsonb, '')", [e, mon, day]);
+
+      // The owner sees everyone in the company-wide range, and only themselves in their own.
+      const all = await s.query<{ employee_id: string }>("select distinct employee_id from public.schedule_range($1, 2)", [mon]);
+      expect(all.rows.map((r) => r.employee_id)).toEqual(expect.arrayContaining([ownerEmp, driverEmp, other]));
+      const t0 = Date.now();
+      const own = await s.query<{ employee_id: string; work_date: string; status: string; start_time: string | null }>("select employee_id, work_date::text, status, start_time::text from public.my_schedule_range($1, 2)", [mon]);
+      const ms = Date.now() - t0;
+      expect([...new Set(own.rows.map((r) => r.employee_id))]).toEqual([ownerEmp]);
+      expect(own.rows.map((r) => [r.work_date, r.status, r.start_time])).toEqual([[mon, "shift", "06:00:00"], [addDays(mon, 1), "off", null]]);
+      // The same rows as the company-wide range gives for that person.
+      const same = await s.query("select work_date::text, status, start_time::text, end_time::text, overnight, source from public.schedule_range($1, 2) where employee_id = $2", [mon, ownerEmp]);
+      const mine = await s.query("select work_date::text, status, start_time::text, end_time::text, overnight, source from public.my_schedule_range($1, 2)", [mon]);
+      expect(mine.rows).toEqual(same.rows);
+      expect(ms, "own range is quick").toBeLessThan(1000);
+
+      // A driver: their own days only.
+      await s.as(driverUser);
+      const driverSees = await s.query<{ employee_id: string }>("select employee_id from public.my_schedule_range($1, 7)", [mon]);
+      expect([...new Set(driverSees.rows.map((r) => r.employee_id))]).toEqual([driverEmp]);
+
+      // Someone in another company gets nothing; the day limit still applies.
+      const otherCompany = await s.createCompany("My Schedule Other Co (test)");
+      const outsider = await s.createUser("owner", { companyId: otherCompany });
+      await s.asAdmin();
+      await s.query("update public.profiles set active_company_id = $1 where id = $2", [otherCompany, outsider]);
+      await s.as(outsider);
+      expect((await s.query("select 1 from public.my_schedule_range($1, 7)", [mon])).rowCount).toBe(0);
+      expect((await pgError(s.query("select 1 from public.my_schedule_range($1, 43)", [mon]))).message).toMatch(/42 days/);
+    });
+  });
+
+  it("its rollback removes only the new function; the company-wide range keeps working", async () => {
+    const sql = readFileSync(join(__dirname, "../../supabase/rollbacks/20261120026800_my_schedule.down.sql"), "utf8").replace(/^\s*begin;\s*$/m, "").replace(/^\s*commit;\s*$/m, "");
+    await withSession(async (s) => {
+      await s.asAdmin();
+      await s.query(sql);
+      expect((await s.query("select to_regprocedure('public.my_schedule_range(date, integer)') r")).rows[0].r).toBeNull();
+      // The company-wide range and the rules it uses are untouched (My Day falls back to it).
+      for (const f of ["public.schedule_range(date, integer)", "private.shift_on(uuid, uuid, date)", "private.can_see_schedule(uuid, uuid)"]) {
+        expect((await s.query("select to_regprocedure($1) r", [f])).rows[0].r, f).not.toBeNull();
+      }
     });
   });
 });

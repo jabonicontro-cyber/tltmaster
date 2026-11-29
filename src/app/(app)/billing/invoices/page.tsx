@@ -142,23 +142,23 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           <EmptyState title={invoices.length ? "No invoices in this view" : "No invoices yet"} description={settings.issuer === "taviron" ? "Create an invoice from a handed-off order under Billing → Handed off." : "Invoices appear here once Taviron issues them."} />
         ) : (
           <TableWrap>
-            <Table aria-label="Invoices">
+            <Table stack aria-label="Invoices">
               <thead>
-                <tr><Th>Invoice</Th><Th>Customer</Th><Th className="hidden md:table-cell">Issued</Th><Th className="hidden sm:table-cell">Due</Th><Th align="right">Total</Th><Th align="right">Balance</Th><Th>Status</Th></tr>
+                <tr><Th>Invoice</Th><Th>Customer</Th><Th className="hidden md:table-cell">Issued</Th><Th>Due</Th><Th align="right">Total</Th><Th align="right">Balance</Th><Th>Status</Th></tr>
               </thead>
               <tbody>
                 {shown.map(({ i, state }) => (
                   <Tr key={i.id}>
-                    <Td>
+                    <Td primary>
                       <Link href={`/billing/invoices/${i.id}`} className="font-semibold tabular text-brand-fg hover:underline">{i.number ?? "Draft"}</Link>
                       <div className="text-xs text-muted">{ordersWord(i.order_number, true)} {i.order_number}</div>
                     </Td>
-                    <Td className="text-sm">{i.customer_name}</Td>
-                    <Td className="hidden text-sm tabular md:table-cell">{i.issue_date ? formatDate(i.issue_date) : "–"}</Td>
-                    <Td className={cn("hidden text-sm tabular sm:table-cell", state === "overdue" && "font-semibold text-critical")}>{i.due_date ? formatDate(i.due_date) : "–"}</Td>
-                    <Td align="right" className="tabular">{formatCents(i.total_cents)}</Td>
-                    <Td align="right" className="font-semibold tabular">{i.status === "issued" ? formatCents(balanceCents(i)) : "–"}</Td>
-                    <Td>
+                    <Td label="Customer" className="text-sm">{i.customer_name}</Td>
+                    <Td label="Issued" className="hidden text-sm tabular md:table-cell">{i.issue_date ? formatDate(i.issue_date) : "–"}</Td>
+                    <Td label="Due" className={cn("text-sm tabular", state === "overdue" && "font-semibold text-critical")}>{i.due_date ? formatDate(i.due_date) : "–"}</Td>
+                    <Td align="right" label="Total" className="tabular">{formatCents(i.total_cents)}</Td>
+                    <Td align="right" label="Balance" className="font-semibold tabular">{i.status === "issued" ? formatCents(balanceCents(i)) : "–"}</Td>
+                    <Td label="Status">
                       <Badge tone={STATE_LABEL[state].tone}>{STATE_LABEL[state].label}</Badge>
                       {i.status === "issued" && (overdueNeverSent(i, today)
                         ? <div className="mt-1"><Badge tone="critical-soft">Overdue, never sent</Badge></div>
