@@ -1044,6 +1044,9 @@ async function materialSamples(db: Db, today: string): Promise<number> {
   const delivered = await deliveredOrder(db, { ...base, src: line(2650) }, weekdayOnOrBefore(addDays(today, -3)), SAMPLE_MATERIAL_NOTE);
   await setPickup(delivered.orderId);
   n += 1 + delivered.delivered;
+  // Its assignments and ticket reviews get realistic past times like every other sample delivery (speed history runs
+  // earlier in ensureFeatureSamples, before this order exists); a later run then moves nothing.
+  await speedHistory(db);
   // Open, priced five days ago at $21.00 a ton (cost $11.50 + 80% = $20.70 then): the cost went up to $13.35 since, so
   // it is now below cost + markup ($24.03).
   const day = weekdayOnOrAfter(addDays(today, 2));

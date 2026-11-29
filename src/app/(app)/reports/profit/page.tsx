@@ -186,7 +186,7 @@ function ProfitBody({ loads, by, href, edit, fuelTypes }: { loads: ProfitLoad[];
 
       <p className="text-xs text-muted">
         Revenue: accepted tickets × the agreed rate (actual). Material: delivered quantity × your cost on the delivery day at the order&apos;s pickup location (actual).
-        A ticket written in loads counts as that many loads, and time, cost per load and fuel are counted for each of them.
+        A ticket written in loads counts as that many loads: cost per load is counted for each, and so are the planned hours and straight-line miles of a trip; a truck-day slot&apos;s hours and GPS miles already cover every trip and count once.
         Time: planned hours × your truck and driver rates (estimated). Fixed: your cost per load (estimated). Fuel: miles × the fuel price ÷ the truck&apos;s miles per gallon
         (estimated); the fuel price is your entered price, or the 14-day average of your fuel receipts and yard-tank fills (each fill at its tank&apos;s average cost); miles are GPS miles when a GPS provider is connected, otherwise straight-line from the pickup to the job site to the truck&apos;s next pickup (or back to the yard after its last load), with no padding.
       </p>
@@ -221,11 +221,11 @@ function LoadTable({ loads, fuelTypes }: { loads: ProfitLoad[]; fuelTypes: Map<s
                 <Td label="Truck" className="hidden md:table-cell">{l.truckUnit ?? <span className="text-muted">No truck</span>}{l.hired && <span className="block text-xs text-muted">hired</span>}</Td>
                 <Td align="right" label="Revenue"><Figure value={money(l.revenueCents)} missing="Not priced" /></Td>
                 <Td align="right" label="Material cost"><Figure value={money(l.materialCostCents)} missing="Not entered" /></Td>
-                <Td align="right" label="Time" className="hidden md:table-cell"><Figure value={money(l.timeCostCents)} />{l.hours !== null && <span className="block text-xs text-muted tabular">{l.loadCount !== 1 ? `${l.hours} h × ${l.loadCount}` : `${l.hours} h`}</span>}</Td>
+                <Td align="right" label="Time" className="hidden md:table-cell"><Figure value={money(l.timeCostCents)} />{l.hours !== null && <span className="block text-xs text-muted tabular">{l.timeLoads !== 1 ? `${l.hours} h × ${l.timeLoads}` : `${l.hours} h`}</span>}</Td>
                 <Td align="right" label="Per load" className="hidden md:table-cell"><Figure value={money(l.fixedCents)} /></Td>
                 <Td align="right" label="Fuel">
                   <Figure value={money(l.fuelCents)} missing="Not known" />
-                  <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi${l.loadCount !== 1 ? ` per load × ${l.loadCount}` : ""}, ${milesLabel(l)}` : milesLabel(l)}</span>
+                  <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi${l.milesLoads !== 1 ? ` per load × ${l.milesLoads}` : ""}, ${milesLabel(l)}` : milesLabel(l)}</span>
                   {l.fuelPriceMills !== null && fuelPriceShortLabel(l.fuelPriceSource) && (
                     <span className="block max-w-48 text-xs text-muted" data-testid="profit-fuel-price">{fuelPriceLabel(l.fuelPriceMills)}/gal{fuelTypes && l.truckId ? ` ${fuelTypes.get(l.truckId) ?? "diesel"}` : ""}, {fuelPriceShortLabel(l.fuelPriceSource)}</span>
                   )}

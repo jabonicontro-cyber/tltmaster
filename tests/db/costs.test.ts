@@ -502,6 +502,7 @@ describe("profit per load counts loads (owner walkthrough 2026-11-29, 2026112002
       expect(Number(many.time_cost_cents)).toBe(12 * 9000);
       expect(Number(many.fixed_cents)).toBe(12 * 1500);
       expect(Number(many.fuel_cents)).toBe(Math.round(Number(many.miles) * 12 * 400 / 6.91));
+      expect([Number((many as unknown as { time_loads: string }).time_loads), Number((many as unknown as { miles_loads: string }).miles_loads)]).toEqual([12, 12]);
       // So the 12-load ticket's margin is in line with a single load's, not 98%.
       expect(Math.abs(many.margin_bp - one.margin_bp)).toBeLessThan(800);
       expect(Number(many.profit_cents)).toBe(12 * 64000 - 12 * 9000 - 12 * 1500 - Number(many.fuel_cents));
@@ -515,6 +516,97 @@ describe("profit per load counts loads (owner walkthrough 2026-11-29, 2026112002
       await s.as(await s.createUser("dispatcher"));
       expect((await pgError(s.query("select * from public.profit_loads($1, $1)", [yesterday]))).code).toBe("42501");
       expect((await pgError(s.query("select public.report_profit($1, $1)", [yesterday]))).code).toBe("42501");
+    });
+  });
+});
+
+describe("profit per load on truck-day slots and two per-load lines (security review 2026-11-29, 20261120027200)", () => {
+  type Row = { order_id: string; load_count: string; time_loads: string; miles_loads: string; tickets: number; hours: string; time_cost_cents: string; fixed_cents: string; miles: string | null; miles_source: string | null; fuel_cents: string | null; revenue_cents: string };
+  async function setup(s: Session) {
+    const owner = await s.createUser("owner");
+    const today = await businessToday(s);
+    const day = addDays(today, -1);
+    const ids = await sampleIds(s);
+    const f = await fleet(s, owner, day);
+    const pit = await location(s, "Slot Pit (test)", 40, -88);
+    await s.asAdmin();
+    const site = (await s.query<{ id: string }>("insert into public.customer_sites (company_id, customer_id, label, line1, latitude, longitude) values ($1, $2, 'Slot site (test)', '3 Slot Rd', 41, -88) returning id", [TOP_LINE, ids.customerId])).rows[0].id;
+    await s.query("update public.company_settings set yard_latitude = 40, yard_longitude = -88 where company_id = $1", [TOP_LINE]);
+    await s.query("delete from public.fuel_price_entries where company_id = $1", [TOP_LINE]);
+    await s.as(owner);
+    await s.query("select public.set_cost_rates(6000, 3000, 1500)");
+    await s.query("select public.set_fuel_price(4000, $1, '')", [addDays(today, -30)]);
+    await s.query("select public.set_truck_mpg($1, 6.91)", [f.t1]);
+    const order = async (lines: object[]) => {
+      await s.as(owner);
+      const id = (await s.query<{ r: { order_id: string } }>("select public.save_order_draft($1::jsonb) as r", [JSON.stringify({
+        site_line1: "3 Slot Rd (test)", customer_id: ids.customerId, order_date: addDays(today, -2), lines,
+      })])).rows[0].r.order_id;
+      await s.query("select public.set_order_status($1, 'confirmed', '')", [id]);
+      await s.query("select public.update_order_schedule($1, null, $2::jsonb)", [id, JSON.stringify({ scheduled_start: addDays(today, -2), scheduled_end: addDays(today, 2) })]);
+      await s.query("select public.set_order_status($1, 'scheduled', '')", [id]);
+      await s.asAdmin();
+      await s.query("update public.orders set site_id = $2, pickup_location_id = $3 where id = $1", [id, site, pit]);
+      const ls = (await s.query<{ id: string }>("select id from public.order_lines where order_id = $1 order by line_no", [id])).rows.map((r) => r.id);
+      await s.as(owner);
+      return { id, lines: ls };
+    };
+    const ticket = async (loadId: string, line: string, time: string) => {
+      await s.as(owner);
+      const t = (await s.query<{ r: { ticket_id: string } }>("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
+        load_id: loadId, order_line_id: line, delivered_date: day, delivered_time: time, quantity: "1", unit_code: "load", external_reference: `TD-${randomUUID().slice(0, 8)}`, confirm_duplicate: true,
+      })])).rows[0].r;
+      await s.query("select public.review_delivery_ticket($1, 'accept', '')", [t.ticket_id]);
+    };
+    const rows = async (orderId: string) => (await s.query<Row>("select * from public.profit_loads($1, $1) where order_id = $2", [day, orderId])).rows;
+    return { owner, day, f, order, ticket, rows };
+  }
+
+  it("a truck-day slot with several one-load tickets is costed at the slot's hours once, and its miles once", async () => {
+    await withSession(async (s) => {
+      const w = await setup(s);
+      const o = await w.order([{ kind: "hauling", calc_method: "per_unit", description: "Haul per load (truck day test)", unit_code: "load", quantity: "8", unit_rate_cents: 30000 }]);
+      await s.query("select public.set_order_job_type($1, 'truck_day', 'hours')", [o.id]);
+      // One slot holds the truck from 06:00 to 16:00 (10 hours); each trip gets its own one-load ticket.
+      const slot = (await s.query<{ r: { load_ids: string[] } }>("select public.truck_day_plan($1, $2, 1, '06:00', '16:00', '') r", [o.id, w.day])).rows[0].r.load_ids[0];
+      await assign(s, slot, w.f.t1, null, w.f.d1);
+      for (let i = 0; i < 8; i++) await w.ticket(slot, o.lines[0], `${String(7 + i).padStart(2, "0")}:00`);
+      const [r] = await w.rows(o.id);
+      expect(r.tickets).toBe(8);
+      expect(Number(r.load_count)).toBe(8);
+      expect(Number(r.time_loads)).toBe(1);
+      expect(Number(r.miles_loads)).toBe(1);
+      // 10 h x ($60 + $30) once, not 80 h; cost per load for each of the 8 loads; the slot's miles once.
+      expect(Number(r.hours)).toBe(10);
+      expect(Number(r.time_cost_cents)).toBe(90000);
+      expect(Number(r.fixed_cents)).toBe(8 * 1500);
+      if (r.miles !== null) expect(Number(r.fuel_cents)).toBe(Math.round(Number(r.miles) * 400 / 6.91));
+      // The summary counts 8 loads and the slot's 10 hours.
+      const sum = (await s.query<{ r: { by_truck: Array<{ name: string; hours: number; loads: number }> } }>("select public.report_profit($1, $1) r", [w.day])).rows[0].r;
+      expect(sum.by_truck.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("two per-load lines on one trip are one load, not two", async () => {
+    await withSession(async (s) => {
+      const w = await setup(s);
+      const o = await w.order([
+        { kind: "hauling", calc_method: "per_unit", description: "Haul per load (two-line test)", unit_code: "load", quantity: "1", unit_rate_cents: 64000 },
+        { kind: "hauling", calc_method: "per_unit", description: "Surcharge per load (two-line test)", unit_code: "load", quantity: "1", unit_rate_cents: 2500 },
+      ]);
+      const load = await planLoad(s, o.id, w.day, "06:00", "07:00", { planned_quantity: "1", unit_code: "load" });
+      await assign(s, load.load_id, w.f.t1, null, w.f.d1);
+      await w.ticket(load.load_id, o.lines[0], "06:45");
+      await w.ticket(load.load_id, o.lines[1], "06:46");
+      const [r] = await w.rows(o.id);
+      expect(r.tickets).toBe(2);
+      expect(Number(r.load_count)).toBe(1);
+      expect(Number(r.revenue_cents)).toBe(66500);
+      // One trip: 1 h x ($60 + $30), one cost per load, the trip's straight-line miles once.
+      expect(Number(r.time_cost_cents)).toBe(9000);
+      expect(Number(r.fixed_cents)).toBe(1500);
+      expect(r.miles_source).toBe("straight");
+      expect(Number(r.fuel_cents)).toBe(Math.round(Number(r.miles) * 400 / 6.91));
     });
   });
 });

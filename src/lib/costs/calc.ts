@@ -163,9 +163,13 @@ export interface ProfitLoad {
   materials: string | null;
   /**
    * How many loads this row is: a ticket written in loads counts as that many (a 12-load ticket is 12 loads); otherwise
-   * 1 (20261120027200). Time, fixed cost per load and fuel already cover all of them; `hours` and `miles` are one trip's.
+   * 1 (20261120027200). Time, fixed cost per load and fuel already cover all of them.
    */
   loadCount: number;
+  /** How many times `hours` counts in the time cost: loadCount for a loads job, 1 for a truck-day slot. */
+  timeLoads: number;
+  /** How many times `miles` counts in the fuel: loadCount for a loads job's straight-line miles, else 1 (GPS, truck day). */
+  milesLoads: number;
   /** Accepted tickets on this load. */
   tickets: number;
   revenueCents: number | null;
@@ -336,6 +340,8 @@ export function toProfitLoad(r: Record<string, unknown>): ProfitLoad {
     driverName: s(r.driver_name),
     materials: s(r.materials),
     loadCount: n(r.load_count) ?? 1,
+    timeLoads: n(r.time_loads) ?? 1,
+    milesLoads: n(r.miles_loads) ?? 1,
     tickets: n(r.tickets) ?? 1,
     revenueCents: n(r.revenue_cents),
     materialCostCents: n(r.material_cost_cents),

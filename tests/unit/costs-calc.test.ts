@@ -90,7 +90,7 @@ describe("editor warnings", () => {
 
 const load = (o: Partial<ProfitLoad>): ProfitLoad => ({
   key: Math.random().toString(36), deliveredOn: "2026-11-24", orderId: "o", orderNumber: "ORD-1", customerName: "A", truckId: "t101", truckUnit: "101", hired: false,
-  driverName: "D", materials: "Stone", loadCount: 1, tickets: 1, revenueCents: 10000, materialCostCents: 4000, hours: 1, timeCostCents: 3000, fixedCents: 500, miles: 20,
+  driverName: "D", materials: "Stone", loadCount: 1, timeLoads: 1, milesLoads: 1, tickets: 1, revenueCents: 10000, materialCostCents: 4000, hours: 1, timeCostCents: 3000, fixedCents: 500, miles: 20,
   milesSource: "straight", milesNote: "back_to_yard", fuelPriceMills: 4000, fuelPriceSource: "entered", mpg: 6, mpgSource: "typed", fuelCents: 1333,
   profitCents: 1167, marginBp: 1167, complete: true, missing: [], ...o,
 });
