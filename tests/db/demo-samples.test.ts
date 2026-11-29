@@ -509,14 +509,17 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(costs.fuel).toBe(2);
     expect(costs.mpg).toBe(Math.max(0, costs.trucks - 1));
     expect(costs.materialCosts > 0).toBe(costs.pricedMaterials > 0);
-    // Yard fuel tanks (FUEL3): two sample tanks, priced deliveries, fills on the last weekdays charged at the tank's
+    // Yard fuel tanks (FUEL3): a sample diesel tank (and a gas tank only when the demo has a gasoline truck), priced deliveries, fills on the last weekdays charged at the tank's
     // average cost, weekly readings and exactly one gap on Fuel to check (the owner sees it; the price uses the yard).
     const yard = await yardSamples(w.company);
-    expect(yard.tanks).toBe(2);
-    expect(yard.deliveries).toBeGreaterThanOrEqual(3);
+    const gasTrucks = Number((await q<{ n: string }>("select count(*) n from public.trucks where company_id = $1 and active and fuel_type = 'gasoline'", [w.company])).rows[0].n);
+    expect(yard.tanks).toBe(gasTrucks > 0 ? 2 : 1);
+    // Diesel fills go only to diesel trucks.
+    expect((await q("select 1 from public.yard_fuel_fills f join public.yard_fuel_tanks k on k.id = f.tank_id join public.trucks t on t.id = f.truck_id where f.company_id = $1 and k.fuel_type <> t.fuel_type", [w.company])).rowCount).toBe(0);
+    expect(yard.deliveries).toBeGreaterThanOrEqual(2);
     expect(yard.fills).toBeGreaterThan(10);
     expect(yard.unpriced).toBe(0);
-    expect(yard.readings).toBeGreaterThanOrEqual(4);
+    expect(yard.readings).toBeGreaterThanOrEqual(2);
     const toCheck = (await as(w.owner).rpc("yard_fuel_to_check")).data as { open: number; items: Array<{ gap: number }> };
     expect(toCheck.open).toBe(1);
     expect(toCheck.items[0].gap).toBeLessThan(-100);

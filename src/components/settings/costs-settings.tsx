@@ -343,10 +343,13 @@ export function MarkupsPanel({ companyDefault, materials, customers, current, hi
 // Fuel
 // ---------------------------------------------------------------------------------------------------------------------
 
+export type FuelPriceView = { mills: number | null; source: "entered" | "receipts" | "yard" | "receipts_yard" | "unknown"; receipts: number; gallons: number | null; from: string | null };
+
 export interface FuelView {
-  price: { mills: number | null; source: "entered" | "receipts" | "yard" | "receipts_yard" | "unknown"; receipts: number; gallons: number | null; from: string | null };
-  trucks: Array<{ id: string; unit: string; mpg: number | null; source: "typed" | "receipts" | "yard" | "receipts_yard" | "unknown"; miles: number | null; gallons: number | null; reason: string | null; typed: number | null }>;
-  history: Array<{ id: string; mills: number | null; from: string; note: string; enteredBy: string; enteredAt: string }>;
+  /** One price per fuel type (FUEL3 Q1, 20261120026500); before that update, one company price (`type` null). */
+  prices: Array<FuelPriceView & { type: "diesel" | "gasoline" | null; trucks: number | null }>;
+  trucks: Array<{ id: string; unit: string; fuelType: "diesel" | "gasoline" | null; mpg: number | null; source: "typed" | "receipts" | "yard" | "receipts_yard" | "unknown"; miles: number | null; gallons: number | null; reason: string | null; typed: number | null }>;
+  history: Array<{ id: string; mills: number | null; from: string; note: string; enteredBy: string; enteredAt: string; type: "diesel" | "gasoline" | null }>;
 }
 
 const MPG_REASONS: Record<string, string> = {
@@ -387,25 +390,40 @@ function TruckMpgForm({ truck, canEdit }: { truck: FuelView["trucks"][number]; c
 export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; canEdit: boolean; today: string; timeZone: string }) {
   const saved = useSaved();
   const { pending, onSubmit, formError, fieldError } = useFormAction(saveFuelPrice, { onSuccess: saved });
-  const p = fuel.price;
+  const typed = fuel.prices.some((p) => p.type !== null);
   return (
     <>
       <CardHeader
         title="Fuel cost"
-        description="Profit per load subtracts fuel: the load's miles × the price per gallon ÷ the truck's miles per gallon. Without enough data a load says “fuel cost not known”; nothing is guessed."
+        description={typed
+          ? "Profit per load subtracts fuel: the load's miles × the price per gallon of the truck's fuel ÷ the truck's miles per gallon. Diesel and gasoline have their own price: receipts count for their truck's fuel, yard fills for their tank's. Without enough data a load says “fuel cost not known”; nothing is guessed."
+          : "Profit per load subtracts fuel: the load's miles × the price per gallon ÷ the truck's miles per gallon. Without enough data a load says “fuel cost not known”; nothing is guessed."}
       />
       <CardBody className="border-b border-line">
-        <h3 className="mb-1 text-sm font-semibold text-ink">Price per gallon today</h3>
-        <p className="text-[1.875rem] leading-tight font-semibold tracking-[-0.03em] tabular" data-testid="fuel-price">{fuelPriceLabel(p.mills)}</p>
-        <p className="mt-1 text-sm text-muted" data-testid="fuel-price-source">
-          {p.source === "entered" && `Entered price, from ${formatDate(p.from)}. Clear it below to use your receipts and yard-tank fills again.`}
-          {p.source === "receipts" && `Average of your own ${p.receipts} fuel receipt${p.receipts === 1 ? "" : "s"} over the last 14 days (by gallons).`}
-          {(p.source === "yard" || p.source === "receipts_yard") && `${fuelPriceSourceText(p.source, p.receipts)}.`}
-          {p.source === "unknown" && "Not known: no fuel receipts or yard-tank fills with a known cost in the last 14 days. Enter a price below, or record fuel receipts in Fleet → Fuel and yard tank deliveries in Fleet → Yard fuel."}
-        </p>
+        <div className={typed ? "grid gap-5 sm:grid-cols-2" : ""}>
+          {fuel.prices.map((p) => (
+            <div key={p.type ?? "one"} data-testid={p.type ? `fuel-price-${p.type}` : undefined}>
+              <h3 className="mb-1 text-sm font-semibold text-ink">{p.type === "diesel" ? "Diesel price per gallon today" : p.type === "gasoline" ? "Gasoline price per gallon today" : "Price per gallon today"}</h3>
+              <p className="text-[1.875rem] leading-tight font-semibold tracking-[-0.03em] tabular" data-testid="fuel-price">{fuelPriceLabel(p.mills)}</p>
+              <p className="mt-1 text-sm text-muted" data-testid="fuel-price-source">
+                {p.source === "entered" && `Entered price, from ${formatDate(p.from)}. Clear it below to use your receipts and yard-tank fills again.`}
+                {p.source === "receipts" && `Average of your own ${p.receipts} fuel receipt${p.receipts === 1 ? "" : "s"} over the last 14 days (by gallons).`}
+                {(p.source === "yard" || p.source === "receipts_yard") && `${fuelPriceSourceText(p.source, p.receipts)}.`}
+                {p.source === "unknown" && (p.trucks === 0
+                  ? `None of your trucks run on ${p.type}. Set a truck's fuel in Fleet → Yard fuel.`
+                  : "Not known: no fuel receipts or yard-tank fills with a known cost in the last 14 days. Enter a price below, or record fuel receipts in Fleet → Fuel and yard tank deliveries in Fleet → Yard fuel.")}
+              </p>
+            </div>
+          ))}
+        </div>
         {canEdit && (
-          <form onSubmit={onSubmit} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4" noValidate data-guard-unsaved aria-label="Enter a fuel price">
-            <div className="sm:col-span-4"><FormError message={formError} /></div>
+          <form onSubmit={onSubmit} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-5" noValidate data-guard-unsaved aria-label="Enter a fuel price">
+            <div className="sm:col-span-5"><FormError message={formError} /></div>
+            {typed && (
+              <Field label="Fuel" htmlFor="fuel-type">
+                <Select id="fuel-type" name="fuel_type" defaultValue="diesel"><option value="diesel">Diesel</option><option value="gasoline">Gasoline</option></Select>
+              </Field>
+            )}
             <Field label="Price per gallon ($)" htmlFor="fuel-price-input" error={fieldError("price")} hint="Leave empty to use the average of your receipts and yard-tank fills.">
               <Input id="fuel-price-input" name="price" inputMode="decimal" placeholder="3.459" />
             </Field>
@@ -422,7 +440,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
           <ul className="mt-4 space-y-1 text-sm" aria-label="Fuel price history">
             {fuel.history.map((h) => (
               <li key={h.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
-                <span className="text-ink">From {formatDate(h.from)}: {h.mills === null ? "your receipts' and yard-tank fills' average" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${h.note}` : ""}</span>
+                <span className="text-ink">{h.type ? `${h.type === "diesel" ? "Diesel" : "Gasoline"} from` : "From"} {formatDate(h.from)}: {h.mills === null ? "your receipts' and yard-tank fills' average" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${h.note}` : ""}</span>
                 <span className="whitespace-nowrap text-muted tabular">{h.enteredBy}, {formatDateTime(h.enteredAt, timeZone)}</span>
               </li>
             ))}
@@ -435,11 +453,12 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
         {fuel.trucks.length === 0 ? <EmptyState title="No trucks yet" description="Add your trucks in Fleet; their miles per gallon then shows here." /> : (
           <TableWrap>
             <Table aria-label="Miles per gallon by truck">
-              <thead><tr><Th>Truck</Th><Th align="right">Miles per gallon</Th><Th>Where it comes from</Th>{canEdit && <Th>Type a figure</Th>}</tr></thead>
+              <thead><tr><Th>Truck</Th>{typed && <Th>Fuel</Th>}<Th align="right">Miles per gallon</Th><Th>Where it comes from</Th>{canEdit && <Th>Type a figure</Th>}</tr></thead>
               <tbody>
                 {fuel.trucks.map((t) => (
                   <Tr key={t.id}>
                     <Td className="font-medium">{t.unit}</Td>
+                    {typed && <Td className="text-sm">{t.fuelType === "gasoline" ? "Gasoline" : "Diesel"}</Td>}
                     <Td align="right" className="tabular" data-testid={`mpg-${t.unit}`}>{t.mpg === null ? "Not known" : t.mpg.toFixed(1)}</Td>
                     <Td className="text-sm text-muted">
                       {t.source === "typed" && "Typed in"}

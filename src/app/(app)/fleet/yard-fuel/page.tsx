@@ -1,7 +1,7 @@
 import { Droplets, Fuel, Gauge, ShieldCheck } from "lucide-react";
 import { FleetNav } from "@/components/fleet/fleet-nav";
 import {
-  AddPhotoButton, CorrectFillForm, DeliveryForm, OfficeFillForm, ReadingForm, ReviewForm, TankForm, ThresholdForm, VoidYardButton,
+  AddPhotoButton, CorrectFillForm, DeliveryForm, OfficeFillForm, ReadingForm, ReviewForm, TankForm, ThresholdForm, TruckFuelSelect, VoidYardButton,
 } from "@/components/fleet/yard-fuel-forms";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -20,7 +20,7 @@ import { driverOptions, truckOptions } from "@/server/data/fleet";
 import { getUserNames } from "@/server/data/quotes";
 import { listLocations } from "@/server/data/route-planner";
 import { getSettings } from "@/server/data/settings";
-import { loadYardFuel } from "@/server/data/yard-fuel";
+import { loadYardFuel, truckFuelTypes } from "@/server/data/yard-fuel";
 
 export const metadata = { title: "Yard fuel" };
 
@@ -38,9 +38,10 @@ export default async function YardFuelPage() {
   const money = canSeeCosts(access);
   const manageCosts = canManageCosts(access);
   const editFleet = can(access, "fleet.edit");
-  const [data, trucks, drivers, locations, names, settings] = await Promise.all([
+  const [data, trucks, drivers, locations, names, settings, fuelTypes] = await Promise.all([
     loadYardFuel(access, 30), truckOptions().catch(() => []), driverOptions().catch(() => []),
     listLocations().catch(() => ({ installed: false, locations: [] })), getUserNames().catch(() => ({} as Record<string, string>)), getSettings().catch(() => null),
+    truckFuelTypes().catch(() => null),
   ]);
   const tz = (settings as { timezone?: string } | null)?.timezone ?? "America/Chicago";
   const header = (
@@ -166,7 +167,7 @@ export default async function YardFuelPage() {
                         <Td align="right" className="tabular">{gal(c.gallons)}{c.percent !== null && <span className="block text-xs text-muted">{c.percent}% full</span>}</Td>
                         <Td align="right" className="hidden tabular md:table-cell">{c.expected === null ? "First reading" : gal(c.expected)}</Td>
                         <Td align="right" className={cn("tabular", c.gap !== null && c.gap < 0 && c.over && "font-semibold text-critical")}>{c.gap === null ? "–" : signed(c.gap)}{c.over && <span className="block text-xs">Over your threshold</span>}</Td>
-                        <Td className="hidden max-w-md text-sm text-muted lg:table-cell">{gapReason(c, c.prevAt ? formatDate(c.prevAt.slice(0, 10)) : "")}</Td>
+                        <Td className="hidden max-w-md text-sm text-muted lg:table-cell">{gapReason(c, c.prevAt ? formatDate(c.prevAt.slice(0, 10)) : "", c.over)}</Td>
                         {canRead && <Td><VoidYardButton kind="reading" id={c.readingId} /></Td>}
                       </Tr>
                     ))}
@@ -178,7 +179,7 @@ export default async function YardFuelPage() {
 
           <div className="mb-5 grid grid-cols-1 gap-5">
             <Card>
-              <CardHeader title="Deliveries in" description={money ? "From the supplier's invoice. These give each tank its average cost per gallon." : "Gallons delivered. Prices are shown to people with Costs and profit."} />
+              <CardHeader title="Deliveries in" description={money ? "From the supplier's invoice. These give each tank its average cost per gallon. Setting up a tank that already holds fuel? Enter its last delivery, so that fuel has a cost too." : "Gallons delivered. Prices are shown to people with Costs and profit."} />
               {manageCosts && activeTanks.length > 0 && <CardBody className="border-b border-line"><DeliveryForm tanks={tankOptions} today={y.today} /></CardBody>}
               {y.deliveries.length === 0 ? <CardBody><EmptyState title="No deliveries recorded" description={money ? "Record the next supplier delivery from its invoice." : "Someone with Costs and profit records deliveries from the supplier's invoice."} /></CardBody> : (
                 <ul className="divide-y divide-line" aria-label="Deliveries">
@@ -230,6 +231,23 @@ export default async function YardFuelPage() {
               )}
             </Card>
           </div>
+
+          {fuelTypes && (
+            <Card className="mb-5">
+              <CardHeader title="Fuel by truck" description="Diesel or gasoline. Each fuel has its own price for profit: receipts count for their truck's fuel, yard fills for their tank's fuel." />
+              <ul className="grid gap-x-6 gap-y-2 border-t border-line px-5 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3" aria-label="Fuel by truck">
+                {trucks.filter((t) => t.active).map((t) => {
+                  const type = fuelTypes.get(t.id) ?? "diesel";
+                  return (
+                    <li key={t.id} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="font-semibold">Truck {t.unit_number}</span>
+                      {editFleet ? <TruckFuelSelect truckId={t.id} unit={t.unit_number} value={type} /> : <span className="text-muted">{FUEL_TYPE_LABELS[type]}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          )}
 
           <Card>
             <CardHeader title="Yard fuel by truck, last 30 days" description={money ? "Charged at each tank's average cost when pumped. These fills count in the fuel price and miles per gallon used for profit (Settings, Fuel cost)." : "Gallons pumped into each truck."} />

@@ -27,8 +27,8 @@ import { urgentSummary } from "@/lib/command-center/urgent";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate, formatDateTime, isIsoDate } from "@/lib/dates";
 import { formatTime } from "@/lib/orders/schedule";
-import { fuelToCheckRow } from "@/lib/fuel/yard";
-import { yardFuelOpenChecks } from "@/server/data/yard-fuel";
+import { fuelToCheckRow, tankCheckDueRow } from "@/lib/fuel/yard";
+import { yardFuelOpenChecks, yardTanksDue } from "@/server/data/yard-fuel";
 import { can, canConfirmPrices, canCreateOrders, canSeeCosts, type Permission } from "@/lib/permissions";
 import { costIncreaseRow } from "@/lib/costs/command-center";
 import { ordersBelowMarkup } from "@/server/data/costs";
@@ -140,6 +140,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const costsP = ops && canSeeCosts(access) && !off.includes("orders") ? ordersBelowMarkup(access, 1).then((r) => (r.state === "ok" ? r.data : null)).catch(() => null) : Promise.resolve(null);
   // "Fuel to check" (FUEL3): yard tank readings off the records by more than the threshold, Costs and profit only.
   const fuelCheckP = ops && canSeeCosts(access) ? yardFuelOpenChecks(access).catch(() => null) : Promise.resolve(null);
+  // Yard tanks not read for 7 days (FUEL3 Q10): a quiet reminder for fleet.edit or Costs and profit holders.
+  const tanksDueP = ops ? yardTanksDue(access).catch(() => null) : Promise.resolve(null);
   // "Standing jobs to confirm" (RO1): drafts prepared from standing jobs, for people who can create orders while Orders
   // is on; an app-level row like the two above. Nothing shown if it cannot be read (before the update).
   const standingOn = canCreateOrders(access) && !off.includes("orders");
@@ -289,8 +291,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     const timeOffRow = timeOffWaitingRow((await timeOffP) ?? []);
     const costRow = costIncreaseRow(await costsP);
     const fuelRow = fuelToCheckRow(await fuelCheckP);
+    const tanksDueRow = tankCheckDueRow(await tanksDueP);
     const standingRow = standingConfirmRow(await standingP);
-    const appRows = [standingRow, priceRow, costRow, fuelRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
+    const appRows = [standingRow, priceRow, costRow, fuelRow, tanksDueRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
     const kindRows: AttentionKindRow[] = s
       ? EXCEPTION_KINDS.filter((k) => (s.by_kind[k] ?? 0) > 0)
           .map((k): AttentionKindRow => {

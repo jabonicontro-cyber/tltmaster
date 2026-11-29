@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { uuid } from "@/lib/schemas/common";
+import { canSeeCosts } from "@/lib/permissions";
 import { getAccess } from "@/server/auth";
 import { adminAvailable, createAdminClient } from "@/server/supabase/admin";
 import { createClient } from "@/server/supabase/server";
@@ -16,6 +17,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (!access || !access.active) return NextResponse.json({ error: "Not permitted" }, { status: 403 });
   const { kind, id } = await params;
   if ((kind !== "fill" && kind !== "delivery") || !uuid.safeParse(id).success) return NextResponse.json({ error: "Photo not found" }, { status: 404 });
+  // An invoice photo shows dollars: only with Costs and profit as the app shows the person (a demo role preview only
+  // narrows); the database checks costs.view again (security review 2026-11-29).
+  if (kind === "delivery" && !canSeeCosts(access)) return NextResponse.json({ error: "Photo not found" }, { status: 404 });
   const supabase = await createClient();
   const { data: path } = kind === "fill"
     ? await supabase.rpc("yard_fuel_fill_photo_path", { p_fill: id })

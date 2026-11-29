@@ -77,13 +77,14 @@ export function gapOverThreshold(gap: number | null, threshold: number | null): 
 const gal = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 1 })} gal`;
 
 /**
- * The reason in plain words, never naming or blaming a person: what the records say, what the tank read, and the usual
- * causes to look at.
+ * The reason in plain words, never naming or blaming a person: what the records say, what the tank read, and (only for
+ * a gap over the company's threshold, owner default 2026-11-28 Q9) the usual causes to look at.
  */
-export function gapReason(c: CheckRow, since: string): string {
+export function gapReason(c: CheckRow, since: string, causes = true): string {
   if (c.gap === null || c.expected === null) return "First reading of this tank: the starting point for the next check.";
   const head = `${gal(c.prevGallons ?? 0)} at the reading on ${since}, plus ${gal(c.delivered)} delivered, minus ${gal(c.pumped)} pumped: ${gal(c.expected)} expected. The tank read ${gal(c.gallons)}.`;
   if (c.gap === 0) return `${head} Matches the records.`;
+  if (!causes) return `${head} ${gal(Math.abs(c.gap))} ${c.gap < 0 ? "less" : "more"} than the records.`;
   if (c.gap < 0) {
     return `${head} ${gal(-c.gap)} less than the records. Things to check: a fill that was not recorded, a delivery that came up short, the reading itself, or a leak.`;
   }
@@ -126,6 +127,24 @@ export function mpgSourceText(source: string, miles: number | null, gallons: num
 }
 
 export const FUEL_TYPE_LABELS: Record<"diesel" | "gasoline", string> = { diesel: "Diesel", gasoline: "Gasoline" };
+
+export const TANK_CHECK_DUE_HREF = "/fleet/yard-fuel#tank-check";
+
+/**
+ * The Command Center's quiet reminder (normal priority; owner default 2026-11-28 Q10): yard tanks in use without a
+ * reading for 7 days, for fleet.edit or Costs and profit holders; none when every tank was read this week.
+ */
+export function tankCheckDueRow(due: number | null): { kind: string; label: string; count: number; urgent: number; owner: string; href: string } | null {
+  if (!due) return null;
+  return {
+    kind: "tank_check_due",
+    label: "Yard tanks to read this week",
+    count: due,
+    urgent: 0,
+    owner: "Whoever reads the yard tanks: record a reading (gallons or percent full)",
+    href: TANK_CHECK_DUE_HREF,
+  };
+}
 
 export const FUEL_TO_CHECK_LABEL = "Fuel to check";
 export const FUEL_TO_CHECK_HREF = "/fleet/yard-fuel#fuel-to-check";

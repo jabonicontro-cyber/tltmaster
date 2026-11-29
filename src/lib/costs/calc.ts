@@ -141,6 +141,7 @@ export interface ProfitLoad {
   orderId: string | null;
   orderNumber: string | null;
   customerName: string | null;
+  truckId: string | null;
   truckUnit: string | null;
   hired: boolean;
   driverName: string | null;
@@ -306,6 +307,7 @@ export function toProfitLoad(r: Record<string, unknown>): ProfitLoad {
     orderId: s(r.order_id),
     orderNumber: s(r.order_number),
     customerName: s(r.customer_name),
+    truckId: s(r.truck_id),
     truckUnit: s(r.truck_unit),
     hired: Boolean(r.hired),
     driverName: s(r.driver_name),

@@ -134,6 +134,73 @@ describe("yard tank average cost", () => {
   });
 });
 
+describe("a fuel price per fuel type (owner decision 2026-11-28, Q1)", () => {
+  it("diesel and gasoline each use their own receipts and yard fills; entered prices are per type; profit follows the truck", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const t = w.today;
+      // truck2 is a gasoline pickup; a gas tank beside the diesel tank.
+      await s.as(w.office);
+      await s.query("update public.trucks set fuel_type = 'gasoline' where id = $1", [w.truck2]);
+      const gasTank = (await s.query<{ id: string }>("select public.yard_fuel_tank_save($1::jsonb) id", [JSON.stringify({ name: "Gas tank", fuel_type: "gasoline", capacity_gallons: 500 })])).rows[0].id;
+      await s.as(w.owner);
+      await delivery(s, { tank_id: w.tank, delivered_on: addDays(t, -10), time: "06:00", gallons: "1000", price_mills: 4000 });
+      await delivery(s, { tank_id: gasTank, delivered_on: addDays(t, -10), time: "06:00", gallons: "200", price_mills: 3000 });
+      await s.as(w.office);
+      await fill(s, { tank_id: w.tank, truck_id: w.truck, gallons: "100", filled_at: await at(s, addDays(t, -3), "07:00") });
+      await fill(s, { tank_id: gasTank, truck_id: w.truck2, gallons: "20", filled_at: await at(s, addDays(t, -3), "07:00") });
+      // A receipt counts for its truck's fuel: $70 for 20 gal of gasoline.
+      await s.asAdmin();
+      await s.query("insert into public.fuel_purchases (company_id, truck_id, purchased_on, jurisdiction, gallons, total_cents) values ($1, $2, $3, 'IN', 20, 7000)", [w.company, w.truck2, addDays(t, -1)]);
+      type Price = { price_mills: number | null; source: string; receipts: number; trucks: number };
+      const prices = async () => {
+        await s.as(w.owner);
+        return (await s.query<{ r: { price: Price; prices: { diesel: Price; gasoline: Price }; trucks: Array<{ unit_number: string; fuel_type: string }> } }>("select public.fuel_cost_status() r")).rows[0].r;
+      };
+      let st = await prices();
+      expect(st.prices.diesel).toMatchObject({ price_mills: 4000, source: "yard", receipts: 1, trucks: 1 });
+      // ($60 + $70) / 40 gal = $3.250 a gallon of gasoline.
+      expect(st.prices.gasoline).toMatchObject({ price_mills: 3250, source: "receipts_yard", receipts: 2, trucks: 1 });
+      expect(st.price).toEqual(st.prices.diesel);
+      expect(st.trucks.find((x) => x.unit_number === "Y-2")?.fuel_type).toBe("gasoline");
+      // An entered gasoline price leaves diesel alone.
+      await s.query("select public.set_fuel_price(3500, $1, 'Pump price', 'gasoline')", [addDays(t, -1)]);
+      st = await prices();
+      expect(st.prices.gasoline).toMatchObject({ price_mills: 3500, source: "entered" });
+      expect(st.prices.diesel).toMatchObject({ price_mills: 4000, source: "yard" });
+      expect((await pgError(s.query("select public.set_fuel_price(3500, $1, '', 'propane')", [t]))).code).toBe("22023");
+      // The calculation the profit report uses, per type.
+      await s.asAdmin();
+      const at2 = async (type: string) => (await s.query<{ price_mills: number }>("select price_mills from private.fuel_price_at($1, $2, $3)", [w.company, t, type])).rows[0].price_mills;
+      expect([await at2("diesel"), await at2("gasoline")]).toEqual([4000, 3500]);
+      // Trucks' fuel type: only diesel or gasoline; another role than fleet.edit cannot change it.
+      expect((await pgError(s.query("update public.trucks set fuel_type = 'propane' where id = $1", [w.truck]))).code).toBe("23514");
+      const dispatcher = await s.createUser("dispatcher", { companyId: w.company });
+      await s.as(dispatcher);
+      expect((await s.query("update public.trucks set fuel_type = 'gasoline' where id = $1", [w.truck])).rowCount).toBe(0);
+    });
+  });
+});
+
+describe("tanks to read (owner default Q10)", () => {
+  it("counts tanks in use without a reading for 7 days, for fleet.edit or Costs and profit only", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const due = async () => (await s.query<{ n: number }>("select public.yard_fuel_checks_due() n")).rows[0].n;
+      await s.as(w.office);
+      expect(await due()).toBe(0); // added just now
+      await s.asAdmin();
+      await s.query("update public.yard_fuel_tanks set created_at = now() - interval '10 days' where id = $1", [w.tank]);
+      await s.as(w.office);
+      expect(await due()).toBe(1);
+      await s.query("select public.yard_fuel_reading_record($1::jsonb)", [JSON.stringify({ tank_id: w.tank, gallons: "100" })]);
+      expect(await due()).toBe(0);
+      await s.as(await s.createUser("dispatcher", { companyId: w.company }));
+      expect((await pgError(s.query("select public.yard_fuel_checks_due()"))).code).toBe("42501");
+    });
+  });
+});
+
 describe("who sees the dollars", () => {
   it("office, dispatcher, mechanic and driver see gallons but no dollars, in the tables and the functions", async () => {
     await withSession(async (s) => {
@@ -348,6 +415,32 @@ describe("read-only after an unpaid bill", () => {
       expect((await pgError(delivery(s, { tank_id: w.tank, delivered_on: w.today, gallons: "10", price_mills: 3000 }))).message).toMatch(/read-only/);
       // Reads keep working.
       expect((await s.query("select 1 from public.yard_fuel_fills")).rowCount).toBe(1);
+    });
+  });
+
+  it("an owner who also drives gets only the driver's rules through that entry point (security review 2026-11-29)", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const driverUser = await s.createUser("driver", { companyId: w.company });
+      await s.asAdmin();
+      // The owner drives too (driver.portal and an active driver record of their own).
+      await s.query("insert into public.drivers (company_id, name, user_id, primary_truck_id) values ($1, 'Owner Driver', $2, $3)", [w.company, w.owner, w.truck]);
+      await s.query("insert into public.drivers (company_id, name, user_id, primary_truck_id) values ($1, 'Other Driver', $2, $3)", [w.company, driverUser, w.truck2]);
+      await s.as(driverUser);
+      const theirs = await fill(s, { tank_id: w.tank, truck_id: w.truck2, gallons: "30", my_day: true });
+      await makeReadOnly(s, w.company);
+      await s.as(w.owner);
+      await path(s, "/rpc/yard_fuel_fill_record");
+      // No office fill while read-only: backdated past two days, or for another truck, is refused.
+      expect((await pgError(fill(s, { tank_id: w.tank, truck_id: w.truck, gallons: "10", my_day: false, filled_at: new Date(Date.now() - 5 * 86_400_000).toISOString() }))).message).toMatch(/up to two days later/);
+      const own = await fill(s, { tank_id: w.tank, truck_id: w.truck, gallons: "40", my_day: false });
+      await s.asAdmin();
+      expect((await s.query<{ source: string }>("select source from public.yard_fuel_fills where id = $1", [own.fill_id])).rows[0].source).toBe("my_day");
+      // The meter photo: only of their own fill while read-only, not of someone else's.
+      await s.as(w.owner);
+      await path(s, "/rpc/yard_fuel_fill_photo_begin");
+      expect((await pgError(s.query("select public.yard_fuel_fill_photo_begin($1, 'image/jpeg', 1000)", [theirs.fill_id]))).code).toBe("P0002");
+      expect((await s.query<{ p: string }>("select public.yard_fuel_fill_photo_begin($1, 'image/jpeg', 1000) p", [own.fill_id])).rows[0].p).toMatch(/yard-fuel\/fills/);
     });
   });
 });

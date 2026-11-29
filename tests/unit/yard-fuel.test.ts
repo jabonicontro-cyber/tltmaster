@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   centsPerGallonToMills, deliveryTotalCents, fuelPriceShortLabel, fuelPriceSourceText, fuelToCheckRow, gapOverThreshold, gapReason, mpgSourceText,
-  parseGallons, percentToGallons, tankGap, tankLedger,
+  parseGallons, percentToGallons, tankCheckDueRow, tankGap, tankLedger,
 } from "@/lib/fuel/yard";
 import { EXPORT_SHEETS, sheetsFor } from "@/lib/data-export";
 
@@ -83,6 +83,18 @@ describe("weekly tank check", () => {
     for (const text of [short, over]) expect(text).not.toMatch(/driver|stole|theft|fault/i);
     expect(gapReason({ gallons: 600, prevGallons: null, delivered: 0, pumped: 0, expected: null, gap: null }, "")).toMatch(/First reading/);
     expect(gapReason({ gallons: 2500, prevGallons: 1000, delivered: 2000, pumped: 500, expected: 2500, gap: 0 }, "Nov 21")).toMatch(/Matches the records/);
+  });
+
+  it("names the usual causes only for a gap over the threshold (owner default Q9)", () => {
+    const row = { gallons: 1960, prevGallons: 2000, delivered: 0, pumped: 0, expected: 2000, gap: -40 };
+    expect(gapReason(row, "Nov 21", false)).toBe("2,000 gal at the reading on Nov 21, plus 0 gal delivered, minus 0 gal pumped: 2,000 gal expected. The tank read 1,960 gal. 40 gal less than the records.");
+    expect(gapReason(row, "Nov 21", true)).toMatch(/Things to check/);
+  });
+
+  it("reminds quietly about tanks not read for 7 days (owner default Q10)", () => {
+    expect(tankCheckDueRow(null)).toBeNull();
+    expect(tankCheckDueRow(0)).toBeNull();
+    expect(tankCheckDueRow(1)).toMatchObject({ kind: "tank_check_due", label: "Yard tanks to read this week", count: 1, urgent: 0, href: "/fleet/yard-fuel#tank-check" });
   });
 
   it("puts a Command Center row only when something waits", () => {

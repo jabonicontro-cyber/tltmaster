@@ -218,6 +218,21 @@ export async function voidReading(id: string, reason: string): Promise<ActionRes
   });
 }
 
+/** A truck's fuel (FUEL3 Q1): its fuel price uses receipts and yard fills of that fuel only. fleet.edit. */
+export async function setTruckFuelType(truckId: string, fuelType: string): Promise<ActionResult> {
+  return guard(async () => {
+    await assertPermission("fleet.edit");
+    if (!uuid.safeParse(truckId).success) return fail("That truck could not be found.");
+    if (fuelType !== "diesel" && fuelType !== "gasoline") return fail("Choose diesel or gasoline.");
+    const { data, error } = await (await createClient()).from("trucks").update({ fuel_type: fuelType }).eq("id", truckId).select("id");
+    if (error) return fail(error.code === "42703" || error.code === "PGRST204" ? NOT_YET : dbErrorMessage(error));
+    if (!data?.length) return fail("That truck could not be found.");
+    revalidate();
+    revalidatePath("/settings");
+    return ok(undefined, `Saved: runs on ${fuelType}.`);
+  });
+}
+
 export async function setGapThreshold(value: string): Promise<ActionResult> {
   return guard(async () => {
     await assertPermission("costs.manage");

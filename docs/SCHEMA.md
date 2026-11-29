@@ -1085,10 +1085,17 @@ Owner decisions 2026-11-28 (master plan §12 FUEL3). All writes through SECURITY
   (costs.view) and `private.yard_fuel_open_checks` (Command Center "Fuel to check").
 - `yard_fuel_status(days)`: tanks with estimated level, fills per truck, recent checks; average cost and dollars only
   with costs.view.
-- FIN1 replaced with the same signatures: `private.fuel_price_at` averages receipts and yard fills with a known cost
-  (source `receipts`, `yard`, `receipts_yard`; an entered price still wins); `private.truck_mpg_at` counts yard fills
-  and every purchase between the first and last odometer reading; `fuel_cost_status` adds `yard`.
-- Read-only (PAY1): guard attached; `yard_fuel_fill_record` and `yard_fuel_fill_photo_begin` open for drivers.
+- Fuel type (owner decision 2026-11-28, Q1): `trucks.fuel_type` (diesel by default, or gasoline; fleet.edit, column
+  grants) and `fuel_price_entries.fuel_type`. `private.fuel_price_at(company, day, fuel type)` replaces the two-argument
+  one: the latest entered price of that type, else the 14-day gallons-weighted average of receipts for trucks of that
+  type and yard fills from tanks of that type with a known cost (source `receipts`, `yard`, `receipts_yard`).
+  `private.profit_load_rows` (025410's definition) uses the price of the load's truck's type. `set_fuel_price` gains
+  `p_fuel_type` (default diesel). `fuel_cost_status` adds `prices` per type (and keeps `price` = diesel) and each
+  truck's `fuel_type`. `private.truck_mpg_at` counts yard fills and every purchase between the first and last odometer
+  reading.
+- `yard_fuel_checks_due()`: tanks in use without a reading for 7 days (fleet.edit or costs.view; Command Center).
+- Read-only (PAY1): guard attached; `yard_fuel_fill_record` and `yard_fuel_fill_photo_begin` open for drivers; while
+  read-only a fill is always a My Day fill and only its own recorder adds its photo (security review 2026-11-29).
 - Data download: tanks, deliveries, fills, readings; `yard_fuel_delivery_prices` only with costs.view.
 - `demo_yard_fuel_samples()`: demo owner only (DEMO_TENANTS §5).
 

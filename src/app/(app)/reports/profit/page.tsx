@@ -17,6 +17,7 @@ import { canManageCosts } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
 import { ordersBelowMarkup, profitLoads } from "@/server/data/costs";
 import { businessToday } from "@/server/data/settings";
+import { truckFuelTypes } from "@/server/data/yard-fuel";
 
 export const metadata = { title: "Profit" };
 
@@ -48,7 +49,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
   const by: ProfitGroupBy = (PROFIT_GROUPS as readonly string[]).includes(sp.by ?? "") ? (sp.by as ProfitGroupBy) : "load";
   const from = period === "week" ? weekStart(today) : addDays(today, -(Number(period) - 1));
   const to = today;
-  const [loads, below] = await Promise.all([profitLoads(access, from, to), ordersBelowMarkup(access, 20)]);
+  const [loads, below, fuelTypes] = await Promise.all([profitLoads(access, from, to), ordersBelowMarkup(access, 20), truckFuelTypes().catch(() => null)]);
   const href = (p: { period?: string; by?: string }) => {
     const q = new URLSearchParams();
     const pp = p.period ?? period;
@@ -85,7 +86,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
       ) : loads.state !== "ok" ? (
         <ErrorState title="Profit could not be loaded" description="No figures are shown rather than guessed. Try again in a moment." />
       ) : (
-        <ProfitBody loads={loads.data} by={by} href={href} edit={edit} />
+        <ProfitBody loads={loads.data} by={by} href={href} edit={edit} fuelTypes={fuelTypes} />
       )}
 
       {below.state === "ok" && (
@@ -125,7 +126,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
   );
 }
 
-function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: ProfitGroupBy; href: (p: { by?: string }) => string; edit: boolean }) {
+function ProfitBody({ loads, by, href, edit, fuelTypes }: { loads: ProfitLoad[]; by: ProfitGroupBy; href: (p: { by?: string }) => string; edit: boolean; fuelTypes: Map<string, "diesel" | "gasoline"> | null }) {
   const t = profitTotals(loads);
   const incomplete = loads.filter((l) => !l.complete);
   const reasons = new Map<string, number>();
@@ -176,7 +177,7 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
       {loads.length === 0 ? (
         <Card><CardBody><EmptyState title="No delivered loads in this period" description="Profit appears here once tickets for delivered loads are accepted. Choose a longer period above." icon={<TrendingDown />} /></CardBody></Card>
       ) : by === "load" ? (
-        <LoadTable loads={sortLoadsByMargin(loads)} />
+        <LoadTable loads={sortLoadsByMargin(loads)} fuelTypes={fuelTypes} />
       ) : (
         <GroupTable by={by} groups={groupProfit(loads, by)} />
       )}
@@ -190,7 +191,7 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
   );
 }
 
-function LoadTable({ loads }: { loads: ProfitLoad[] }) {
+function LoadTable({ loads, fuelTypes }: { loads: ProfitLoad[]; fuelTypes: Map<string, "diesel" | "gasoline"> | null }) {
   return (
     <Card>
       <CardHeader title="Each load" description="Lowest margin first; incomplete loads after them." />
@@ -222,7 +223,7 @@ function LoadTable({ loads }: { loads: ProfitLoad[] }) {
                   <Figure value={money(l.fuelCents)} missing="Not known" />
                   <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi, ${milesLabel(l)}` : milesLabel(l)}</span>
                   {l.fuelPriceMills !== null && fuelPriceShortLabel(l.fuelPriceSource) && (
-                    <span className="block max-w-48 text-xs text-muted" data-testid="profit-fuel-price">{fuelPriceLabel(l.fuelPriceMills)}/gal, {fuelPriceShortLabel(l.fuelPriceSource)}</span>
+                    <span className="block max-w-48 text-xs text-muted" data-testid="profit-fuel-price">{fuelPriceLabel(l.fuelPriceMills)}/gal{fuelTypes && l.truckId ? ` ${fuelTypes.get(l.truckId) ?? "diesel"}` : ""}, {fuelPriceShortLabel(l.fuelPriceSource)}</span>
                   )}
                 </Td>
                 <Td align="right" className={cn("font-semibold", (l.profitCents ?? 0) < 0 && "text-critical")}>

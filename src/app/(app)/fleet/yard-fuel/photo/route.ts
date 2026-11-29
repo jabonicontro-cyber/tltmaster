@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { checkPhoto } from "@/lib/files/images";
 import { uuid } from "@/lib/schemas/common";
+import { canManageCosts } from "@/lib/permissions";
 import { getAccess } from "@/server/auth";
 import { dbErrorMessage } from "@/server/errors";
 import { adminAvailable, createAdminClient } from "@/server/supabase/admin";
@@ -44,6 +45,9 @@ export async function POST(request: NextRequest) {
   const kind = String(form.get("kind") ?? "");
   const id = String(form.get("id") ?? "");
   if (!(file instanceof File) || (kind !== "fill" && kind !== "delivery") || !uuid.safeParse(id).success) return reply(400, { error: "Invalid upload." });
+  // An invoice photo shows dollars: Costs and profit to change, also as the app shows the person (a demo role preview
+  // only narrows); the database checks costs.manage again (security review 2026-11-29).
+  if (kind === "delivery" && !canManageCosts(access)) return reply(403, { error: "Not permitted." });
   const bytes = new Uint8Array(await file.arrayBuffer());
   const check = checkPhoto(bytes, file.type);
   if (!check.ok) return reply(check.status, { error: check.error });

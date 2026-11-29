@@ -9,7 +9,7 @@ import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form"
 import { toJpeg } from "@/lib/files/to-jpeg";
 import { refreshAfterAction } from "@/lib/refresh-after-action";
 import {
-  correctYardFill, recordDelivery, recordReading, recordYardFill, reviewCheck, saveTank, setGapThreshold, voidDelivery, voidReading, voidYardFill,
+  correctYardFill, recordDelivery, recordReading, recordYardFill, reviewCheck, saveTank, setGapThreshold, setTruckFuelType, voidDelivery, voidReading, voidYardFill,
 } from "@/app/(app)/fleet/yard-fuel/actions";
 
 // Yard fuel tanks (FUEL3): the office's forms. Every action is checked again on the server and in the database.
@@ -236,6 +236,20 @@ export function ReviewForm({ readingId, status }: { readingId: string; status: "
         <Button size="sm" variant="secondary" loading={busy} onClick={() => run(() => reviewCheck(readingId, "follow_up", note))}>Needs follow-up</Button>
       </div>
     </div>
+  );
+}
+
+/** A truck's fuel (fleet.edit): diesel or gasoline. Its fuel price uses receipts and yard fills of that fuel only. */
+export function TruckFuelSelect({ truckId, unit, value }: { truckId: string; unit: string; value: "diesel" | "gasoline" }) {
+  const { busy, error, run } = useRun();
+  return (
+    <span className="inline-flex items-center gap-2">
+      <label htmlFor={`fuel-${truckId}`} className="sr-only">Fuel for truck {unit}</label>
+      <Select id={`fuel-${truckId}`} defaultValue={value} disabled={busy} className="w-36" onChange={(e) => run(() => setTruckFuelType(truckId, e.target.value))}>
+        <option value="diesel">Diesel</option><option value="gasoline">Gasoline</option>
+      </Select>
+      {error && <span role="alert" className="text-sm text-critical">{error}</span>}
+    </span>
   );
 }
 

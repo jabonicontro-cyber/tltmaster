@@ -1,5 +1,5 @@
 import "server-only";
-import { canSeeCosts, type Access } from "@/lib/permissions";
+import { can, canSeeCosts, type Access } from "@/lib/permissions";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
 
@@ -209,6 +209,21 @@ export async function yardFuelOpenChecks(access: Access): Promise<number | null>
   const { data, error } = await (await createClient()).rpc("yard_fuel_to_check");
   if (error || !data) return null;
   return Number((data as Raw).open ?? 0);
+}
+
+/** Yard tanks in use without a reading for 7 days (fleet.edit or Costs and profit); null when hidden or unreadable. */
+export async function yardTanksDue(access: Access): Promise<number | null> {
+  if (!canSeeCosts(access) && !can(access, "fleet.edit")) return null;
+  const { data, error } = await (await createClient()).rpc("yard_fuel_checks_due");
+  if (error) return null;
+  return Number(data ?? 0);
+}
+
+/** Each active truck's fuel type (FUEL3 Q1); null before 20261120026500 (the column does not exist yet). */
+export async function truckFuelTypes(): Promise<Map<string, FuelType> | null> {
+  const { data, error } = await (await createClient()).from("trucks").select("id, fuel_type");
+  if (error) return null;
+  return new Map((data ?? []).map((t) => [String(t.id), (t as { fuel_type: FuelType }).fuel_type]));
 }
 
 /** The active tanks a driver can fill from on My Day; empty before the update or without any. */

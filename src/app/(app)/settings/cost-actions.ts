@@ -92,9 +92,12 @@ export async function saveFuelPrice(formData: FormData): Promise<ActionResult> {
     if (!isOperationalDate(from)) errors.effective_from = OPERATIONAL_DATE_MESSAGE;
     if (Object.keys(errors).length) return fail("Please correct the highlighted fields.", errors);
     const supabase = await createClient();
-    const { error } = await supabase.rpc("set_fuel_price", { p_price_mills: mills, p_effective_from: from, p_note: field(formData, "note").slice(0, 300) });
+    // Fuel type (FUEL3, 20261120026500): sent only for gasoline, so a diesel price also saves before that update.
+    const gasoline = field(formData, "fuel_type") === "gasoline";
+    const { error } = await supabase.rpc("set_fuel_price", { p_price_mills: mills, p_effective_from: from, p_note: field(formData, "note").slice(0, 300), ...(gasoline ? { p_fuel_type: "gasoline" } : {}) });
     if (error) return fail(dbErrorMessage(error));
-    return done(mills === null ? "From that date the fuel price comes from your receipts again." : "Fuel price saved.");
+    const kind = gasoline ? "gasoline" : "diesel";
+    return done(mills === null ? `From that date the ${kind} price comes from your receipts and yard fills again.` : `${gasoline ? "Gasoline" : "Diesel"} price saved.`);
   });
 }
 

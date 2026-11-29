@@ -588,7 +588,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.yard_fuel_fill_correct", "public.yard_fuel_fill_void", "public.yard_fuel_fill_photo_begin", "public.yard_fuel_fill_photo_path",
   "public.yard_fuel_delivery_photo_begin", "public.yard_fuel_delivery_photo_path", "public.yard_fuel_reading_record",
   "public.yard_fuel_reading_void", "public.yard_fuel_set_gap_threshold", "public.yard_fuel_review", "public.yard_fuel_status",
-  "public.yard_fuel_to_check", "public.demo_yard_fuel_samples",
+  "public.yard_fuel_to_check", "public.yard_fuel_checks_due", "public.demo_yard_fuel_samples",
 ];
 
 /**
