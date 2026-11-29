@@ -64,6 +64,8 @@ const TENANT_TABLES = [
   "yard_fuel_readings", "yard_fuel_settings", "yard_fuel_check_reviews",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
+  // CASH1 (20261120026700): billing.view reads; written only by the payment_reminder_* functions (billing.manage).
+  "payment_reminder_settings", "customer_reminder_settings", "payment_reminders",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -589,6 +591,15 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.yard_fuel_delivery_photo_begin", "public.yard_fuel_delivery_photo_path", "public.yard_fuel_reading_record",
   "public.yard_fuel_reading_void", "public.yard_fuel_set_gap_threshold", "public.yard_fuel_review", "public.yard_fuel_status",
   "public.yard_fuel_to_check", "public.yard_fuel_checks_due", "public.demo_yard_fuel_samples",
+  // Cash coming in (CASH1, 20261120026700; tests/db/cash-coming-in.test.ts): require_company(); billing.view to read the
+  // drafts, billing.manage to change the schedule or "Don't remind" (a customer of the caller's company) and to send;
+  // begin/finish need a signed-in person, refuse support visits to real companies, live/test sends in a demo and demo
+  // sends elsewhere, and act on the caller's company's invoices only (finish: the caller's own sending row). The schedule
+  // helper and the sent guard act on the row's own company; recipients come from the database, never the caller.
+  "public.payment_reminder_save_schedule", "public.payment_reminder_set_customer", "public.payment_reminder_drafts",
+  "public.payment_reminder_begin", "public.payment_reminder_finish", "private.payment_reminder_schedule", "private.payment_reminder_sent_guard",
+  // demo_cash_sample_timing: the demo owner only (demo_owner_company); moves times only, on the cash sample orders.
+  "public.demo_cash_sample_timing",
 ];
 
 /**

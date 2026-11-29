@@ -775,6 +775,22 @@ export const FEATURES: Feature[] = [
     verified: "2026-11-18",
   },
   {
+    id: "cash-coming-in",
+    name: "Cash coming in",
+    category: "billing",
+    problem: "The owner cannot tell what money will arrive in the next few weeks, and chasing late invoices depends on someone remembering to write to each customer.",
+    how: "Billing shows the next 30 days week by week from each open invoice's due date, moved by how late that customer usually pays, with overdue totals by customer and delivered work not invoiced yet. Polite reminder emails are prepared on the days the company chooses; the office reviews them and sends one or all with a click.",
+    value: "Cash is planned from each customer's real paying history, and late payers are reminded on time without anyone writing the emails.",
+    points: ["Expected cash by week, labelled as an estimate", "Each customer's usual paying delay from their paid invoices", "Overdue totals by customer", "Delivered work not invoiced yet, shown apart", "Reminder drafts on your chosen days, sent only by a person", "A Don't remind list per customer"],
+    limitations: ["Reminders are never sent by themselves", "Only invoices issued in Taviron are projected", "No pay link in reminders until online payments exist"],
+    status: "in_demo", // needs migration 20261120026700 on the hosted database
+    published: false,
+    routes: ["/billing/cash"],
+    screenshots: [],
+    related: ["invoicing", "billing"],
+    verified: "2026-11-29",
+  },
+  {
     id: "morning-briefing",
     name: "Morning briefing",
     category: "insight",

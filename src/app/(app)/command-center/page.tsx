@@ -52,6 +52,7 @@ import { listLeaks } from "@/server/data/leaks";
 import { formatCents } from "@/lib/money";
 import { heldTotal, missedTotal } from "@/lib/billing/leaks";
 import { loadMoneyOwed } from "@/server/data/invoices";
+import { remindersReadyCount } from "@/server/data/cash";
 import { GettingStarted } from "@/components/getting-started/getting-started";
 import { MoneyOwedTile } from "@/components/command-center/money-owed-tile";
 import { getUserNames } from "@/server/data/quotes";
@@ -146,6 +147,9 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // is on; an app-level row like the two above. Nothing shown if it cannot be read (before the update).
   const standingOn = canCreateOrders(access) && !off.includes("orders");
   const standingP = ops && standingOn ? standingDraftsToConfirm().catch(() => null) : Promise.resolve(null);
+  // "Payment reminders ready" (CASH1): reminder drafts the office can send, for people who send them; nothing shown if
+  // it cannot be read (before the update) or nothing is ready.
+  const remindersP = uses("billing.manage") ? remindersReadyCount() : Promise.resolve(null);
   const [attention, activity, people, names, layout, quotes, customers, fleet, driver, outlook, speed, weather, leaks, support, money] = await Promise.all([
     ops ? loadOverview({ kind, mine, page, hidden, mineLimit: 5 }) : Promise.resolve(null),
     loadActivity(access, activityPage),
@@ -417,6 +421,17 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         sub: "Invoices the customer may never have received: send now or mark as sent",
         href: "/billing/invoices?view=never_sent",
         tone: "warn",
+      });
+    }
+    const remindersReady = await remindersP;
+    if (remindersReady) {
+      cards.push({
+        key: "payment_reminders",
+        label: "Payment reminders ready",
+        value: remindersReady,
+        sub: "Prepared for unpaid invoices: review and send them",
+        href: "/billing/cash#reminders",
+        tone: "default",
       });
     }
     sections.push({

@@ -193,6 +193,9 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Customer money fields (financial review L1, 20261120016200): a fictional credit limit on one customer, so Owner and
   // Office see it on the customer page and Dispatcher does not. After the invoice samples; once per demo.
   note("credit limit", await creditLimitSample(db));
+  // Cash coming in (CASH1, 20261120026700), after the invoice samples: customers with different paying habits (paid
+  // history), open invoices that reach reminder days, and one customer on "Don't remind". Nothing is ever sent.
+  note("cash coming in", await cashSamples(db, today));
   // GPS and hours (B101): hand-entered sample positions (one stale) and drivers' hours (one nearly out of drive time).
   note("GPS and hours", await rpcCount(db, "demo_telematics_samples"));
   // Wait times (B111): finished pickup and site stops on recent delivered loads, one site clearly slow, 45 free minutes.
@@ -778,6 +781,147 @@ async function creditLimitSample(db: Db): Promise<number> {
   if (!customer) return 0;
   const set = await db.rpc("set_customer_credit_limit", { p_customer: customer, p_limit_cents: DEMO_CREDIT_LIMIT_CENTS });
   return set.error ? 0 : 1;
+}
+
+/** The job note that marks each cash coming in sample order (found again by it, so Refresh never adds one twice). */
+export const CASH_SAMPLE_NOTE = (key: string) => `Demo: cash coming in sample (${key}); fictional, nothing is sent.`;
+/** The "Don't remind" note of the cash sample customer. */
+export const CASH_DONT_REMIND_NOTE = "Demo: pays by contract; the office calls instead of emailing.";
+
+/**
+ * Cash coming in (CASH1): what the page needs to show every state, through the app's own paths (orders delivered with
+ * tickets accepted, handed off, invoiced, paid with invoice_add_payment), dated in the past within the 90 days an invoice
+ * may be backdated:
+ * - "steady": three invoices paid within two days of the due date (usually pays on time) and one open invoice due in
+ *   three days (a reminder 3 days before the due date);
+ * - "late": three invoices paid 10, 12 and 14 days late (usually pays 12 days late) and one open invoice 8 days late
+ *   (a 7-days-late reminder, expected about four days from now);
+ * - "contract": one invoice 17 days late with no paying history, on "Don't remind" (listed with the reason, never sent).
+ * The two customers who get reminders are given a fictional billing contact (an .example address) when they have none;
+ * the past-due invoice of the invoice sample keeps its customer as it is (often "No billing email", the fixable case).
+ * Only where Taviron issues the demo's invoices; each sample once (by its order's note); nothing is emailed.
+ */
+async function cashSamples(db: Db, today: string): Promise<number> {
+  const probe = await db.rpc("payment_reminder_drafts");
+  if (probe.error) return 0; // before 20261120026700
+  const settings = await db.from("invoicing_settings").select("issuer, terms_days").maybeSingle();
+  const inv = settings.data as { issuer: string; terms_days: number } | null;
+  if (settings.error || inv?.issuer !== "taviron") return 0;
+  const terms = Number(inv.terms_days ?? 30);
+  type Plan = { key: string; issueAgo: number; paidLate: number | null };
+  const groups: Array<{ who: string; plans: Plan[] }> = [
+    { who: "steady", plans: [{ key: "steady-1", issueAgo: 84, paidLate: -1 }, { key: "steady-2", issueAgo: 70, paidLate: 0 }, { key: "steady-3", issueAgo: 56, paidLate: 2 }, { key: "steady-open", issueAgo: terms - 3, paidLate: null }] },
+    { who: "late", plans: [{ key: "late-1", issueAgo: 86, paidLate: 10 }, { key: "late-2", issueAgo: 76, paidLate: 12 }, { key: "late-3", issueAgo: 66, paidLate: 14 }, { key: "late-open", issueAgo: terms + 8, paidLate: null }] },
+    { who: "contract", plans: [{ key: "contract-open", issueAgo: terms + 17, paidLate: null }] },
+  ];
+  // Every plan must fit the rules: issued at most 90 days back and paid by today (other payment terms: no sample).
+  for (const g of groups) for (const p of g.plans) if (p.issueAgo > 89 || p.issueAgo < 1 || (p.paidLate !== null && p.issueAgo - terms - p.paidLate < 1)) return 0;
+
+  const holds = await db.rpc("customer_credit_holds", { p_customers: null });
+  const exclude = new Set(((holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
+  // Customers with invoices already (the invoice samples) are left out, so each habit comes from its own history only.
+  // (An earlier run's customers are found by their orders' notes below, not through this list.)
+  const invoiced = await db.from("invoices").select("customer_id").neq("status", "void").limit(500);
+  for (const r of (invoiced.data ?? []) as Array<{ customer_id: string }>) exclude.add(r.customer_id);
+  // Only customers with accepted deliveries already, so the samples add no new customer to the delivery samples (the
+  // sample ticket photos cover each customer with an accepted ticket).
+  const accepted = await db.from("delivery_tickets").select("orders(customer_id)").eq("status", "accepted").limit(1000);
+  const delivering = new Set(((accepted.data ?? []) as unknown as Array<{ orders: { customer_id: string } | null }>).map((t) => t.orders?.customer_id));
+  for (const c of ((await db.from("customers").select("id").limit(1000)).data ?? []) as Array<{ id: string }>) if (!delivering.has(c.id)) exclude.add(c.id);
+  let n = 0;
+  let delivered = 0;
+  for (const g of groups) {
+    // The customer: the one an earlier run used for this group, else a new one (not on hold, needs no PO).
+    const first = await db.from("orders").select("customer_id").eq("job_instructions", CASH_SAMPLE_NOTE(g.plans[0].key)).limit(1);
+    const earlier = ((first.data ?? []) as Array<{ customer_id: string }>)[0]?.customer_id ?? null;
+    const tmpl = earlier ? await billingTemplateFor(db, earlier) : await billingTemplate(db, exclude);
+    if (!tmpl) return n;
+    const customer = tmpl.customer_id;
+    exclude.add(customer);
+    for (const p of g.plans) {
+      const added = await cashSampleInvoice(db, tmpl, today, terms, p);
+      if (added < 0) break; // could not be delivered (nobody to drive that day): stop this customer
+      n += added;
+      delivered += added;
+    }
+    if (g.who === "contract") {
+      const set = await db.from("customer_reminder_settings").select("customer_id").eq("customer_id", customer).limit(1);
+      if (!set.error && !(set.data ?? []).length) {
+        await must("don't remind", db.rpc("payment_reminder_set_customer", { p_customer: customer, p_dont_remind: true, p_note: CASH_DONT_REMIND_NOTE }));
+        n++;
+      }
+    } else {
+      const contacts = await db.from("customer_contacts").select("id").eq("customer_id", customer).eq("is_billing", true).eq("active", true).neq("email", "").limit(1);
+      if (!contacts.error && !(contacts.data ?? []).length) {
+        await must("billing contact", db.from("customer_contacts").insert({ customer_id: customer, name: "Accounts payable (demo)", email: `ap-${g.who}@billing.example`, is_billing: true, notes: "Fictional demo contact: nothing is ever sent to it." }));
+        n++;
+      }
+    }
+  }
+  // The new past deliveries were assigned, entered and accepted just now: give them realistic times, as the speed history
+  // sample does for the demo's recent deliveries, so Command Center "Speed" is not skewed (idempotent).
+  if (delivered > 0) await rpcCount(db, "demo_cash_sample_timing");
+  return n;
+}
+
+/** A billing template for one given customer (an earlier cash sample's), so Refresh keeps each sample's customer. */
+async function billingTemplateFor(db: Db, customer: string): Promise<BillingTemplate | null> {
+  const orders = ((await db.from("orders")
+    .select("customer_id, site_label, site_line1, site_city, order_lines(kind, calc_method, material_id, description, unit_code, unit_rate_cents, taxable)")
+    .eq("customer_id", customer).not("site_line1", "is", null).order("order_number").limit(10)).data ?? []) as unknown as Array<Omit<BillingTemplate, "src"> & { order_lines: BillingLine[] }>;
+  const usable = (l: BillingLine) => l.calc_method === "per_unit" && Boolean(l.unit_code) && Number(l.unit_rate_cents) > 0;
+  const o = orders.find((x) => x.order_lines.some(usable));
+  return o ? { customer_id: o.customer_id, site_label: o.site_label, site_line1: o.site_line1, site_city: o.site_city, src: o.order_lines.find(usable)! } : null;
+}
+
+/**
+ * One cash sample: its order delivered the weekday before the issue date, handed off, invoiced and issued on that date,
+ * and paid in full `paidLate` days after the due date when it has one. Each step only when it is missing, so a run that
+ * stopped part way finishes on the next Refresh. Returns the steps added, or -1 when the order could not be delivered.
+ */
+async function cashSampleInvoice(db: Db, tmpl: BillingTemplate, today: string, terms: number, p: { key: string; issueAgo: number; paidLate: number | null }): Promise<number> {
+  const note = CASH_SAMPLE_NOTE(p.key);
+  const issueDate = addDays(today, -p.issueAgo);
+  let n = 0;
+  const found = ((await must("cash order", db.from("orders").select("id").eq("job_instructions", note).limit(1))) as Array<{ id: string }>)[0];
+  let orderId = found?.id;
+  if (!orderId) {
+    const o = await deliveredOrder(db, tmpl, weekdayOnOrBefore(addDays(issueDate, -1)), note);
+    if (o.delivered !== 2) return -1;
+    orderId = o.orderId;
+    n += 2;
+  }
+  const activeHandoff = async () => ((await must("cash handoff", db.from("billing_handoff_orders").select("id").eq("order_id", orderId).is("reverted_at", null).limit(1))) as Array<{ id: string }>)[0]?.id;
+  let handoff = await activeHandoff();
+  if (!handoff) {
+    const h = await db.rpc("hand_off_orders", { p_order_ids: [orderId], p_reference: "Demo batch", p_notes: "Demo: handed to billing; nothing is sent or exported.", p_submission_key: randomUUID() });
+    if (h.error) return n; // not ready yet (for example a ticket still under review): the next Refresh tries again
+    handoff = await activeHandoff();
+    if (!handoff) return n;
+    n++;
+  }
+  type Inv = { id: string; status: string; total_cents: number; due_date: string | null; invoice_payments: Array<{ amount_cents: number; voided_at: string | null }> };
+  const read = async (q: { col: "order_id" | "id"; value: string }) =>
+    ((await must("cash invoice", db.from("invoices").select("id, status, total_cents, due_date, invoice_payments(amount_cents, voided_at)").eq(q.col, q.value).neq("status", "void").limit(1))) as Inv[])[0];
+  let invoice = await read({ col: "order_id", value: orderId });
+  if (!invoice) {
+    const id = (await must("cash invoice", db.rpc("invoice_create", { p_handoff_order: handoff }))) as string;
+    invoice = await read({ col: "id", value: id });
+    n++;
+  }
+  if (invoice.status === "draft") {
+    await must("cash issue", db.rpc("invoice_issue", { p_invoice: invoice.id, p_issue_date: issueDate }));
+    invoice = await read({ col: "id", value: invoice.id });
+    n++;
+  }
+  if (p.paidLate === null || invoice.status !== "issued") return n;
+  const owed = Number(invoice.total_cents) - invoice.invoice_payments.filter((x) => !x.voided_at).reduce((t, x) => t + Number(x.amount_cents), 0);
+  const paidOn = addDays(invoice.due_date ?? addDays(issueDate, terms), p.paidLate);
+  if (owed > 0 && paidOn <= today) {
+    await must("cash payment", db.rpc("invoice_add_payment", { p_invoice: invoice.id, p_amount_cents: owed, p_received_on: paidOn, p_method: "check", p_reference: "", p_note: "Paid (demo)" }));
+    n++;
+  }
+  return n;
 }
 
 /** The weekday on or before a date. */

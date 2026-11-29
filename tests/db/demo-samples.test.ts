@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
+import { CASH_DONT_REMIND_NOTE, CASH_SAMPLE_NOTE, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -684,6 +684,41 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(baseYard.rows).toEqual([{ base_id: base, located: true }]);
   }, 180_000);
 
+  // Cash coming in (CASH1, 20261120026700): paid history for two customers with different habits, open invoices that
+  // reach reminder days, one customer on "Don't remind"; through the real paths, nothing sent; Refresh adds nothing more.
+  it("gives Cash coming in paying habits, reminder drafts and a Don't remind customer, once", async () => {
+    const samples = async () => (await q<{ note: string; customer_id: string }>("select job_instructions note, customer_id from public.orders where company_id = $1 and job_instructions like 'Demo: cash coming in sample (%'", [w.company])).rows;
+    const first = await samples();
+    expect(first.length).toBe(9);
+    const habits = (((await as(w.owner).rpc("cash_coming_in")).data as { habits: Array<{ customer_id: string; paid_count: number; typical_days_late: number | null }> }).habits);
+    const byNote = (k: string) => first.find((r) => r.note === CASH_SAMPLE_NOTE(k))!.customer_id;
+    expect(habits.find((h) => h.customer_id === byNote("late-1"))).toMatchObject({ paid_count: 3, typical_days_late: 12 });
+    expect(habits.find((h) => h.customer_id === byNote("steady-1"))).toMatchObject({ paid_count: 3, typical_days_late: 0 });
+    type Draft = { customer_id: string; stage: number; to_emails: string[]; dont_remind: boolean };
+    const drafts = ((await as(w.owner).rpc("payment_reminder_drafts")).data ?? []) as Draft[];
+    expect(drafts.find((d) => d.customer_id === byNote("late-open"))).toMatchObject({ stage: 7, to_emails: ["ap-late@billing.example"], dont_remind: false });
+    expect(drafts.find((d) => d.customer_id === byNote("steady-open"))).toMatchObject({ stage: -3, dont_remind: false });
+    expect(drafts.find((d) => d.customer_id === byNote("contract-open"))).toMatchObject({ stage: 15, dont_remind: true });
+    const note = await q<{ note: string }>("select note from public.customer_reminder_settings where company_id = $1 and dont_remind", [w.company]);
+    expect(note.rows).toEqual([{ note: CASH_DONT_REMIND_NOTE }]);
+    // Nothing was sent: no reminder record at all.
+    expect((await q("select 1 from public.payment_reminders where company_id = $1", [w.company])).rowCount).toBe(0);
+    // Refresh adds nothing more.
+    const invoices = async () => Number((await q<{ n: string }>("select count(*) n from public.invoices where company_id = $1", [w.company])).rows[0].n);
+    const before = await invoices();
+    await ensureFeatureSamples(as(w.owner), todayIn(TZ));
+    expect((await samples()).length).toBe(9);
+    expect(await invoices()).toBe(before);
+    expect((await q("select 1 from public.customer_contacts where company_id = $1 and name = 'Accounts payable (demo)'", [w.company])).rowCount).toBe(2);
+    // A dispatcher in the demo sees no money: the database refuses the figures and the drafts.
+    const dispatcher = await newUser("demo-dispatcher");
+    await q("insert into public.company_memberships (company_id, user_id, role, active) values ($1, $2, 'dispatcher', true)", [w.company, dispatcher]);
+    await q("update public.profiles set active_company_id = $1 where id = $2", [w.company, dispatcher]);
+    expect((await as(dispatcher).rpc("cash_coming_in")).error?.code).toBe("42501");
+    expect((await as(dispatcher).rpc("payment_reminder_drafts")).error?.code).toBe("42501");
+    expect((await as(dispatcher).from("payment_reminders").select("id")).data).toEqual([]);
+  }, 180_000);
+
   it("a sample load for a customer on credit hold goes ahead with the demo's reason, which is recorded", async () => {
     // Whether a sample load of the held customer gets assigned depends on the hour the seed runs (since 20261120014200
     // the hold avoids the coming days' planned loads), so the path the samples use (demoAssign) is exercised directly:
@@ -1034,5 +1069,8 @@ describe.skipIf(!available)("demo feature samples", () => {
     // Yard fuel samples (FUEL3): refused for a real company, which gets no sample tank.
     expect((await as(w.realOwner).rpc("demo_yard_fuel_samples")).error?.code).toBe("42501");
     expect((await q("select 1 from public.yard_fuel_tanks where company_id = $1 and name like '%(sample)'", [TOP_LINE])).rowCount).toBe(0);
+    // Cash coming in samples (CASH1): none in a real company.
+    expect((await q("select 1 from public.orders where company_id = $1 and job_instructions like 'Demo: cash coming in sample (%'", [TOP_LINE])).rowCount).toBe(0);
+    expect((await q("select 1 from public.customer_reminder_settings where company_id = $1", [TOP_LINE])).rowCount).toBe(0);
   }, 60_000);
 });
