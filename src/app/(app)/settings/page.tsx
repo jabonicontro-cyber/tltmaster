@@ -68,6 +68,7 @@ import { InvoicingChoice } from "@/components/billing/invoicing-choice";
 import { saveTruckHoursSettings } from "../dispatch/truck-day-actions";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { ReminderScheduleForm } from "@/components/billing/reminder-schedule-form";
 import { ShiftOfferModeForm } from "@/components/schedule/shift-offers";
 import { getSay } from "@/server/industry";
 import { settingsShownTo } from "@/components/layout/nav";
@@ -475,6 +476,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </form>
             </>
           )}
+          {inv.installed && <ReminderScheduleForm edit={edit} />}
           {!credit.error && (
             <form action={saveCreditHoldSettings} className="mt-8 max-w-xl space-y-3 border-t border-line pt-6" aria-label="Credit holds">
               <h3 className="text-base font-semibold text-ink">Credit holds</h3>
@@ -628,6 +630,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <PageHeader title="Settings" />
       {saved && tab === "bases" ? <div className="mb-3"><Notice title="Saved">{BASE_SAVED[saved] ?? "Saved."}</Notice></div> : null}
       {saved === "invoicing" && tab === "invoicing" ? <div className="mb-3"><Notice title="Saved">Invoicing settings saved. New invoices use them; issued invoices keep theirs.</Notice></div> : null}
+      {saved === "reminders" && tab === "invoicing" ? <div className="mb-3"><Notice title="Saved">Payment reminder days saved. Open invoices get their reminders on the new days; nothing is sent without the office.</Notice></div> : null}
       {actionError ? <div className="mb-3"><Notice tone="warning" title="Not saved">{actionError}</Notice></div> : null}
       <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:items-start lg:gap-6">
       {/* Wide screens: one grouped menu (owner's references 2026-10-27); phones and tablets keep the two pill rows. */}

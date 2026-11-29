@@ -25,6 +25,9 @@ const ALLOWED = new Set([
   "src/app/(app)/driver/page.tsx",
   "src/app/(app)/quotes/actions.ts",
   "src/app/(app)/billing/invoices/actions.ts",
+  // Payment reminders (CASH1): a demo records a labelled simulated send, never an email.
+  "src/app/(app)/billing/cash/actions.ts",
+  "src/app/(app)/billing/cash/page.tsx",
   "src/app/(app)/support/actions.ts",
   "src/server/support/notice.ts",
   "src/server/people/invite.ts",

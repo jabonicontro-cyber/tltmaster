@@ -1176,6 +1176,30 @@ planned loads or scheduled start or end on the day and not kept (`private.closed
 `dispatch.edit`. It goes when the work moves or the day is kept or the closure removed.
 Rollback: `supabase/rollbacks/20261120026200_closed_days.down.sql`.
 
+## Cash coming in (20261120026700, CASH1)
+
+Money is read with `billing.view` only: row-level security on the tables and an explicit check in every function.
+
+| Table | Purpose | Access |
+| --- | --- | --- |
+| `payment_reminder_settings` | The company's reminder days from the due date (`schedule`, negative = before; default `{-3,7,15,30}`, at most 6, −30 to 120; empty = no drafts). | `billing.view` read; `payment_reminder_save_schedule` (`billing.manage`) |
+| `customer_reminder_settings` | Per customer "Don't remind" (`dont_remind`, `note`). Its invoices are never drafted and no reminder can be recorded for them. | `billing.view` read; `payment_reminder_set_customer` (`billing.manage`) |
+| `payment_reminders` | Every reminder sent or tried: invoice, customer, step (`stage`), `mode` (`live`, `test`, `preview`, `demo`), `status` (`sending`, `sent`, `test_sent`, `preview`, `demo_simulated`, `failed`), `to_emails`, balance at the time, provider id, error, `sent_by` (required: a person), times. One `sending`/`sent`/`demo_simulated` row per invoice and step (unique index): a step is never sent twice. `sent` and `test_sent` need the server's delivery proof (kind `reminder.sent`, `private.payment_reminder_sent_guard`). A demo can only record `demo_simulated`, a real company never. | `billing.view` read; written only by `payment_reminder_begin` / `_finish` |
+
+Functions: `payment_reminder_drafts()` (definer, `billing.view`): issued invoices with money owed that reached a step and were
+not reminded at it or a later one, the latest step only, with the recipients (the customer's active billing contacts with
+an email), `dont_remind`, whether the invoice was ever sent and the last reminder. `payment_reminder_begin(invoice, stage,
+mode)` (`billing.manage`, a signed-in person, never a support visit to a real company) re-checks the draft, the list and
+the recipients and holds the step (a send stuck for 10 minutes frees it); `payment_reminder_finish(reminder, ok, message_id,
+error)` (the same person). Nothing sends on a schedule. `customer_paying_habits()` (invoker): per customer, invoices paid
+in full in the last 365 days (the day the last payment arrived), the median days late (`typical_days_late`, null under 3),
+earliest and latest. `cash_coming_in()` (invoker) returns one JSON value: open invoices with balances, open and overdue
+totals, overdue by customer, the habits, and not invoiced (handed off without an issued invoice, Taviron issuer only;
+delivered in billing review at the orders' rates, an estimate). `demo_cash_sample_timing()` (demo owner only) spreads the
+cash samples' assignment and ticket times like `demo_speed_history`.
+
+Rollback: `supabase/rollbacks/20261120026700_cash_coming_in.down.sql` (the reminder history is lost).
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

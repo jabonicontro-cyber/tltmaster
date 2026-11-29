@@ -8,7 +8,7 @@ import { adminAvailable, createAdminClient } from "@/server/supabase/admin";
 
 export const DELIVERY_PROOF_HEADER = "x-taviron-delivery-proof";
 
-export type DeliveryKind = "invoice.sent" | "quote.sent" | "accounting.sent";
+export type DeliveryKind = "invoice.sent" | "quote.sent" | "accounting.sent" | "reminder.sent";
 
 /**
  * Issue a proof for one confirmed delivery. Call it only after the provider reported success. Returns null when the

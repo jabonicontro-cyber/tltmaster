@@ -60,6 +60,8 @@ const TENANT_TABLES = [
   "closed_days", "closed_day_keeps",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
+  // CASH1 (20261120026700): billing.view reads; written only by the payment_reminder_* functions (billing.manage).
+  "payment_reminder_settings", "customer_reminder_settings", "payment_reminders",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -571,6 +573,15 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.closed_days_add", "public.closed_day_remove", "public.closed_day_affected", "public.closed_day_suggestions",
   "public.keep_closed_day", "public.repeat_order_closed_day", "public.demo_closed_day_sample",
   "private.closed_day_load_check", "private.closed_day_order_check", "private.closed_day_assignment_check", "private.closed_day_booking_check",
+  // Cash coming in (CASH1, 20261120026700; tests/db/cash-coming-in.test.ts): require_company(); billing.view to read the
+  // drafts, billing.manage to change the schedule or "Don't remind" (a customer of the caller's company) and to send;
+  // begin/finish need a signed-in person, refuse support visits to real companies, live/test sends in a demo and demo
+  // sends elsewhere, and act on the caller's company's invoices only (finish: the caller's own sending row). The schedule
+  // helper and the sent guard act on the row's own company; recipients come from the database, never the caller.
+  "public.payment_reminder_save_schedule", "public.payment_reminder_set_customer", "public.payment_reminder_drafts",
+  "public.payment_reminder_begin", "public.payment_reminder_finish", "private.payment_reminder_schedule", "private.payment_reminder_sent_guard",
+  // demo_cash_sample_timing: the demo owner only (demo_owner_company); moves times only, on the cash sample orders.
+  "public.demo_cash_sample_timing",
 ];
 
 /**
