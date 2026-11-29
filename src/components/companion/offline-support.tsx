@@ -45,7 +45,9 @@ export function useOutboxFlush(userId: string | null) {
 }
 
 /** What is waiting on this phone: each item, when it was saved (company time zone), and why Taviron refused it if it did. */
-export function OutboxList({ items, onSend, sending, timeZone }: { items: OutboxItem[]; onSend?: () => void; sending?: boolean; timeZone?: string | null }) {
+export function OutboxList({ items: all, onSend, sending, timeZone }: { items: OutboxItem[]; onSend?: () => void; sending?: boolean; timeZone?: string | null }) {
+  // Scanned ticket photos (SCAN1) are not sent by themselves: My Day lists them as "waiting to be checked" instead.
+  const items = all.filter((i) => i.kind !== "scan");
   if (!items.length) return null;
   const failed = items.filter((i) => i.status === "failed");
   return (

@@ -1,4 +1,6 @@
 import { OfflineSupport } from "@/components/companion/offline-support";
+import { ScanTicket } from "@/components/driver/scan-ticket";
+import { scanEnabled } from "@/lib/driver/scan-match";
 import { InspectionForm } from "@/components/fleet/inspection-form";
 import { GettingStarted } from "@/components/getting-started/getting-started";
 import { PasskeyOffer } from "@/components/accounts/passkey";
@@ -421,6 +423,8 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       {sp.saved === "offer_accepted" && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200">Offer accepted. Dispatch confirms it before the load is yours.</p>}
       {sp.saved === "offer_declined" && <p role="status" className="rounded-xl bg-surface px-4 py-3 font-semibold text-ink ring-1 ring-line">Offer declined.</p>}
       {sp.error && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">{sp.error}</p>}
+      {/* Scan ticket (SCAN1): one tap to the camera; Taviron finds the load and the driver confirms. */}
+      <ScanTicket userId={access.userId} timeZone={h.timezone} enabled={scanEnabled(h.assignments, h.today)} />
       {/* Face or fingerprint next time (DS1): only when the site offers it, the phone can, and the sign-in may. */}
       {offerPasskey ? <PasskeyOffer userId={access.userId} /> : null}
       {/* Lock-screen notifications (APP1): only inside the store app, until they are allowed; the phone asks only on a tap. */}

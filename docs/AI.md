@@ -475,3 +475,13 @@ explicitly); (2) run the evaluation and commit its evidence; (3) set `AI_SEND_PH
 **Tests:** `tests/unit/ai-ticket-reading.test.ts` (mocked provider: gate, image encoding, refusal for other
 capabilities, checks, cross-checks, grading, evaluation runner), `tests/e2e/ticket-photos.spec.ts` (the panel's closed
 state on a ticket with photos).
+
+**Drivers' Scan ticket (SCAN1, 2026-11-29, branch `scan1-scan-ticket`).** The same capability reads the photo a driver
+takes with **Scan ticket** on My Day (docs/COMPANION_APP.md §4). Instructions, schema, input text and `evalVersion` are
+unchanged (`ticketReadingRequest`), so the recorded evidence still applies. The capability's permission is now
+`tickets.review` **or** `driver.portal` (`anyPermission`); the office's Read the photo still asserts `tickets.review`
+itself. The reading only fills in the driver's confirmation screen, labelled "Read by AI"; Taviron picks the load with
+fixed rules and the driver confirms before anything is saved. Gate, budgets, per-person limits and the usage ledger
+are the driver's own; `AI_SEND_PHOTOS`, the company allowlist and `AI_IN_DEMOS` apply unchanged. Tests:
+`tests/unit/scan-ticket-ai.test.ts` (mocked provider), `tests/unit/scan-match.test.ts`, `tests/e2e/scan-ticket.spec.ts`
+(reading mocked in the browser).

@@ -307,8 +307,8 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
   );
 }
 
-/** The phone's position once (at most 8 seconds), or null: denied, unavailable or too slow. */
-function currentPosition(): Promise<{ latitude: number; longitude: number; accuracy: number | null } | null> {
+/** The phone's position once (at most 8 seconds), or null: denied, unavailable or too slow. Also used by Scan ticket. */
+export function currentPosition(): Promise<{ latitude: number; longitude: number; accuracy: number | null } | null> {
   if (typeof navigator === "undefined" || !navigator.geolocation) return Promise.resolve(null);
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), 8000);

@@ -256,6 +256,32 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
     still need signal. Proof of delivery at a stop (MK2, 2026-11-14) too: without signal nothing is sent, the stop says
     "Not sent: no signal", and the photo waits on that screen (not saved on the phone) to go with Retry or as soon as
     the phone is back online; a retry reuses its upload key, so Taviron never keeps a second copy.
+- **Scan ticket (SCAN1, owner 2026-11-28; branch `scan1-scan-ticket`, not deployed):** a big **Scan ticket** button on
+  My Day (shown when a load today takes a ticket) opens the camera in one tap (`src/components/driver/scan-ticket.tsx`).
+  - *Reading.* When the AI ticket reading (B84, `ticket_reading`, docs/AI.md §18) is available for the driver, the photo
+    is read through `/driver/scan` (`src/app/(app)/driver/scan/route.ts`, `src/server/ai/ticket-scan.ts`): same
+    instructions and schema, the driver's own gate, budgets and usage ledger, only the photo and fixed text sent. GET
+    answers whether reading is available, so no photo is sent when it is not. Off, not allowed, over budget, failed or
+    unreadable: the same screen without the AI fill, with a plain sentence saying why to type.
+  - *The load.* Taviron picks it, never the AI (`matchScan`, `src/lib/driver/scan-match.ts`, pure and unit tested):
+    (1) the ticket number equals a number known for the load (stop references today; TKP1 pad numbers plug into the
+    saved day's `refs`) or the paper number of a ticket already sent for it (then a "possible second copy" warning);
+    (2) the load in progress (Arrived tapped, last stop not left), then the load just left today without a ticket, then
+    (no taps) the load planned closest to now, then loads that already have a ticket; (3) tie-breaks: the truck printed
+    on the ticket, the material, the time, the load number. The reasons are listed under "Load picked by Taviron"; when
+    only a near time decided, it says another load fits too. Taps still waiting on the phone count.
+  - *Confirm.* A one-line summary ("Load 2 for Prairie View Landscaping · 21.36 t · ticket SC-…"), every field editable,
+    fields filled from the photo marked **Read by AI** (or "Changed by you"), a date on the photo that differs is pointed
+    out. **Confirm** uploads the photo to the chosen load (`/driver/photos`, its own upload key) and saves through
+    `submitDriverTicket` (the normal driver ticket: the same checks, the duplicate question, the planned-quantity
+    question, the location once). **Pick another load** lists today's loads. Nothing is saved before Confirm.
+  - *No signal.* The day saved on the phone is used for the match. Confirm keeps the ticket and its photo in the
+    outbox (sent by itself later, like a typed ticket). **Check it later** keeps the photo and the chosen load as a
+    `scan` item that is never sent by itself: My Day shows "Ticket photo waiting to be checked" with **Check it now**
+    (reads it then, when AI is available) and Delete; it is not listed under Waiting to send. Sign-out removes it with
+    the rest of the queue.
+  - *Demo:* the same code; AI follows `AI_IN_DEMOS` like every capability (off: the typing path). No sample data
+    needed (the demos' loads today). Office Tickets page scan (pick a driver and truck, then match): follow-up.
 - **Signing in without typing (DS1):** the office shows a one-time QR code (Fleet → a driver); the phone's camera opens
   it and the phone is signed in on My Day. My Day then offers face or fingerprint sign-in when the site has passkeys on
   (ACCOUNT_PROVISIONING §7). On iPhone a home-screen app keeps its own sign-in apart from Safari: a code opened from the
