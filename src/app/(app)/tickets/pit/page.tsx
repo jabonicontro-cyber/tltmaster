@@ -122,7 +122,7 @@ export default async function PitTicketsPage({ searchParams }: { searchParams: P
           <nav aria-label="Pit ticket lists" className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
             {PIT_STATES.map((k) => (
               <Link key={k} href={href({ state: k })} aria-current={k === state ? "page" : undefined}
-                className={cn("flex h-8 items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-150", k === state ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
+                className={cn("flex h-8 pointer-coarse:h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-150", k === state ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
                 <span className="pill-text">{PIT_STATE_LABELS[k]}</span>
                 <Badge tone={(counts[k] ?? 0) > 0 ? TONES[k] : "gray"}>{counts[k] ?? 0}</Badge>
               </Link>

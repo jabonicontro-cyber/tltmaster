@@ -1,14 +1,30 @@
 import "server-only";
-import { headers } from "next/headers";
-import { appKind, appModeHome, hasLoadOn, isAppUserAgent } from "@/lib/app-mode";
+import { cookies, headers } from "next/headers";
+import { VIEW_COOKIE, appKind, appModeHome, hasLoadOn, isAppUserAgent, isPhoneAppMode, isPhoneRequest } from "@/lib/app-mode";
 import { loadDriverHome } from "@/server/data/driver";
 
 /**
- * Whether this request comes from the Taviron store app (src/lib/app-mode.ts). Read from the request's user agent on the
- * server; it only narrows what is shown and never grants anything.
+ * Where the focused app comes from: "store" (the Taviron store app's user agent marker, APP1), "phone" (a phone's browser
+ * or home-screen install, MOB1, unless the person chose the full website on this phone), or null (the full website).
+ * Read from the request on the server; it only narrows what is shown and never grants anything.
  */
+export async function appModeSource(): Promise<"store" | "phone" | null> {
+  const h = await headers();
+  const ua = h.get("user-agent");
+  if (isAppUserAgent(ua)) return "store";
+  return isPhoneAppMode(ua, h.get("sec-ch-ua-mobile"), (await cookies()).get(VIEW_COOKIE)?.value) ? "phone" : null;
+}
+
+/** Whether this request shows the focused app (the store app, or a phone that has not chosen the full website). */
 export async function isAppMode(): Promise<boolean> {
-  return isAppUserAgent((await headers()).get("user-agent"));
+  return (await appModeSource()) !== null;
+}
+
+/** A phone showing the full website by the person's choice: the shell offers the way back to the phone view. */
+export async function isPhoneOnFullWebsite(): Promise<boolean> {
+  const h = await headers();
+  const ua = h.get("user-agent");
+  return !isAppUserAgent(ua) && isPhoneRequest(ua, h.get("sec-ch-ua-mobile")) && !(await isAppMode());
 }
 
 /**

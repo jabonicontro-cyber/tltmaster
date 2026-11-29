@@ -51,6 +51,19 @@ driver/mechanic phone views and the platform console (`/admin`). The public webs
   Checked from layout: the trimmed text box's centre equals the pill's centre (`off-centre 0.00`).
 - Dates and figures in lists: `whitespace-nowrap tabular`; numbers right-aligned in their column.
 
+## Phones (mobile polish 2026-11-29, `.claude/skills/mobile-native`)
+
+- **Touch targets:** 44 px on touch screens through `pointer-coarse:` (Tailwind's `(pointer: coarse)`), never by screen
+  width: `Button` md is 44 px and sm 40 px plus an invisible band to 44; `Input`, `Select`, `FilterSelect`, the combobox
+  and the typed date field are 44 px; segmented tabs `h-8 pointer-coarse:h-11`; small icon buttons widen their tap area
+  with an `::after` band (`InfoTip`). A mouse keeps the compact sizes.
+- **No zoom on focus:** every text field, select and date field is 16 px below 640 px (`text-[16px] sm:text-[15px]`).
+- **Wide tables on phones:** `<Table stack>` with `Td primary` (the card's title) and `Td label="…"` turns each row into a
+  card below 768 px, the console `DataTable` pattern (`.stack-table` in globals.css). Use it for any list whose figures
+  sit off-screen in a sideways scroll on a phone; matrices and timelines keep their scroll.
+- **Safe areas:** the app is edge to edge (`viewport-fit=cover`, `(app)/layout.tsx`); fixed bars pad with
+  `env(safe-area-inset-*)`; dialogs fit `100dvh` minus the insets.
+
 ## Platform console (owner 2026-11-12: "the same look and feel as the Taviron site")
 
 - The console (`/admin`, `/staff`) is Taviron's own workspace: `ConsoleShell` (`src/components/admin/ui/shell.tsx`) sets the

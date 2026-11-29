@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { signSiteAccess, verifySiteAccess } from "@/lib/site-access-token";
 import { isPublicSiteRequest } from "@/lib/site/paths";
 import { isAppPath } from "@/lib/app-roots";
-import { isAppModePath, isAppUserAgent } from "@/lib/app-mode";
+import { VIEW_COOKIE, isAppModePath, isAppUserAgent, isPhoneAppMode } from "@/lib/app-mode";
 import { INVITE_TOKEN_PATTERN, inviteCookieName, inviteCookieOptions, inviteHandoffHtml, isInvitePage } from "@/lib/invite-cookie";
 import { OFFLINE_GRACE_SECONDS, accessCookieName, isGateExempt, publicSiteEnabled, revalidateGrant, revalidateSeconds, siteGate } from "@/server/site-access";
 
@@ -161,6 +161,16 @@ export async function proxy(request: NextRequest) {
       app.headers.set("cache-control", "no-store");
       return app;
     }
+  }
+
+  // 4. Phones (MOB1, docs/COMPANION_APP.md §2c): a signed-in person opening the site's start address on a phone gets their
+  //    focused app home, unless they chose the full website on this phone. Every other address opens as asked (links in
+  //    emails and notifications keep working); the shell shows it with the app's tabs and a "Full website" switch.
+  if (path === "/" && signedIn && isPageRequest(request) && isPhoneAppMode(request.headers.get("user-agent"), request.headers.get("sec-ch-ua-mobile"), request.cookies.get(VIEW_COOKIE)?.value)) {
+    const home = NextResponse.redirect(new URL("/dashboard", request.url));
+    response.cookies.getAll().forEach((c) => home.cookies.set(c));
+    home.headers.set("cache-control", "no-store");
+    return home;
   }
 
   return response;

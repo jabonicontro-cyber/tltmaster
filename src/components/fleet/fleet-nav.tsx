@@ -24,7 +24,7 @@ export function FleetNav({ active }: { active: FleetTab }) {
           href={t.href}
           aria-current={t.label === active ? "page" : undefined}
           className={cn(
-            "flex h-8 items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-150",
+            "flex h-8 pointer-coarse:h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-150",
             t.label === active ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink",
           )}
         >

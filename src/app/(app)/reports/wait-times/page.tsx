@@ -60,7 +60,7 @@ export default async function WaitTimesPage({ searchParams }: { searchParams: Pr
         <nav aria-label="Periods" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">
           {PERIODS.map((p) => (
             <Link key={p} href={`/reports/wait-times?days=${p}`} aria-current={p === days ? "page" : undefined}
-              className={cn("flex h-8 items-center rounded-full px-4 font-semibold", p === days ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
+              className={cn("flex h-8 pointer-coarse:h-11 items-center rounded-full px-4 font-semibold", p === days ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
               <span className="pill-text">Last {p} days</span>
             </Link>
           ))}

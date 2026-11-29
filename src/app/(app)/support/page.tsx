@@ -53,7 +53,7 @@ export default async function SupportPage({ searchParams }: { searchParams: Prom
       <nav aria-label="Support filters" className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
         {FILTERS.map(([k, l]) => (
           <Link key={k} href={`/support?filter=${k}`} aria-current={k === filter ? "page" : undefined}
-            className={cn("rounded-full px-3 py-1.5 text-sm font-semibold whitespace-nowrap", k === filter ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>{l}</Link>
+            className={cn("flex h-8 pointer-coarse:h-11 items-center rounded-full px-3 text-sm font-semibold whitespace-nowrap", k === filter ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>{l}</Link>
         ))}
       </nav>
       {cases.length === 0 ? (

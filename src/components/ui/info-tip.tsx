@@ -14,7 +14,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   return (
     <P.Root>
       <P.Trigger
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-brand-fg"
+        className="inline-flex size-6 shrink-0 items-center pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 justify-center rounded-full text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-brand-fg"
         aria-label={`About: ${label}`}
       >
         <Info className="size-4" aria-hidden />

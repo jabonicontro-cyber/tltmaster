@@ -161,6 +161,40 @@ normal website and the home-screen install) nothing changes.
   opens them in the system browser. The shell must keep the marker exactly `TavironApp/1` (a later version can be
   `TavironApp/1.x`).
 
+### 2c. Phones get the focused app (MOB1, owner decision 2026-11-28)
+
+The owner's decision (the recommended option): on iPhone and Android phones, in the browser and when added to the home
+screen, Taviron opens the same focused per-role app as the store app (§2b), with the full website one tap away. Status:
+**written and tested locally 2026-11-29 on branch `mobile-polish` (not pushed, not deployed).** No migration.
+
+- **Who sees what (unchanged from §2b):** drivers My Day, mechanics My jobs, owners and office Today, dispatchers Today
+  with the loads list behind its figure (`/today/loads`), someone who drives and has office or dispatch work My Day or
+  Today (decision 12). The app's tabs, no website menu. Permissions never change: every page and action still checks
+  them on the server and in the database.
+- **Phone detection (`isPhoneRequest`, `src/lib/app-mode.ts`):** the user agent plus the `Sec-CH-UA-Mobile` client hint,
+  never the screen width. iPhone, iPod and Android with "Mobile" are phones; iPads (also iPadOS's "Macintosh" user agent),
+  Android tablets (no "Mobile", hint `?0`), Chromebooks and computers are not. A computer's user agent wins over a `?1`
+  hint (desktop device emulation); Chromium's `?0` wins over a phone user agent ("Request desktop site").
+- **One machinery, not a second phone version:** `appModeSource()` (`src/server/app-mode.ts`) is "store" (the store
+  app's marker), "phone" (a phone whose person has not chosen the full website) or null. `isAppMode()` is true for both,
+  so the shell, `/dashboard`, `/command-center` and the Today screens behave as in the store app. Demo companies get it
+  the same way (demo parity unchanged; no demo branch).
+- **Full website and back:** "Full website" sits in the phone view's header on every screen; "Phone view" is in the
+  profile menu on the full website when the device is a phone. Both go through `/api/view-mode?to=full|phone&next=<path>`
+  (`src/app/api/view-mode/route.ts`): it remembers the choice on this phone (cookie `taviron-view`, one year, HttpOnly,
+  SameSite=Lax), opens the same page with its filters, and follows only addresses on this site. On a phone the Today
+  screens' "Open … on the full website" links switch to the full website in the same tab (in the store app they still
+  open the system browser).
+- **Deep links:** an address from an email or a notification opens its own page on a phone (the store app's "This is on
+  the full website" screen is for the store app only); the phone view shows it with the app's tabs and the "Full website"
+  switch. Exceptions, as in the store app: the start address (`/`, signed in), `/dashboard` and `/command-center` open the
+  person's phone home.
+- **Tests:** `tests/unit/phone-view.test.ts` (detection, tablets and iPads as a Mac, hint rules, the choice, the switch
+  address); `tests/e2e/phone-view.spec.ts` (each role's phone home with the app's tabs, the loads list, a deep link,
+  Full website remembered and Phone view back on the same page, an unsafe `next` refused, an iPad-as-Mac and an Android
+  tablet keep the full website, key phone pages without sideways scrolling in both views). The existing store-app spec
+  (`tests/e2e/app-mode.spec.ts`) is unchanged; other browser specs use a desktop user agent and are unaffected.
+
 ## 3. Scope: agreed items and their state
 
 | Agreed item | State in the companion app |

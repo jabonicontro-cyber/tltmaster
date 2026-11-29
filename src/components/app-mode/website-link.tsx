@@ -1,5 +1,7 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, MonitorSmartphone } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { viewSwitchHref } from "@/lib/app-mode";
+import { appModeSource } from "@/server/app-mode";
 import { env } from "@/server/env";
 
 /** The secondary button's look, but the words may wrap (long labels on a 360 px phone). */
@@ -9,18 +11,23 @@ const BUTTON =
 
 /**
  * A page on the full website, opened outside the store app (APP1): a full https address with target=_blank, which the
- * native shell opens in the phone's browser. On the normal website it simply opens a new tab.
+ * native shell opens in the phone's browser. On the normal website it simply opens a new tab. In a phone's browser
+ * (MOB1) it switches this phone to the full website and opens the page in the same tab ("Phone view" in the profile
+ * menu comes back).
  */
-export function WebsiteLink({ path, children, variant = "button", className }: { path: string; children: React.ReactNode; variant?: "button" | "text"; className?: string }) {
-  const href = `${env().APP_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+export async function WebsiteLink({ path, children, variant = "button", className }: { path: string; children: React.ReactNode; variant?: "button" | "text"; className?: string }) {
+  const page = path.startsWith("/") ? path : `/${path}`;
+  const phone = (await appModeSource()) === "phone";
+  const href = phone ? viewSwitchHref("full", page) : `${env().APP_BASE_URL}${page}`;
+  const Icon = phone ? MonitorSmartphone : ExternalLink;
   return (
     <a
       href={href}
-      target="_blank"
-      rel="noopener"
+      target={phone ? undefined : "_blank"}
+      rel={phone ? undefined : "noopener"}
       className={variant === "button" ? cn(BUTTON, className) : cn("inline-flex min-h-11 items-center gap-1.5 font-semibold text-brand-fg underline-offset-2 hover:underline", className)}
     >
-      <ExternalLink className={cn("shrink-0", variant === "button" ? "size-5" : "size-4")} aria-hidden />
+      <Icon className={cn("shrink-0", variant === "button" ? "size-5" : "size-4")} aria-hidden />
       <span>{children}</span>
     </a>
   );

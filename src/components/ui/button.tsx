@@ -19,9 +19,12 @@ const variants: Record<Variant, string> = {
   dark: "bg-strong text-white hover:bg-strong/90 focus-visible:outline-strong",
 };
 
+// Touch screens (pointer: coarse) get 44 px targets (Apple HIG, WCAG 2.5.5); a mouse keeps the compact sizes. The small
+// size stays 40 px high on touch so dense rows (Dispatch cards) keep their shape, and its tap area reaches 44 px through an
+// invisible 2 px band above and below (::after).
 const sizes: Record<Size, string> = {
-  sm: "h-9 px-3.5 text-sm",
-  md: "h-10 px-5 text-sm",
+  sm: "h-9 px-3.5 text-sm pointer-coarse:relative pointer-coarse:h-10 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-0.5",
+  md: "h-10 px-5 text-sm pointer-coarse:h-11",
   lg: "h-12 px-6 text-base",
 };
 

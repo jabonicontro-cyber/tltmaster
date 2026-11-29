@@ -45,7 +45,7 @@ export function FilterSelect({ name, label, value, options }: { name: string; la
         id={`f-${name}`}
         name={name}
         defaultValue={value ?? ""}
-        className="h-10 w-full max-w-full rounded-control border border-line bg-card px-3 sm:w-auto text-[15px] focus:border-brand focus:ring-4 focus:ring-brand/12 focus:outline-none sm:max-w-xs"
+        className="h-10 pointer-coarse:h-11 w-full max-w-full rounded-control border border-line bg-card px-3 sm:w-auto text-[16px] sm:text-[15px] focus:border-brand focus:ring-4 focus:ring-brand/12 focus:outline-none sm:max-w-xs"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>

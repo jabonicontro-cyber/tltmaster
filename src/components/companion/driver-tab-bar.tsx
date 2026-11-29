@@ -43,8 +43,11 @@ function Bar({ permissions, kind = "driver", employee = false, modulesOff = [], 
   const path = `${usePathname() ?? ""}${from === "my-jobs" ? "?from=my-jobs" : ""}`;
   const tabs = (kind === "app" ? appTabs(permissions, { employee }) : kind === "mechanic" ? mechanicTabs(permissions) : kind === "dispatcher-driver" ? dispatcherDriverTabs(permissions) : driverTabs(permissions)).filter((t) => hrefShown(t.href, modulesOff));
   return (
-    <nav aria-label={kind === "app" ? "App tabs" : kind === "mechanic" ? "Mechanic tabs" : kind === "dispatcher-driver" ? "Dispatch and driving tabs" : "Driver tabs"} className={cn("fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-30 rounded-full border border-line/70 bg-card/90 p-1.5 shadow-float backdrop-blur-md", kind === "app" ? "mx-auto max-w-xl" : "md:hidden")}>
-      <ul className="grid gap-1" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+    // Docked to the bottom edge on a solid strip of the page colour (owner 2026-11-28: page content showed through and
+    // below the floating bar): nothing scrolls visibly beneath or under it, and it clears the home indicator. The page
+    // keeps room for it (app-shell.tsx TAB_BAR_ROOM); sticky Send/Save bars sit above it (STICKY_ACTIONS).
+    <nav aria-label={kind === "app" ? "App tabs" : kind === "mechanic" ? "Mechanic tabs" : kind === "dispatcher-driver" ? "Dispatch and driving tabs" : "Driver tabs"} className={cn("fixed inset-x-0 bottom-0 z-30 border-t border-line/60 bg-surface pt-2 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pl-[max(0.75rem,env(safe-area-inset-left))]", kind !== "app" && "md:hidden")}>
+      <ul className="mx-auto grid max-w-xl gap-1 rounded-full border border-line/70 bg-card p-1.5 shadow-float" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
         {tabs.map((t) => {
           const Icon = ICONS[t.href] ?? Route;
           const active = t.match(path);

@@ -19,7 +19,7 @@ type State = { kind: "idle" } | { kind: "sending" } | { kind: "failed"; message:
  * The Send/Back bar stays in view at the bottom, and above the phone's tab bar when there is one (walkthrough P6:
  * after an error scrolled the form, the buttons sat under the tabs).
  */
-export const STICKY_ACTIONS = "sticky bottom-0 max-md:[:root:has(nav[aria-label$=tabs])_&]:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)]";
+export const STICKY_ACTIONS = "sticky bottom-0 max-md:[:root:has(nav[aria-label$=tabs])_&]:bottom-[calc(env(safe-area-inset-bottom)+5.5rem)]";
 
 /** Scrolls a message to the middle of the screen, clear of the sticky Send bar (motion follows the phone's setting). */
 export function showAbove(el: HTMLElement | null) {

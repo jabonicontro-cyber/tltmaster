@@ -258,16 +258,16 @@ export function SequencesPanel({ rows, year }: { rows: SequenceRow[]; year: numb
     <>
       <CardHeader title="Document numbering" description="Numbers are assigned in order and are safe when several people save at once. A number is never issued twice: changing the format never renumbers existing records, and the next number can only move forward." />
       <TableWrap>
-        <Table>
+        <Table stack>
           <thead>
             <tr><Th>Document</Th><Th>Next number</Th><Th>Format</Th><Th align="right">Actions</Th></tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <Tr key={r.key}>
-                <Td className="font-semibold">{r.label}</Td>
-                <Td className="font-mono">{preview(r)}</Td>
-                <Td className="text-sm text-muted">Prefix “{r.prefix}”{r.include_year ? " + year" : ""}, {r.pad} digits</Td>
+                <Td primary className="font-semibold">{r.label}</Td>
+                <Td label="Next number" className="font-mono">{preview(r)}</Td>
+                <Td label="Format" className="text-sm text-muted">Prefix “{r.prefix}”{r.include_year ? " + year" : ""}, {r.pad} digits</Td>
                 <Td align="right">
                   <Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} onClick={() => setEditing(r)}>Edit</Button>
                 </Td>
@@ -339,14 +339,14 @@ export function UsersPanel({ users, currentUserId, inviteAvailable, isOwner = fa
         </div>
       )}
       <TableWrap>
-        <Table>
+        <Table stack>
           <thead>
             <tr><Th>User</Th><Th>Role</Th><Th>Status</Th><Th align="right">Actions</Th></tr>
           </thead>
           <tbody>
             {users.map((u) => (
               <Tr key={u.id}>
-                <Td>
+                <Td primary>
                   <div className="flex items-center gap-3">
                     <Avatar name={u.full_name || u.email} src={u.photo} size={36} />
                     <div className="min-w-0">
@@ -355,8 +355,8 @@ export function UsersPanel({ users, currentUserId, inviteAvailable, isOwner = fa
                     </div>
                   </div>
                 </Td>
-                <Td>{u.role ? ROLE_LABELS[u.role] : <Badge tone="amber">Waiting for a role</Badge>}</Td>
-                <Td>{u.active ? <Badge tone="green">Active</Badge> : <Badge>Deactivated</Badge>}</Td>
+                <Td label="Role">{u.role ? ROLE_LABELS[u.role] : <Badge tone="amber">Waiting for a role</Badge>}</Td>
+                <Td label="Status">{u.active ? <Badge tone="green">Active</Badge> : <Badge>Deactivated</Badge>}</Td>
                 <Td align="right"><Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} onClick={() => setEditing(u)}>Edit</Button></Td>
               </Tr>
             ))}

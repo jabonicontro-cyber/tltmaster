@@ -43,12 +43,12 @@ export function Field({ label, htmlFor, error, hint, required, className, childr
 }
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
-  return <input className={cn(control, "h-10", className)} {...props} />;
+  return <input className={cn(control, "h-10 pointer-coarse:h-11", className)} {...props} />;
 }
 
 export function Select({ className, children, ...props }: ComponentProps<"select">) {
   return (
-    <select className={cn(control, "h-10 pr-8", className)} {...props}>
+    <select className={cn(control, "h-10 pr-8 pointer-coarse:h-11", className)} {...props}>
       {children}
     </select>
   );
@@ -62,7 +62,7 @@ export function Checkbox({ label, className, ...props }: ComponentProps<"input">
   return (
     // A disabled box has no pointer and reads as unavailable (walkthrough 2026-11-11).
     <label className={cn("inline-flex items-center gap-2 text-sm", props.disabled ? "cursor-default text-muted" : "cursor-pointer text-ink", className)}>
-      <input type="checkbox" className="size-4 rounded border-line accent-brand" {...props} />
+      <input type="checkbox" className="size-4 rounded border-line accent-brand pointer-coarse:size-5" {...props} />
       <span>{label}</span>
     </label>
   );

@@ -24,7 +24,7 @@ export function ConsoleTabs({ items, label, className }: { items: ConsoleTab[]; 
             href={t.href}
             aria-current={t.current ? "page" : undefined}
             className={cn(
-              "console-press inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap",
+              "console-press inline-flex h-8 pointer-coarse:h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap",
               t.current ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink",
             )}
           >

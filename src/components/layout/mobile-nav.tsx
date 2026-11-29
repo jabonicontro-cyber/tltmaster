@@ -17,7 +17,7 @@ export function MobileNav({ permissions, companyName, logoUrl, labels, modulesOf
       </D.Trigger>
       <D.Portal>
         <D.Overlay className="ui-fade fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] lg:hidden" />
-        <D.Content className="fixed inset-y-2 left-2 z-50 flex w-72 max-w-[85vw] flex-col rounded-[1.5rem] bg-nav shadow-float focus:outline-none lg:hidden">
+        <D.Content className="fixed top-[max(0.5rem,env(safe-area-inset-top))] bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-50 flex w-72 max-w-[85vw] flex-col rounded-[1.5rem] bg-nav shadow-float focus:outline-none lg:hidden">
           <D.Title className="sr-only">Main menu</D.Title>
           <D.Description className="sr-only">Navigate between sections</D.Description>
           <div className="flex h-16 items-center justify-between gap-2 px-4">

@@ -15,6 +15,7 @@ import { pushPlatforms } from "@/server/push";
 import { appHome, isDispatcherDriver, isDriverOnly, isMechanicOnly } from "@/lib/companion";
 import { appKind, appModeHome } from "@/lib/app-mode";
 import { UserMenu } from "./user-menu";
+import { ViewSwitchLink } from "@/components/app-mode/view-switch";
 import type { Presence } from "@/lib/communications";
 import { DemoWelcome } from "./demo-welcome";
 import { QuickSearch } from "./quick-search";
@@ -26,6 +27,9 @@ import { Search, Sparkles } from "lucide-react";
 import { capability, mayUse } from "@/lib/ai/capabilities";
 import { GuidePlayer } from "@/components/help/guide-player";
 import { helpPanelData } from "@/server/help";
+
+/** Room under the page for the docked tab bar (86 px plus the home indicator), so the last item scrolls fully above it. */
+const TAB_BAR_ROOM = "pb-[calc(6.5rem+env(safe-area-inset-bottom))]";
 
 export interface ShellBranding {
   color: string;
@@ -43,7 +47,7 @@ export interface ShellBranding {
  * is a quiet "Powered by Taviron" line. Urgency colors are fixed ("critical")
  * and never follow a company's colors.
  */
-export function AppShell({ access, companies = [], platformAdmin = false, roleTitle, presentation = false, welcome = false, sidebarPinned = false, me = null, branding, hideMyDay = false, appMode = false, employee = false, children }: { access: Access; companies?: MyCompany[]; platformAdmin?: boolean; /** Shown instead of the company role (the Taviron platform team). */ roleTitle?: string; presentation?: boolean; /** Demo company: show the one-time welcome. */ welcome?: boolean; sidebarPinned?: boolean; /** Display name and picture (photo, else the illustrated avatar) of the signed-in person. */ me?: { name: string; photo: string; fallbackPhoto?: string; presence?: Presence | null } | null; branding?: ShellBranding; /** Hide My Day: the login is not a driver but has other work (owners, office). */ hideMyDay?: boolean; /** The Taviron store app (APP1, src/lib/app-mode.ts): its tabs, no website menu. Narrows what is shown only. */ appMode?: boolean; /** The person has an employee record (can ask for time off). */ employee?: boolean; children: ReactNode }) {
+export function AppShell({ access, companies = [], platformAdmin = false, roleTitle, presentation = false, welcome = false, sidebarPinned = false, me = null, branding, hideMyDay = false, appMode = false, employee = false, viewSwitch = null, children }: { access: Access; companies?: MyCompany[]; platformAdmin?: boolean; /** Shown instead of the company role (the Taviron platform team). */ roleTitle?: string; presentation?: boolean; /** Demo company: show the one-time welcome. */ welcome?: boolean; sidebarPinned?: boolean; /** Display name and picture (photo, else the illustrated avatar) of the signed-in person. */ me?: { name: string; photo: string; fallbackPhoto?: string; presence?: Presence | null } | null; branding?: ShellBranding; /** Hide My Day: the login is not a driver but has other work (owners, office). */ hideMyDay?: boolean; /** The Taviron store app (APP1, src/lib/app-mode.ts): its tabs, no website menu. Narrows what is shown only. */ appMode?: boolean; /** The person has an employee record (can ask for time off). */ employee?: boolean; /** Phones (MOB1): "full" offers the full website from the phone view, "phone" the phone view from the full website. */ viewSwitch?: "full" | "phone" | null; children: ReactNode }) {
   const style = branding ? brandingStyle({ logo: "", color: branding.color, sidebarColor: branding.sidebarColor }) : {};
   const logoUrl = branding?.logoUrl ?? "";
   // Navigation only (pages still check real permissions): no My Day entry for people who do not drive.
@@ -73,7 +77,7 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
             {/* Shrinks with the header on narrow phones instead of running under the icons on the right. */}
             {/* Home is each person's own start page (walkthrough P13): My Day for a driver, My jobs for a mechanic. The
                 link is named after the company, so it is not read out as ", home" when the logo is an image (P16). */}
-            <Link href={homeHref} aria-label={`${access.companyName || "Your company"}, home`} className={cn("block min-w-0 max-w-40", !appMode && "lg:hidden")}>
+            <Link href={homeHref} aria-label={`${access.companyName || "Your company"}, home`} className={cn("block min-w-0 max-w-40 pointer-coarse:py-1.5", !appMode && "lg:hidden")}>
               <CompanyIdentity name={access.companyName} logoUrl={logoUrl} tone="dark" className="max-w-full" />
             </Link>
         </div>
@@ -91,6 +95,7 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
             <Sparkles className="size-5" aria-hidden />
           </Link>
         )}
+        {viewSwitch === "full" && <Suspense fallback={null}><ViewSwitchLink to="full" /></Suspense>}
         <HelpPanel {...helpPanelData(access.permissions, branding?.modulesOff)} />
         <UserMenu
           name={me?.name || access.fullName}
@@ -104,13 +109,14 @@ export function AppShell({ access, companies = [], platformAdmin = false, roleTi
           canManageSettings={access.permissions.includes("settings.manage")}
           demo={access.isDemo ? { presentation, preview: access.preview ?? null } : null}
           platformAdmin={platformAdmin}
+          phoneView={viewSwitch === "phone"}
         />
         </div>
         </div>
       </header>
       <GuidePlayer />
 
-      <main id="main" tabIndex={-1} className={cn(APP_CONTAINER, "outline-none py-6", appMode ? "pb-32" : (driverOnly || mechanicOnly || dispatcherDriver) && "pb-32 md:pb-6")}>
+      <main id="main" tabIndex={-1} className={cn(APP_CONTAINER, "outline-none py-6", appMode ? TAB_BAR_ROOM : (driverOnly || mechanicOnly || dispatcherDriver) && `${TAB_BAR_ROOM} md:pb-6`)}>
         {children}
       </main>
       {/* The store app: one tab bar on every screen size (phones and tablets alike), and none of the website's menus. */}

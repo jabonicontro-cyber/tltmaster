@@ -8,7 +8,7 @@ import { pushPlatforms } from "@/server/push";
 import { passkeyRefusal, passkeysAvailable } from "@/server/passkeys";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AlertTriangle, ArrowRight, ClipboardCheck, FilePlus2, MapPin, MessagesSquare, Navigation, Package, Phone, Truck, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowRight, ClipboardCheck, FilePlus2, MapPin, MessagesSquare, Navigation, Package, Phone, ShieldAlert, Truck, Wrench } from "lucide-react";
 import { directionsUrl, telUrl, type LoadPickup } from "@/lib/driver/navigate";
 import { appointmentText, STOP_KIND_LABELS, type DriverStop } from "@/lib/orders/stops";
 import { vocabulary, type Vocabulary } from "@/lib/industry";
@@ -192,7 +192,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
         )}
         {(a.order.job_instructions || a.site.directions || a.load.notes || a.assignment_note || a.order.contact_name || photos.length > 0) && (
           <details className="rounded-xl bg-surface px-3 py-2 text-sm">
-            <summary className="cursor-pointer py-1 font-semibold">Instructions and directions</summary>
+            <summary className="cursor-pointer py-1 pointer-coarse:py-2.5 font-semibold">Instructions and directions</summary>
             <dl className="mt-1 space-y-1.5">
               {a.order.job_instructions && <div><dt className="font-semibold">Job</dt><dd className="whitespace-pre-line">{a.order.job_instructions}</dd></div>}
               {a.site.directions && (
@@ -397,9 +397,12 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
             {nextLine}{next && isRestricted(next) ? " (out of service)" : ""}
           </p>
         )}
-        <Link href="/driver/safety" className="ml-0 flex min-h-11 items-center text-sm font-semibold text-brand-fg underline md:ml-4 md:inline-flex">Report a safety incident</Link>
-        <div className="mt-1"><Freshness renderedAt={renderedAt} timeZone={h.timezone} /></div>
-        <p className="mt-1 text-sm text-muted">Use Taviron only when you are parked. Nothing here needs an answer while you drive.</p>
+        {/* Safety stays one tap away, as a clear button (owner 2026-11-28), never folded away. */}
+        <Link href="/driver/safety" className={buttonClasses("secondary", "md", "mt-3")}><ShieldAlert className="size-4" aria-hidden /><span className="pill-text">Report a safety incident</span></Link>
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted [&_p]:text-xs">
+          <Freshness renderedAt={renderedAt} timeZone={h.timezone} />
+          <span>· Use Taviron only when you are parked.</span>
+        </div>
       </div>
       {/* What just happened (a ticket or report sent, an offer answered): at the top, where My Day opens after the
           redirect, so the driver sees it without scrolling. */}
@@ -409,8 +412,6 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       {sp.saved === "offer_accepted" && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200">Offer accepted. Dispatch confirms it before the load is yours.</p>}
       {sp.saved === "offer_declined" && <p role="status" className="rounded-xl bg-surface px-4 py-3 font-semibold text-ink ring-1 ring-line">Offer declined.</p>}
       {sp.error && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">{sp.error}</p>}
-      {/* First steps for a new driver; ticks itself from their own inspections and tickets. */}
-      <GettingStarted access={access} place="my-day" facts={{ myTicket: h.assignments.some((x) => x.tickets.length > 0), todayLoadAnchor: today.length ? "today-loads" : null }} />
       {/* Face or fingerprint next time (DS1): only when the site offers it, the phone can, and the sign-in may. */}
       {offerPasskey ? <PasskeyOffer userId={access.userId} /> : null}
       {/* Lock-screen notifications (APP1): only inside the store app, until they are allowed; the phone asks only on a tap. */}
@@ -457,6 +458,9 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
           <ul className="space-y-3">{today.map((a) => <AssignmentCard key={a.assignment_id} a={a} today={h.today} timeZone={h.timezone} photos={sitePhotos[a.load.id]} stops={stopsFor(a.load.id)} usualWait={usualWait(a)} userId={access.userId} pickup={pickups[a.load.id]} route={routes[a.load.id]} proofs={proofsFor(a.load.id)} truckDay={truckDays[a.load.id]} words={words} restricted={isRestricted(a)} contact={contact} />)}</ul>
         )}
       </section>
+      {/* First steps for a new driver, after today's loads (owner 2026-11-28: on a phone the loads come first); ticks
+          itself from their own inspections and tickets. */}
+      <GettingStarted access={access} place="my-day" facts={{ myTicket: h.assignments.some((x) => x.tickets.length > 0), todayLoadAnchor: today.length ? "today-loads" : null }} />
       <DispatchUpdates items={updates} timeZone={h.timezone} />
 
       {/* Hired trucks (B83): loads offered to this hauler's driver. Answering never assigns by itself: dispatch confirms. */}

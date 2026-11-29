@@ -67,6 +67,17 @@
     outline: 2px solid var(--color-brand-fg);
     outline-offset: 2px;
   }
+  /* Phones (mobile polish 2026-11-29, .claude/skills/mobile-native): controls answer a tap at once instead of waiting
+     to see whether it was a double-tap zoom; pinch zoom still works everywhere. */
+  :where(a, button, [role="button"], summary, label, select, input, textarea) {
+    touch-action: manipulation;
+  }
+  /* The app draws edge to edge ((app)/layout.tsx viewport-fit=cover): in landscape the shell keeps its content beside
+     the notch, not under it. The desktop sidebar's own padding (lg:pl-…) still wins from 1024 px. */
+  .app-root {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
     -webkit-appearance: none;
@@ -747,57 +758,75 @@ html[data-motion="reduce"]:not(:has(.site)) *::after {
 .console-band :focus-visible {
   outline-color: var(--color-electric);
 }
-/* Responsive data tables (src/components/admin/ui/data-table.tsx): below 768px each row becomes a card and every cell
-   shows its column name (data-label) in front of the value; the first ("primary") cell is the card's title. */
+/* Responsive data tables (src/components/admin/ui/data-table.tsx, and the app's <Table stack> in
+   src/components/ui/table.tsx): below 768px each row becomes a card and every cell shows its column name (data-label)
+   in front of the value; the first ("primary") cell is the card's title. A cell hidden at this width (`hidden
+   md:table-cell`) stays hidden. */
 @media (max-width: 767.98px) {
-  .console-table,
-  .console-table tbody,
-  .console-table tr,
-  .console-table td {
+  :is(.console-table, .stack-table),
+  :is(.console-table, .stack-table) tbody,
+  :is(.console-table, .stack-table) tr,
+  :is(.console-table, .stack-table) td {
     display: block;
     width: 100%;
   }
-  .console-table thead {
+  .stack-table td.hidden {
+    display: none;
+  }
+  .stack-table tr {
+    padding-inline: 1.25rem !important;
+  }
+  /* The card's title link (an order or quote number) is one short line of text: on a touch screen its tap area reaches
+     44 px through padding that the negative margin takes back, so the card keeps its shape. */
+  @media (pointer: coarse) {
+    .stack-table td[data-primary] a {
+      display: inline-block;
+      padding-block: 0.8rem;
+      margin-block: -0.8rem;
+    }
+  }
+  :is(.console-table, .stack-table) thead {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .console-table tr {
+  :is(.console-table, .stack-table) tr {
     padding: 0.875rem 1rem;
     border-bottom: 1px solid var(--color-line);
   }
-  .console-table tr:last-child {
+  :is(.console-table, .stack-table) tr:last-child {
     border-bottom: 0;
   }
   /* The label sits in a fixed left column; the value keeps its own flow (text, badges, small lines) on the right. */
-  .console-table td {
+  :is(.console-table, .stack-table) td {
     position: relative;
     padding: 0.25rem 0 0.25rem min(38%, 9rem) !important;
     border: 0 !important;
     text-align: left !important;
     white-space: normal !important;
   }
-  .console-table td::before {
+  :is(.console-table, .stack-table) td::before {
     content: attr(data-label);
     position: absolute;
     top: 0.25rem;
     left: 0;
     width: calc(min(38%, 9rem) - 0.75rem);
     font-size: 13px;
+    font-weight: 400;
     line-height: 1.5rem;
     color: var(--color-muted);
   }
-  .console-table td[data-primary],
-  .console-table td:not([data-label]) {
+  :is(.console-table, .stack-table) td[data-primary],
+  :is(.console-table, .stack-table) td:not([data-label]) {
     padding: 0 0 0.375rem !important;
   }
-  .console-table td[data-primary]::before,
-  .console-table td:not([data-label])::before {
+  :is(.console-table, .stack-table) td[data-primary]::before,
+  :is(.console-table, .stack-table) td:not([data-label])::before {
     content: none;
   }
-  .console-table td[data-empty] {
+  :is(.console-table, .stack-table) td[data-empty] {
     display: none;
   }
 }

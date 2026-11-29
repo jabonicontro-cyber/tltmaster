@@ -71,7 +71,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
         <nav aria-label="Period" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
           {PERIODS.map((p) => (
             <Link key={p.key} href={href({ period: p.key })} aria-current={p.key === period ? "page" : undefined}
-              className={cn("flex h-8 items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap", p.key === period ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
+              className={cn("flex h-8 pointer-coarse:h-11 items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap", p.key === period ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
               <span className="pill-text">{p.label}</span>
             </Link>
           ))}
@@ -166,7 +166,7 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
       <nav aria-label="Group profit by" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-ink/[0.05] p-1">
         {PROFIT_GROUPS.map((g) => (
           <Link key={g} href={href({ by: g })} aria-current={g === by ? "page" : undefined}
-            className={cn("flex h-8 items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap", g === by ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
+            className={cn("flex h-8 pointer-coarse:h-11 items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap", g === by ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
             <span className="pill-text">{g === "load" ? "Each load" : `By ${PROFIT_GROUP_LABELS[g].toLowerCase()}`}</span>
           </Link>
         ))}
@@ -194,7 +194,7 @@ function LoadTable({ loads }: { loads: ProfitLoad[] }) {
     <Card>
       <CardHeader title="Each load" description="Lowest margin first; incomplete loads after them." />
       <TableWrap>
-        <Table aria-label="Profit per load">
+        <Table stack aria-label="Profit per load">
           <thead>
             <tr>
               <Th>Load</Th><Th>Customer</Th><Th className="hidden lg:table-cell">Material</Th><Th className="hidden md:table-cell">Truck</Th>
@@ -206,25 +206,25 @@ function LoadTable({ loads }: { loads: ProfitLoad[] }) {
           <tbody>
             {loads.map((l) => (
               <Tr key={l.key} data-testid="profit-load" data-complete={l.complete ? "yes" : "no"}>
-                <Td className="whitespace-nowrap">
+                <Td primary className="whitespace-nowrap">
                   {l.orderId ? <Link href={`/orders/${l.orderId}`} className="font-semibold text-brand-fg hover:underline">{l.orderNumber}</Link> : l.orderNumber}
                   <span className="block text-xs text-muted tabular">{formatDate(l.deliveredOn)}</span>
                 </Td>
-                <Td>{l.customerName ?? ""}</Td>
-                <Td className="hidden lg:table-cell">{l.materials ?? <span className="text-muted">Hauling only</span>}</Td>
-                <Td className="hidden md:table-cell">{l.truckUnit ?? <span className="text-muted">No truck</span>}{l.hired && <span className="block text-xs text-muted">hired</span>}</Td>
-                <Td align="right"><Figure value={money(l.revenueCents)} missing="Not priced" /></Td>
-                <Td align="right"><Figure value={money(l.materialCostCents)} missing="Not entered" /></Td>
-                <Td align="right" className="hidden md:table-cell"><Figure value={money(l.timeCostCents)} />{l.hours !== null && <span className="block text-xs text-muted tabular">{l.hours} h</span>}</Td>
-                <Td align="right" className="hidden md:table-cell"><Figure value={money(l.fixedCents)} /></Td>
-                <Td align="right">
+                <Td label="Customer">{l.customerName ?? ""}</Td>
+                <Td label="Material" className="hidden lg:table-cell">{l.materials ?? <span className="text-muted">Hauling only</span>}</Td>
+                <Td label="Truck" className="hidden md:table-cell">{l.truckUnit ?? <span className="text-muted">No truck</span>}{l.hired && <span className="block text-xs text-muted">hired</span>}</Td>
+                <Td align="right" label="Revenue"><Figure value={money(l.revenueCents)} missing="Not priced" /></Td>
+                <Td align="right" label="Material cost"><Figure value={money(l.materialCostCents)} missing="Not entered" /></Td>
+                <Td align="right" label="Time" className="hidden md:table-cell"><Figure value={money(l.timeCostCents)} />{l.hours !== null && <span className="block text-xs text-muted tabular">{l.hours} h</span>}</Td>
+                <Td align="right" label="Per load" className="hidden md:table-cell"><Figure value={money(l.fixedCents)} /></Td>
+                <Td align="right" label="Fuel">
                   <Figure value={money(l.fuelCents)} missing="Not known" />
                   <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi, ${milesLabel(l)}` : milesLabel(l)}</span>
                 </Td>
-                <Td align="right" className={cn("font-semibold", (l.profitCents ?? 0) < 0 && "text-critical")}>
+                <Td align="right" label="Profit" className={cn("font-semibold", (l.profitCents ?? 0) < 0 && "text-critical")}>
                   {l.complete ? <span className="tabular">{formatCents(l.profitCents!)}</span> : <span className="font-normal text-muted">Incomplete</span>}
                 </Td>
-                <Td align="right">
+                <Td align="right" label="Margin">
                   {l.complete ? <span className="tabular">{percentLabel(l.marginBp)}</span> : <span className="block max-w-40 text-xs text-muted">{l.missing.map(missingLabel).join("; ")}</span>}
                 </Td>
               </Tr>
@@ -242,7 +242,7 @@ function GroupTable({ by, groups }: { by: Exclude<ProfitGroupBy, "load">; groups
     <Card>
       <CardHeader title={`Profit by ${label.toLowerCase()}`} description="Lowest margin first. Totals add complete loads only; incomplete loads are counted beside them." />
       <TableWrap>
-        <Table aria-label={`Profit by ${label.toLowerCase()}`}>
+        <Table stack aria-label={`Profit by ${label.toLowerCase()}`}>
           <thead>
             <tr>
               <Th>{label}</Th><Th align="right">Loads</Th><Th align="right">Revenue<Basis kind="actual" /></Th><Th align="right" className="hidden md:table-cell">Material<Basis kind="actual" /></Th>
@@ -253,14 +253,14 @@ function GroupTable({ by, groups }: { by: Exclude<ProfitGroupBy, "load">; groups
           <tbody>
             {groups.map((g) => (
               <Tr key={g.key} data-testid="profit-group">
-                <Td className="font-medium">{g.label}</Td>
-                <Td align="right" className="tabular">{g.loads}{g.incomplete ? <span className="block text-xs font-normal text-muted">+{g.incomplete} incomplete</span> : null}</Td>
-                <Td align="right" className="tabular">{g.loads ? formatCents(g.revenueCents) : "–"}</Td>
-                <Td align="right" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.materialCostCents) : "–"}</Td>
-                <Td align="right" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.timeCostCents + g.fixedCents) : "–"}</Td>
-                <Td align="right" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.fuelCents) : "–"}</Td>
-                <Td align="right" className={cn("font-semibold tabular", g.profitCents < 0 && "text-critical")}>{g.loads ? formatCents(g.profitCents) : "–"}</Td>
-                <Td align="right" className="tabular">{percentLabel(g.marginBp)}</Td>
+                <Td primary className="font-medium">{g.label}</Td>
+                <Td align="right" label="Loads" className="tabular">{g.loads}{g.incomplete ? <span className="block text-xs font-normal text-muted">+{g.incomplete} incomplete</span> : null}</Td>
+                <Td align="right" label="Revenue" className="tabular">{g.loads ? formatCents(g.revenueCents) : "–"}</Td>
+                <Td align="right" label="Material cost" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.materialCostCents) : "–"}</Td>
+                <Td align="right" label="Time and per load" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.timeCostCents + g.fixedCents) : "–"}</Td>
+                <Td align="right" label="Fuel" className="hidden tabular md:table-cell">{g.loads ? formatCents(g.fuelCents) : "–"}</Td>
+                <Td align="right" label="Profit" className={cn("font-semibold tabular", g.profitCents < 0 && "text-critical")}>{g.loads ? formatCents(g.profitCents) : "–"}</Td>
+                <Td align="right" label="Margin" className="tabular">{percentLabel(g.marginBp)}</Td>
               </Tr>
             ))}
           </tbody>
