@@ -4,6 +4,7 @@ import { createAdminClient } from "@/server/supabase/admin";
 import { sendSubscriptionNotices } from "@/server/subscription/notices";
 import { startDueSubscriptions } from "@/server/payments/billing";
 import { stripeOrNull } from "@/server/payments/stripe";
+import { closeOutReminders } from "@/server/close-out";
 
 // Scheduled go-live (Vercel Cron, vercel.json): customer companies whose go-live day has come become live
 // (public.lifecycle_activate_due_cron, idempotent — a second run activates nothing). Only a request carrying CRON_SECRET
@@ -40,5 +41,8 @@ export async function GET(request: Request) {
   // nothing without a Stripe key or before 20261120025700 is installed).
   const stripe = stripeOrNull();
   const billing = stripe ? await startDueSubscriptions(admin, stripe).catch(() => null) : "not set up";
-  return json({ ok: true, activated: run.data, subscriptions: subs.error ? (subs.error.code === "PGRST202" ? "not installed" : "failed") : subs.data, notices, billing });
+  // End-of-day close-out reminders (EOD1): this morning run (just after midnight in US time zones) sends yesterday's
+  // reminder where the evening run came before the company's set time. Once per company and day.
+  const closeOut = await closeOutReminders(admin);
+  return json({ ok: true, activated: run.data, closeOut, subscriptions: subs.error ? (subs.error.code === "PGRST202" ? "not installed" : "failed") : subs.data, notices, billing });
 }

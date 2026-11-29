@@ -1238,6 +1238,36 @@ delivered in billing review at the orders' rates, an estimate). `demo_cash_sampl
 cash samples' assignment and ticket times like `demo_speed_history`.
 
 Rollback: `supabase/rollbacks/20261120026700_cash_coming_in.down.sql` (the reminder history is lost).
+## End-of-day close-out (20261120026600, EOD1)
+The checklist is **derived on every read** (`private.close_out_items(company, base, day)`), never stored: per dispatch
+base and day, `no_ticket` (loads of the day that ran, a truck assigned or a ticket voided, and were delivered: planned end
+passed, order completed, or the driver tapped Left at the site or a delivery stop, with no live ticket; the Command
+Center's missing-ticket rule), `ticket_review` (current tickets of the base submitted or flagged, delivered on or before
+the day), `not_released` (truck-day slots of the day with an active assignment and no release), `breakdown` (breakdown
+reports of the base not resolved, sent by the day) and `no_truck` (orders of the base with planned loads the next day
+and no active assignment, one line per order). Keys: `no_ticket:<load>`, `ticket_review:<ticket number>`,
+`not_released:<load>`, `breakdown:<report>`, `no_truck:<order>:<next day>`. `private.close_out_list` adds the items
+carried over on one of the 14 days before that are still open (listed first). No trigger reads these tables: closing
+never blocks drivers, tickets or billing.
+| Object | Purpose |
+| --- | --- |
+| `close_outs` | A closed day: `base_id`, `day`, `carried` (items carried over at close), `closed_by/at`. One per base and day. Read with `dispatch.view`, `tickets.view` or `settings.manage`, and only at the reader's bases (restrictive policy, as the other base-limited tables); written only by `close_out_close`. |
+| `close_out_carries` | "Carry over" of one open item: `base_id`, `day`, `item_key`, `kind`, `label` (what it was), `note` (3 to 300 characters), `carried_by/at`. One per item, base and day. Same read rule, bases included; written only by `close_out_carry`. |
+| `close_out_settings` | `remind_at` (default 19:00) and `show_from` (default 17:00), company time; read by members; written by `save_close_out_settings`. |
+| `private.close_out_reminders` | One row per company and day a reminder went out (the bases not closed, the alert). Internal. |
+| `private.close_out_install` | The UTC date the update was installed: no reminder for a day before it. |
+| Alert type `dispatch.day_not_closed` | "The day was not closed by the set time"; informational by default (resolving it sends nothing). |
+| Function | Permission | Does |
+| `close_out_state(day, base)` | `dispatch.edit` or `tickets.review`, a base of the caller (`my_bases`), a day from 14 days back to today | The day's list with each item's carry-over (today) and earlier carry-over (`carried_from`), the caller's bases with their closed state, who closed it and when, `open`, the company's times. |
+| `close_out_carry(base, day, key, note)` | same | Carries an item that is open now; note required; once per item (a repeat returns `carried: false`); audited `close_out.carried`. |
+| `close_out_close(base, day)` | same | Refused while an item is open ("Fix or carry over the N open items first.", hint `close_out_open`); records the close once (a repeat returns `closed: false`); audited `close_out.closed`; resolves the day's reminder when every base with work that day is closed. |
+| `close_out_glance()` | same (null without) | Today per base of the caller: closed, open count, the times. The Command Center row "Close today" (app-level). |
+| `save_close_out_settings(remind_at, show_from)` | `settings.manage` | Saves the times (`show_from` at or before `remind_at`); audited `close_out.settings_saved`. |
+| `close_out_remind_cron()` | service role | For every active company with work today or yesterday: `private.close_out_remind` (below). Called by both daily jobs. |
+| `close_out_remind_check()` | dispatch or ticket permissions (else 0) | The same for the caller's company; run when the Command Center or the close-out page opens. |
+| `private.close_out_remind(company)` | internal | For yesterday and today, once the company's `remind_at` has passed: if a base with planned loads that day is not closed and no reminder went out for that day, one alert to the active owners, linked to `/close-out?day=…`. Once per company and day. |
+`private.daily_summary` (B97) adds `close_out: {bases, not_closed}` (bases with planned loads that day, and how many
+did not close it). Rollback: `supabase/rollbacks/20261120026600_close_out.down.sql`.
 
 ## Planned tables (later phases)
 

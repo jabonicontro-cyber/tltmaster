@@ -43,6 +43,8 @@ import { ApprovalChainForm } from "@/components/settings/approval-chain-form";
 import { approvalChain } from "@/server/data/time-off";
 import { BasesPanel } from "@/components/settings/bases-panel";
 import { ClosedDaysSettings } from "@/components/settings/closed-days-settings";
+import { CloseOutSettings } from "@/components/settings/close-out-settings";
+import { loadCloseOutTimes } from "@/server/data/close-out";
 import { closedDaySuggestions, listClosedDays } from "@/server/data/closed-days";
 import { CompanyMfaPolicyForm } from "@/components/security/company-mfa-policy";
 import { DataExportIcon, DataExportPanel } from "@/components/settings/data-export";
@@ -159,12 +161,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   if (tab === "company") {
     const year = Number(today.slice(0, 4));
     // Closed days (CD1, 20261120026200): shown once the database update is in.
-    const [settings, closed, thisYear, nextYear, allBases] = await Promise.all([
+    const [settings, closed, thisYear, nextYear, allBases, closeOut] = await Promise.all([
       getSettings(),
       listClosedDays(today, addDays(today, 800)).catch(() => null),
       closedDaySuggestions(year).catch(() => null),
       closedDaySuggestions(year + 1).catch(() => null),
       listBases().catch(() => null),
+      loadCloseOutTimes(),
     ]);
     content = (
       <>
@@ -195,6 +198,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               bases={(allBases ?? []).filter((b) => b.active).map((b) => ({ id: b.id, name: b.name }))}
               canEdit={can(access, "settings.manage")}
             />
+          </div>
+        )}
+        {closeOut && (
+          <div className="border-t border-line">
+            <CloseOutSettings remindAt={closeOut.remindAt} showFrom={closeOut.showFrom} canEdit={can(access, "settings.manage")} />
           </div>
         )}
         <div className="border-t border-line">

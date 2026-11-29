@@ -214,6 +214,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Truck-day job (UX11): one of today's orders runs as trucks for the day, billed by truck-hours; two trucks from
   // 06:30, the first released. Aggregate demos only; once per demo (any truck-day order counts).
   note("truck-day job", await truckDaySample(db, today));
+  // End-of-day close-out (EOD1, 20261120026600), after the day's assignments, tickets and the truck-day job: today
+  // shows at least one load delivered without a ticket, one ticket waiting for review and one truck for the day not
+  // released, so Close today has open items to fix or carry over. Each part only while today has none of its kind.
+  note("close-out day", await closeOutSample(db, today, result.notes));
   // Pickups (UX7): open orders load at one of the demo's quarries or plants, so drivers see "Load at" with Navigate.
   // Orders numbered …5 are left without one (the "Not set" case). An existing pickup is never changed.
   note("order pickups", await orderPickups(db));
@@ -2794,4 +2798,125 @@ async function haulerSettlement(db: Db, today: string): Promise<number> {
   const st = (await must("settlement", db.rpc("hauler_settlement_create", { p_hauler: hauler.id, p_from: day, p_to: day }))) as { id: string };
   await must("deduction", db.rpc("hauler_settlement_deduct", { p_settlement: st.id, p_description: "Fuel advance (demo)", p_amount_cents: 7500 }));
   return jobs + 1;
+}
+
+/**
+ * A day with open close-out items (EOD1, 20261120026600; owner 2026-11-28, demo parity). Today, at the demo's default
+ * base, through the real paths (save_order_load, assign_load, submit_delivery_ticket, truck_day_plan): a load that ended
+ * earlier today with a truck and no ticket; a ticket waiting for review; a truck for the day not released. Each part is
+ * added only while today's close-out list has no item of that kind, so a second run adds nothing, and nothing a person
+ * entered is changed. Trucks for the day are an aggregate job (as the truck-day sample): a freight demo gets the first
+ * two parts only. Before the update is installed nothing is added.
+ */
+export async function closeOutSample(db: Db, today: string, notes: string[] = []): Promise<number> {
+  // Demo companies only, also when called on its own (it uses the app's ordinary functions).
+  await demoCompany(db);
+  const read =await db.rpc("close_out_state", { p_day: today, p_base: null });
+  if (missing(read.error)) return 0;
+  if (read.error) throw new Error(`Demo samples (close-out): ${read.error.message}`);
+  const st = read.data as { items: Array<{ kind: string }>; now_local: string; base: { id: string } };
+  const has = (kind: string) => st.items.some((i) => i.kind === kind);
+  const [h, m] = st.now_local.split(":").map(Number);
+  const now = h * 60 + m;
+  const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  const ended = Math.floor((now - 10) / 5) * 5;
+  // An order of today at the default base that runs as loads, with a per-unit line to ticket against.
+  type Line = { id: string; calc_method: string; kind: string; unit_code: string | null };
+  type Src = { order_id: string; orders: { base_id: string | null; job_type: string; status: string; order_lines: Line[] } | null };
+  const perUnit = (l: Line) => l.calc_method === "per_unit" && l.kind !== "discount" && Boolean(l.unit_code);
+  const sources = ((await db.from("order_loads").select("order_id, orders!inner(base_id, job_type, status, order_lines(id, calc_method, kind, unit_code))")
+    .eq("load_date", today).eq("status", "planned").limit(40)).data ?? []) as unknown as Src[];
+  const src = sources.find((x) => x.orders && x.orders.base_id === st.base.id && x.orders.job_type !== "truck_day"
+    && ["scheduled", "dispatched", "in_progress"].includes(x.orders.status) && x.orders.order_lines.some(perUnit));
+  const trucks = ((await db.from("trucks").select("id, truck_type").eq("active", true).eq("service_status", "in_service").is("hauler_id", null).order("unit_number")).data ?? []) as Array<{ id: string; truck_type: string }>;
+  const trailers = ((await db.from("trailers").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>;
+  const drivers = ((await db.from("drivers").select("id").eq("active", true).is("hauler_id", null).order("name")).data ?? []) as Array<{ id: string }>;
+  // A crew the dispatch rules accept (busy trucks, drivers off or trucks in the shop are refused, as for a person).
+  const crew = async (loadId: string, note: string) => {
+    for (const t of trucks.slice(0, 12)) {
+      for (const tr of t.truck_type === "tractor" ? trailers.slice(0, 3).map((x) => x.id) : [null]) {
+        for (const d of drivers.slice(0, 6)) {
+          const r = await demoAssign(db, { p_load_id: loadId, p_truck_id: t.id, p_trailer_id: tr, p_driver_id: d.id, p_note: note });
+          if (!r.error) return true;
+        }
+      }
+    }
+    return false;
+  };
+  // A load of the source order that ended at least ten minutes ago today (not possible right after midnight).
+  const pastLoad = async (minutes: number, note: string) => {
+    const start = Math.max(0, ended - minutes);
+    if (!src || ended - start < 15) return null;
+    const made = await db.rpc("save_order_load", { p_payload: { order_id: src.order_id, load_date: today, start_time: hhmm(start), end_time: hhmm(ended), planned_quantity: "", unit_code: "", notes: note } });
+    if (made.error) return null;
+    const loadId = (made.data as { load_id: string }).load_id;
+    if (await crew(loadId, "Demo: close-out sample.")) return loadId;
+    // No crew fits: leave no stray load behind.
+    await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: "Demo sample could not be assigned." });
+    return null;
+  };
+  let added = 0;
+  if (!has("no_ticket")) {
+    if (await pastLoad(60, "Demo: delivered; the driver has not sent the ticket yet.")) added++;
+    else notes.push("Close-out sample: no load delivered without a ticket could be added today (too early in the day, or no free truck)");
+  }
+  if (!has("ticket_review") && src) {
+    const line = src.orders!.order_lines.find(perUnit)!;
+    const loadId = await pastLoad(45, "Demo: delivered; the ticket waits for the office to review it.");
+    if (loadId) {
+      const t = await db.rpc("submit_delivery_ticket", { p_payload: {
+        load_id: loadId, order_line_id: line.id, delivered_date: today, delivered_time: hhmm(ended), quantity: "1", unit_code: line.unit_code,
+        external_reference: `DEMO-EOD-${today.replaceAll("-", "")}`,
+      } });
+      if (!t.error) added++;
+    }
+  }
+  if (!has("not_released") && (await demoIndustry(db)) !== "freight") {
+    // Its own small order through the real path (draft, confirmed, scheduled today, trucks for the day), copying a
+    // per-unit line and its rate from one of the demo's orders at the same base.
+    type TLine = { kind: string; calc_method: string; material_id: string | null; description: string; unit_code: string | null; unit_rate_cents: number; taxable: boolean };
+    type Tmpl = { customer_id: string; site_label: string | null; site_line1: string | null; site_city: string | null; base_id: string | null; order_lines: TLine[] };
+    const ok = (l: TLine) => l.calc_method === "per_unit" && Boolean(l.unit_code) && l.kind !== "discount";
+    const tmpl = (((await db.from("orders").select("customer_id, site_label, site_line1, site_city, base_id, order_lines(kind, calc_method, material_id, description, unit_code, unit_rate_cents, taxable)")
+      .not("site_line1", "is", null).neq("status", "draft").order("order_number", { ascending: false }).limit(20)).data ?? []) as unknown as Tmpl[])
+      .find((o) => o.base_id === st.base.id && o.order_lines.some(ok));
+    const line = tmpl?.order_lines.find(ok);
+    let slot: string | null = null;
+    // Today's sample order from an earlier run that found no free truck is used again (never a second order a day).
+    const earlier = ((await db.from("orders").select("id").like("project_name", "%: one truck for the day").eq("job_type", "truck_day")
+      .eq("scheduled_start", today).eq("status", "scheduled").limit(1)).data ?? []) as Array<{ id: string }>;
+    if (tmpl && line) {
+      const draft = earlier.length ? { error: null, data: { order_id: earlier[0].id } } : await db.rpc("save_order_draft", { p_payload: {
+        customer_id: tmpl.customer_id, order_date: today, project_name: `${tmpl.site_label ?? "Site"}: one truck for the day`,
+        job_instructions: "Demo: one truck for the day. The site releases it when the work is done.", site_label: tmpl.site_label, site_line1: tmpl.site_line1, site_city: tmpl.site_city,
+        lines: [{ kind: line.kind, calc_method: "per_unit", material_id: line.material_id, description: line.description, unit_code: line.unit_code, quantity: "40", unit_rate_cents: Number(line.unit_rate_cents), taxable: line.taxable }],
+      } });
+      const orderId = draft.error ? null : (draft.data as { order_id: string }).order_id;
+      let fine = Boolean(orderId);
+      for (const step of [
+        () => db.rpc("set_order_status", { p_order_id: orderId, p_status: "confirmed", p_note: "Demo: one truck for the day." }),
+        () => db.rpc("update_order_schedule", { p_order_id: orderId, p_expected_edit_seq: null, p_payload: { scheduled_start: today, scheduled_end: null } }),
+        () => db.rpc("set_order_status", { p_order_id: orderId, p_status: "scheduled", p_note: "" }),
+        () => db.rpc("set_order_job_type", { p_order: orderId, p_job_type: "truck_day", p_billing: "hours" }),
+      ]) {
+        if (!fine || earlier.length) break;
+        fine = !(await step()).error;
+      }
+      // A few hours that some truck has free (demo days are busy): the last two hours, then earlier, then the next two.
+      // A truck for the day whose time has passed and that nobody released is exactly what the close-out lists.
+      const windows = [[now - 130, now - 10], [now - 260, now - 140], [now + 10, now + 130]]
+        .map(([a, b]) => [Math.floor(Math.max(0, a) / 5) * 5, Math.floor(Math.min(b, 23 * 60 + 55) / 5) * 5])
+        .filter(([a, b]) => b - a >= 60);
+      for (const [a, b] of fine ? windows : []) {
+        const plan = await db.rpc("truck_day_plan", { p_order: orderId, p_date: today, p_trucks: 1, p_start: hhmm(a), p_end: hhmm(b), p_note: "Demo: release the truck when the site is done." });
+        const id = plan.error ? null : (plan.data as { load_ids: string[] }).load_ids[0] ?? null;
+        if (!id) break;
+        if (await crew(id, "Demo: truck for the day.")) { slot = id; break; }
+        await db.rpc("cancel_order_load", { p_load_id: id, p_reason: "Demo sample could not be assigned." });
+      }
+    }
+    if (slot) added++;
+    else notes.push("Close-out sample: no truck for the day could be added today (no free truck)");
+  }
+  return added;
 }

@@ -66,6 +66,9 @@ const TENANT_TABLES = [
   "feedback_reports",
   // CASH1 (20261120026700): billing.view reads; written only by the payment_reminder_* functions (billing.manage).
   "payment_reminder_settings", "customer_reminder_settings", "payment_reminders",
+  // EOD1 (20261120026600): close-out records read with dispatch.view, tickets.view or settings.manage; times by members;
+  // written only through the close_out_* functions.
+  "close_outs", "close_out_carries", "close_out_settings",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -600,6 +603,13 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.payment_reminder_begin", "public.payment_reminder_finish", "private.payment_reminder_schedule", "private.payment_reminder_sent_guard",
   // demo_cash_sample_timing: the demo owner only (demo_owner_company); moves times only, on the cash sample orders.
   "public.demo_cash_sample_timing",
+  // End-of-day close-out (EOD1, 20261120026600; tests/db/close-out.test.ts): close_out_scope takes the company from
+  // require_company(), needs dispatch.edit or tickets.review and a base of the caller (my_bases); state, carry, close and
+  // glance go through it (glance returns null without the permission). save_close_out_settings: settings.manage.
+  // close_out_remind acts on the company it is given and is internal; close_out_remind_cron is service role only and
+  // close_out_remind_check uses the caller's current company.
+  "private.close_out_scope", "public.close_out_state", "public.close_out_carry", "public.close_out_close", "public.close_out_glance",
+  "public.save_close_out_settings", "private.close_out_remind", "public.close_out_remind_cron", "public.close_out_remind_check",
 ];
 
 /**

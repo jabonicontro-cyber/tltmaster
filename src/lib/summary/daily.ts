@@ -1,3 +1,5 @@
+import { notClosedLine } from "@/lib/close-out";
+
 // End-of-day owner summary (master plan B97): the day's measured figures as a short plain-text email. Counts only; no
 // names, customers or amounts leave the app in it. Zero lines are left out except the first, so it stays short.
 
@@ -12,6 +14,8 @@ export interface DailySummary {
   open_reports: number;
   tomorrow_loads: number;
   tomorrow_without_truck: number;
+  /** End-of-day close-out (EOD1, 20261120026600): bases with work that day and how many did not close it; absent before. */
+  close_out?: { bases: number; not_closed: number } | null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -25,6 +29,7 @@ export function summaryLines(s: DailySummary): string[] {
     s.trucks_down ? `${plural(s.trucks_down, "truck is", "trucks are")} out of service` : "",
     s.open_reports ? `${plural(s.open_reports, "driver report is", "driver reports are")} still open` : "",
     `Tomorrow: ${plural(s.tomorrow_loads, "load", "loads")}${s.tomorrow_without_truck ? `, ${s.tomorrow_without_truck} without a truck` : ""}`,
+    notClosedLine(s.close_out) ?? "",
   ].filter(Boolean);
 }
 
