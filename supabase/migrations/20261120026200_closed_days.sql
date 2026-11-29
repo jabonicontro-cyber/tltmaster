@@ -277,6 +277,10 @@ revoke all on function private.closed_day_load_check() from public, anon, authen
 create trigger order_loads_closed_day before insert or update of load_date, status on public.order_loads
   for each row execute function private.closed_day_load_check();
 
+-- A date is checked when it is new (an insert or a changed date) or when the order moves to another base and that date
+-- was open at the old one. A move that leaves a date closed where it already was (a company-wide closure, or both bases
+-- closed) adds no work to a closed day: it is let through, and the Command Center keeps listing that work. Refusing it
+-- stopped every base move of such an order, e.g. a demo switched to Growth spreading its orders over the new bases.
 create or replace function private.closed_day_order_check()
 returns trigger
 language plpgsql
@@ -284,16 +288,19 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_moved boolean := tg_op = 'INSERT' or new.base_id is distinct from old.base_id;
+  v_moved boolean := tg_op = 'UPDATE' and new.base_id is distinct from old.base_id;
 begin
   if new.status in ('canceled', 'completed') then
     return new;
   end if;
-  if new.scheduled_start is not null and (v_moved or new.scheduled_start is distinct from old.scheduled_start) then
+  if new.scheduled_start is not null
+     and (tg_op = 'INSERT' or new.scheduled_start is distinct from old.scheduled_start
+          or (v_moved and private.closed_day_name(new.company_id, old.base_id, new.scheduled_start) is null)) then
     perform private.closed_day_guard(new.company_id, new.base_id, new.id, new.scheduled_start);
   end if;
   if new.scheduled_end is not null and new.scheduled_end is distinct from new.scheduled_start
-     and (v_moved or new.scheduled_end is distinct from old.scheduled_end) then
+     and (tg_op = 'INSERT' or new.scheduled_end is distinct from old.scheduled_end
+          or (v_moved and private.closed_day_name(new.company_id, old.base_id, new.scheduled_end) is null)) then
     perform private.closed_day_guard(new.company_id, new.base_id, new.id, new.scheduled_end);
   end if;
   return new;

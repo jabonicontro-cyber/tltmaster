@@ -148,9 +148,6 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   note("speed history", await speedHistory(db));
   // Proof of delivery (B98): some confirmed tickets placed at their job site, as a driver's phone would record them.
   note("proof of delivery positions", await ticketLocations(db));
-  // Ticket photos for demo customers (UX13, 20261120020900): one fictional photo stamped SAMPLE on each demo customer's
-  // latest confirmed ticket (at most 8), stored the way a driver's phone stores one, so the portal shows them.
-  note("sample ticket photos", await ticketPhotoSamples(db, result.notes));
   // Site notes from customers (B94): one pending note for the office to review.
   note("site note from a customer", await siteNote(db));
   // Safety incidents (B103): a closed near miss, an accident under investigation with an open action, a new spill.
@@ -196,6 +193,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Cash coming in (CASH1, 20261120026700), after the invoice samples: customers with different paying habits (paid
   // history), open invoices that reach reminder days, and one customer on "Don't remind". Nothing is ever sent.
   note("cash coming in", await cashSamples(db, today));
+  // Ticket photos for demo customers (UX13, 20261120020900): one fictional photo stamped SAMPLE on each demo customer's
+  // latest confirmed ticket (at most 8), stored the way a driver's phone stores one, so the portal shows them. After the
+  // cash samples, which can deliver for a customer that had no accepted ticket yet.
+  note("sample ticket photos", await ticketPhotoSamples(db, result.notes));
   // GPS and hours (B101): hand-entered sample positions (one stale) and drivers' hours (one nearly out of drive time).
   note("GPS and hours", await rpcCount(db, "demo_telematics_samples"));
   // Wait times (B111): finished pickup and site stops on recent delivered loads, one site clearly slow, 45 free minutes.
@@ -827,44 +828,53 @@ async function cashSamples(db: Db, today: string): Promise<number> {
   // (An earlier run's customers are found by their orders' notes below, not through this list.)
   const invoiced = await db.from("invoices").select("customer_id").neq("status", "void").limit(500);
   for (const r of (invoiced.data ?? []) as Array<{ customer_id: string }>) exclude.add(r.customer_id);
-  // Only customers with accepted deliveries already, so the samples add no new customer to the delivery samples (the
-  // sample ticket photos cover each customer with an accepted ticket).
+  // Customers with accepted deliveries already first, so the samples add few new customers to the delivery samples (the
+  // sample ticket photos, taken after these samples, cover each customer with an accepted ticket); else any other.
+  // Those first ones are few, and which they are depends on the time of day (today's loads count once they end) and
+  // on the other samples' picks: with only them allowed, the third group often found none and its sample was missing
+  // (8 of 9, CI 2026-11-29).
   const accepted = await db.from("delivery_tickets").select("orders(customer_id)").eq("status", "accepted").limit(1000);
   const delivering = new Set(((accepted.data ?? []) as unknown as Array<{ orders: { customer_id: string } | null }>).map((t) => t.orders?.customer_id));
-  for (const c of ((await db.from("customers").select("id").limit(1000)).data ?? []) as Array<{ id: string }>) if (!delivering.has(c.id)) exclude.add(c.id);
+  const notDelivering = new Set<string>();
+  for (const c of ((await db.from("customers").select("id").limit(1000)).data ?? []) as Array<{ id: string }>) if (!delivering.has(c.id)) notDelivering.add(c.id);
   let n = 0;
   let delivered = 0;
-  for (const g of groups) {
-    // The customer: the one an earlier run used for this group, else a new one (not on hold, needs no PO).
-    const first = await db.from("orders").select("customer_id").eq("job_instructions", CASH_SAMPLE_NOTE(g.plans[0].key)).limit(1);
-    const earlier = ((first.data ?? []) as Array<{ customer_id: string }>)[0]?.customer_id ?? null;
-    const tmpl = earlier ? await billingTemplateFor(db, earlier) : await billingTemplate(db, exclude);
-    if (!tmpl) return n;
-    const customer = tmpl.customer_id;
-    exclude.add(customer);
-    for (const p of g.plans) {
-      const added = await cashSampleInvoice(db, tmpl, today, terms, p);
-      if (added < 0) break; // could not be delivered (nobody to drive that day): stop this customer
-      n += added;
-      delivered += added;
-    }
-    if (g.who === "contract") {
-      const set = await db.from("customer_reminder_settings").select("customer_id").eq("customer_id", customer).limit(1);
-      if (!set.error && !(set.data ?? []).length) {
-        await must("don't remind", db.rpc("payment_reminder_set_customer", { p_customer: customer, p_dont_remind: true, p_note: CASH_DONT_REMIND_NOTE }));
-        n++;
+  // The new past deliveries are assigned, entered and accepted just now: they get realistic times, as the speed history
+  // sample gives the demo's recent deliveries, so Command Center "Speed" is not skewed (idempotent). On every way out,
+  // including a group that finds no customer or a step that fails: an early return once skipped it and left weeks-long
+  // delivered-to-reviewed spans behind (billing-ready median 700 h, CI 2026-11-29).
+  try {
+    for (const g of groups) {
+      // The customer: the one an earlier run used for this group, else a new one (not on hold, needs no PO).
+      const first = await db.from("orders").select("customer_id").eq("job_instructions", CASH_SAMPLE_NOTE(g.plans[0].key)).limit(1);
+      const earlier = ((first.data ?? []) as Array<{ customer_id: string }>)[0]?.customer_id ?? null;
+      const tmpl = earlier ? await billingTemplateFor(db, earlier) : (await billingTemplate(db, new Set([...exclude, ...notDelivering]))) ?? (await billingTemplate(db, exclude));
+      if (!tmpl) return n;
+      const customer = tmpl.customer_id;
+      exclude.add(customer);
+      for (const p of g.plans) {
+        const added = await cashSampleInvoice(db, tmpl, today, terms, p);
+        if (added < 0) break; // could not be delivered (nobody to drive that day): stop this customer
+        n += added;
+        delivered += added;
       }
-    } else {
-      const contacts = await db.from("customer_contacts").select("id").eq("customer_id", customer).eq("is_billing", true).eq("active", true).neq("email", "").limit(1);
-      if (!contacts.error && !(contacts.data ?? []).length) {
-        await must("billing contact", db.from("customer_contacts").insert({ customer_id: customer, name: "Accounts payable (demo)", email: `ap-${g.who}@billing.example`, is_billing: true, notes: "Fictional demo contact: nothing is ever sent to it." }));
-        n++;
+      if (g.who === "contract") {
+        const set = await db.from("customer_reminder_settings").select("customer_id").eq("customer_id", customer).limit(1);
+        if (!set.error && !(set.data ?? []).length) {
+          await must("don't remind", db.rpc("payment_reminder_set_customer", { p_customer: customer, p_dont_remind: true, p_note: CASH_DONT_REMIND_NOTE }));
+          n++;
+        }
+      } else {
+        const contacts = await db.from("customer_contacts").select("id").eq("customer_id", customer).eq("is_billing", true).eq("active", true).neq("email", "").limit(1);
+        if (!contacts.error && !(contacts.data ?? []).length) {
+          await must("billing contact", db.from("customer_contacts").insert({ customer_id: customer, name: "Accounts payable (demo)", email: `ap-${g.who}@billing.example`, is_billing: true, notes: "Fictional demo contact: nothing is ever sent to it." }));
+          n++;
+        }
       }
     }
+  } finally {
+    if (delivered > 0) await rpcCount(db, "demo_cash_sample_timing");
   }
-  // The new past deliveries were assigned, entered and accepted just now: give them realistic times, as the speed history
-  // sample does for the demo's recent deliveries, so Command Center "Speed" is not skewed (idempotent).
-  if (delivered > 0) await rpcCount(db, "demo_cash_sample_timing");
   return n;
 }
 
@@ -2466,15 +2476,22 @@ async function orderPickups(db: Db): Promise<number> {
     .in("status", ["scheduled", "dispatched", "in_progress", "partially_completed"]).is("pickup_location_id", null).order("order_number").limit(200);
   if (missing(orders.error) || orders.error?.code === "42703") return 0; // column not there before 20261120006600
   if (orders.error) throw new Error(`Demo samples (order pickups): ${orders.error.message}`);
-  const places = ((await db.from("company_locations").select("id").eq("active", true).in("kind", ["quarry", "plant"]).order("name")).data ?? []) as Array<{ id: string }>;
+  // Quarries first, then by name: the order the pit ticket sample breaks a tie in when it looks for the demo's main pickup.
+  const located = ((await db.from("company_locations").select("id, kind, name").eq("active", true).in("kind", ["quarry", "plant"]).order("name")).data ?? []) as Array<{ id: string; kind: string; name: string }>;
+  const places = [...located.filter((l) => l.kind === "quarry"), ...located.filter((l) => l.kind !== "quarry")];
   if (places.length === 0) return 0;
+  // The main pickup loads every other order and the rest take turns, so it stays the pickup most orders load at
+  // whatever the number of orders: with an even rotation the most used one (the pit ticket sample's pit) changed with
+  // the order count, and a demo with one more sample order got a pit with too few recent tickets for the sample's
+  // suggestion (demo-samples test, 2026-11-29).
+  const placeFor = (i: number) => (places.length === 1 || i % 2 === 0 ? places[0] : places[1 + (Math.floor(i / 2) % (places.length - 1))]);
   // Orders driven by a signed-in person (the owner's relief day, ownerDriverDay) always get a pickup, so their My Day
   // shows one in every demo mode; the others ending in 5 stay without, to show that case.
   const personal = await personaOrderIds(db);
   let n = 0;
   for (const [i, o] of ((orders.data ?? []) as Array<{ id: string; order_number: string }>).entries()) {
     if (o.order_number.endsWith("5") && !personal.has(o.id)) continue;
-    const { error } = await db.rpc("set_order_pickup", { p_order: o.id, p_location: places[i % places.length].id });
+    const { error } = await db.rpc("set_order_pickup", { p_order: o.id, p_location: placeFor(i).id });
     if (missing(error)) return n;
     if (error) throw new Error(`Demo samples (order pickups): ${error.message}`);
     n++;
@@ -2645,7 +2662,12 @@ async function ticketPhotoSamples(db: Db, notes: string[]): Promise<number> {
   const targets = await db.rpc("demo_ticket_photo_targets");
   if (missing(targets.error)) return 0;
   if (targets.error) throw new Error(`Demo samples (ticket photos): ${targets.error.message}`);
-  const list = (targets.data ?? []) as Array<{ ticket_id: string; ticket_number: string }>;
+  // At most 8 sample photos in all: the target list can name more (one per customer without one, newest first), so it
+  // is cut to what is left of the 8 (a sample photo is known by its upload key, as in the database).
+  const photoKey = (ticket: string) => createHash("md5").update(`demo-ticket-photo:${ticket}`).digest("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+  const attached = ((await db.from("ticket_attachments").select("ticket_id, upload_key").eq("status", "attached").limit(1000)).data ?? []) as Array<{ ticket_id: string; upload_key: string | null }>;
+  const have = attached.filter((a) => a.upload_key === photoKey(a.ticket_id)).length;
+  const list = ((targets.data ?? []) as Array<{ ticket_id: string; ticket_number: string }>).slice(0, Math.max(0, 8 - have));
   if (!list.length) return 0;
   const images = SAMPLE_TICKET_PHOTOS[(await demoIndustry(db)) === "freight" ? "freight" : "aggregate"];
   let added = 0;

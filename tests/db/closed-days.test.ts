@@ -169,6 +169,15 @@ describe("closed days: scheduling is refused, an allowed person keeps the day wi
       await schedule(s, main.id, day);
       await s.asAdmin();
       expect((await pgError(s.query("update public.orders set base_id = $1 where id = $2", [north, main.id]))).message).toMatch(/^Closed: Yard inventory/);
+      // A move that leaves a date closed where it already was adds no work to a closed day: an order ending on a
+      // company-wide closure moves between bases (a demo switched to Growth spreads its orders), and stays listed.
+      await s.as(owner);
+      expect((await addClosed(s, [{ day: addDays(day, 1), name: "Company picnic" }])).added).toHaveLength(1);
+      await s.asAdmin();
+      await s.query("update public.orders set base_id = (select id from public.dispatch_bases where company_id = $1 and is_default) where id = $2", [TOP_LINE, atNorth.id]);
+      await s.query("update public.orders set base_id = $1 where id = $2", [north, atNorth.id]);
+      const listed = await s.query("select 1 from private.closed_day_work($1) w where w.order_id = $2 and w.day = $3", [TOP_LINE, atNorth.id, addDays(day, 1)]);
+      expect(listed.rowCount).toBe(1);
     });
   });
 });

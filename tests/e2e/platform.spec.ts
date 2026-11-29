@@ -198,9 +198,14 @@ test("live demo: a separate company with fictional data; role previews only narr
   await expect(page.getByRole("row", { name: /Avery Lindqvist/ }).locator("img[src='/avatars/avatar-01.png']")).toBeVisible();
   await page.getByRole("link", { name: "Lena Park" }).click();
   await expect(page.getByText("Pay (confidential)")).toBeVisible();
-  await page.goto("/orders");
+  // Today's orders (the full list is newest first, 25 to a page, and the demo's sample orders keep growing: the seed's
+  // topsoil order for today was pushed to page 2 once the cash and closed-day samples were added).
+  await page.goto("/orders?when=today");
   await expect(page.getByText("Brightwater office park: topsoil", { exact: true })).toBeVisible();
   await expect(page.getByText(/Prairie View|Top Line/)).toHaveCount(0); // nothing from any other company
+  await page.goto("/orders");
+  await expect(page.getByRole("link", { name: /^ORD-/ }).first()).toBeVisible();
+  await expect(page.getByText(/Prairie View|Top Line/)).toHaveCount(0);
 
   // The owner sees Billing; the dispatcher preview hides it, and the page itself refuses.
   const nav = page.getByRole("navigation").first();
