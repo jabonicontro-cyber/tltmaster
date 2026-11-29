@@ -22,6 +22,7 @@ export const EXCEPTION_KINDS = [
   "delay_report",
   "equipment_report",
   "pit_not_ticketed",
+  "closed_day_work",
 ] as const;
 export type ExceptionKind = (typeof EXCEPTION_KINDS)[number];
 
@@ -37,6 +38,7 @@ export const KIND_LABELS: Record<ExceptionKind, string> = {
   delay_report: "Driver report: delay",
   equipment_report: "Driver report: equipment",
   pit_not_ticketed: "Hauled but not ticketed",
+  closed_day_work: "Scheduled on a closed day",
 };
 
 /** Who normally handles each kind (the permission that resolves it). */
@@ -52,6 +54,7 @@ export const KIND_OWNERS: Record<ExceptionKind, string> = {
   delay_report: "Dispatch",
   equipment_report: "Shop / fleet or dispatch",
   pit_not_ticketed: "Office (ticket review)",
+  closed_day_work: "Dispatch (moves it, or an allowed person keeps the day)",
 };
 
 export const PRIORITY_LABELS: Record<number, string> = { 1: "Urgent", 2: "High", 3: "Normal" };
@@ -59,8 +62,8 @@ export const PRIORITY_LABELS: Record<number, string> = { 1: "Urgent", 2: "High",
 /** How priority is decided (shown on the page; mirrors the SQL). */
 export const PRIORITY_RULES = [
   "Urgent: an order flagged urgent that dispatch has not acknowledged yet (or past its needed-by time), a confirmed order without a delivery date that the customer wants by tomorrow, a load today with no truck, an upcoming load (today or tomorrow) whose assignment the dispatch rules would now refuse, or a new driver report of a breakdown or a load that cannot be completed.",
-  "High: an urgent order being worked on (acknowledged, evaluating, waiting or blocked), an unscheduled order requested within a week or confirmed more than two days ago, a past load that no truck ran (Dispatch assigns or cancels it), a delivered load without a ticket, a ticket flagged for review, a later assignment problem, equipment out of service with loads booked on it, or another new driver report.",
-  "Normal: an urgent order with a truck assigned and not resolved yet, any other confirmed order without a delivery date, a ticket waiting for acceptance, an order blocked from billing by unacknowledged differences, equipment out of service with nothing booked, a driver report already acknowledged, or loads in a pit's ticket report that no ticket matches.",
+  "High: an urgent order being worked on (acknowledged, evaluating, waiting or blocked), an unscheduled order requested within a week or confirmed more than two days ago, a past load that no truck ran (Dispatch assigns or cancels it), a delivered load without a ticket, a ticket flagged for review, a later assignment problem, equipment out of service with loads booked on it, work scheduled on a closed day within a week, or another new driver report.",
+  "Normal: an urgent order with a truck assigned and not resolved yet, any other confirmed order without a delivery date, a ticket waiting for acceptance, an order blocked from billing by unacknowledged differences, equipment out of service with nothing booked, a driver report already acknowledged, loads in a pit's ticket report that no ticket matches, or work scheduled on a closed day more than a week ahead.",
 ];
 
 export interface ExceptionItem {
@@ -110,6 +113,7 @@ const REASONS: Record<string, string> = {
   requested_date_passed: "The customer's requested date has passed.",
   requested_date_soon: "The customer asked for delivery by tomorrow or today.",
   hauled_not_ticketed: "The pit's ticket report lists loads that no ticket matches.",
+  scheduled_on_closed_day: "Work is scheduled on a day the company is closed. Move it to an open day, or keep it with a reason.",
 };
 
 export function reasonText(code: string): string {
@@ -160,7 +164,25 @@ export function exceptionTitle(e: ExceptionItem): string {
       const n = Number(e.details.count ?? 0);
       return `${String(e.details.location_name ?? "A pit")}: ${n} load${n === 1 ? "" : "s"} hauled but not ticketed`;
     }
+    case "closed_day_work":
+      return `${e.order_number ?? "Order"}${e.customer_name ? ` (${e.customer_name})` : ""} is scheduled on ${String(e.details.closure ?? "a closed day")}`;
   }
+}
+
+/**
+ * "Closed: Thanksgiving, Thu Nov 26. Loads 1 and 2 and the order's date are on that day. Nothing was moved; move them
+ * to an open day, or keep them with a reason." (CD1: nothing is moved, canceled or sent automatically.)
+ */
+export function closedDayWorkText(e: Pick<ExceptionItem, "load_date" | "details">): string {
+  const day = e.load_date ? `, ${formatDate(e.load_date)}` : "";
+  const loads = Array.isArray(e.details.load_numbers) ? (e.details.load_numbers as number[]) : [];
+  const parts = [
+    loads.length === 1 ? `Load ${loads[0]}` : loads.length > 1 ? `Loads ${loads.slice(0, -1).join(", ")} and ${loads[loads.length - 1]}` : "",
+    e.details.order_dates ? "the order's date" : "",
+  ].filter(Boolean);
+  const joined = parts.join(" and ");
+  const what = parts.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} ${parts.length === 1 && loads.length <= 1 ? "is" : "are"} on that day. ` : "";
+  return `Closed: ${String(e.details.closure ?? "closed day")}${day}. ${what}Nothing was moved; move ${parts.length === 1 && loads.length <= 1 ? "it" : "them"} to an open day, or keep ${parts.length === 1 && loads.length <= 1 ? "it" : "them"} with a reason.`;
 }
 
 /** Why it needs attention: the record's own reasons plus key facts. */
@@ -196,6 +218,7 @@ export function exceptionReasons(e: ExceptionItem): string[] {
     const to = String(e.details.newest_date ?? from);
     out.push(from === to ? `Loaded on ${formatDate(from)}.` : `Loaded between ${formatDate(from)} and ${formatDate(to)}.`);
   }
+  if (e.kind === "closed_day_work") out.push(closedDayWorkText(e));
   return out;
 }
 
@@ -228,6 +251,8 @@ export function exceptionAction(e: ExceptionItem, can: { ticketsEdit: boolean; d
       return { label: "Open the report", href: `/field-reports/${String(e.details.report_id)}` };
     case "pit_not_ticketed":
       return { label: "Open the pit tickets", href: `/tickets/pit?${new URLSearchParams({ state: "not_ticketed", ...(e.details.location_id ? { pit: String(e.details.location_id) } : {}) })}` };
+    case "closed_day_work":
+      return { label: "Open the day on the board", href: `/dispatch?date=${e.load_date ?? ""}` };
   }
 }
 

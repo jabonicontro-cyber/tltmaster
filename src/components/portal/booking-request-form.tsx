@@ -14,7 +14,7 @@ const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "U
 const dayLabel = (d: string) => `${WEEKDAY.format(new Date(`${d}T12:00:00Z`))}, ${formatDate(d)}`;
 
 /** Customer side of self-booking (B115): pick an open day, how many loads and what; the company approves it. */
-export function BookingRequestForm({ slug, days, sites }: { slug: string; days: Array<{ day: string; open: boolean }>; sites: Array<{ id: string; label: string }> }) {
+export function BookingRequestForm({ slug, days, sites }: { slug: string; /** closed: the company is closed that day (CD1), with its name. */ days: Array<{ day: string; open: boolean; closed?: string | null }>; sites: Array<{ id: string; label: string }> }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const { pending, onSubmit, formError } = useFormAction(requestBooking, {
@@ -33,7 +33,7 @@ export function BookingRequestForm({ slug, days, sites }: { slug: string; days: 
         <Field label="Day" htmlFor="bk-day" required>
           <Select id="bk-day" name="day" required defaultValue={open[0]?.day ?? ""}>
             {days.map((d) => (
-              <option key={d.day} value={d.day} disabled={!d.open}>{dayLabel(d.day)}{d.open ? "" : ", full"}</option>
+              <option key={d.day} value={d.day} disabled={!d.open}>{dayLabel(d.day)}{d.closed ? `, closed: ${d.closed}` : d.open ? "" : ", full"}</option>
             ))}
           </Select>
         </Field>

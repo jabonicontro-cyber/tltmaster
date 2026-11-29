@@ -31,6 +31,8 @@ import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
 import { approveRecommendation, assignLoad, cancelAssignment, cancelLoad, saveLoad } from "@/app/(app)/dispatch/actions";
 import { HOS_CONFIRMATION } from "@/lib/hos";
 import { HoursLink } from "./hours-link";
+import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
+import { closedDayLabels, type ClosedDay } from "@/lib/closed-days";
 
 const DISPATCHABLE = ["scheduled", "dispatched", "in_progress", "partially_completed"];
 /** Drag payload type for drivers and trucks dragged onto a load (B85). */
@@ -59,7 +61,7 @@ function describeBooking(a: ActiveAssignment, lk: Lookup) {
   return load ? `${timeRange(load)} · ${order?.order_number ?? "order"} load ${load.load_number}` : "another load";
 }
 
-export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false }: { /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
+export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false, closedDays = [] }: { /** The company's closed days (CD1): the date fields say so; the database refuses work on them. */ closedDays?: ClosedDay[]; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
   const router = useRouter();
   // Opened from the command center: bring the affected load into view.
   useEffect(() => {
@@ -331,6 +333,7 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
           today={day.today}
           timeZone={day.timezone}
           units={day.units}
+          closedDays={closedDays}
           onClose={() => setLoadDialog(null)}
           onSaved={(m) => {
             setLoadDialog(null);
@@ -894,7 +897,7 @@ function ResourcePanel({ day, active, lk, canEdit, health, problems, ticketed, o
   );
 }
 
-function LoadDialog({ order, load, date, today, timeZone, units, onClose, onSaved }: { order: OrderListRow; load: OrderLoadRow | null; date: string; today: string; timeZone: string; units: DispatchDay["units"]; onClose: () => void; onSaved: (m: string) => void }) {
+function LoadDialog({ order, load, date, today, timeZone, units, closedDays, onClose, onSaved }: { order: OrderListRow; load: OrderLoadRow | null; date: string; today: string; timeZone: string; units: DispatchDay["units"]; closedDays: ClosedDay[]; onClose: () => void; onSaved: (m: string) => void }) {
   const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
   // A new load on today's date starts at the next whole hour when the order's window (or 7:00 AM) has already passed.
   const [defaults] = useState(() => {
@@ -914,15 +917,21 @@ function LoadDialog({ order, load, date, today, timeZone, units, onClose, onSave
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
-  const set = (k: keyof typeof values) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [k]: e.target.value }));
+  // Closed days (CD1): the date field says so; a refusal asks for a reason when the person may keep the day.
+  const closed = useClosedDay();
+  const set = (k: keyof typeof values) => (e: { target: { value: string } }) => {
+    if (k === "loadDate") closed.reset();
+    setValues((v) => ({ ...v, [k]: e.target.value }));
+  };
 
   async function submit() {
     setPending(true);
     setError(null);
     setFieldErrors({});
-    const r = await saveLoad({ loadId: load?.id ?? null, orderId: order.id, ...values });
+    const r = await saveLoad({ loadId: load?.id ?? null, orderId: order.id, ...values, closedDayReason: closed.sendReason });
     setPending(false);
     if (!r.ok) {
+      if (closed.fromResult(r)) return;
       setError(r.error);
       setFieldErrors(r.fieldErrors ?? {});
       return;
@@ -939,15 +948,16 @@ function LoadDialog({ order, load, date, today, timeZone, units, onClose, onSave
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-          <Button onClick={submit} loading={pending}>{load ? "Save load" : "Add load"}</Button>
+          <Button onClick={submit} loading={pending} disabled={closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>{closed.state?.canKeep ? "Schedule anyway" : load ? "Save load" : "Add load"}</Button>
         </>
       }
     >
       <div className="space-y-4">
         <FormError message={error} />
+        {closed.state && <ClosedDayPrompt id="load-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Date" htmlFor="load-date" required error={fieldErrors.loadDate}>
-            <DateInput id="load-date" value={values.loadDate} min={order.scheduled_start ?? undefined} max={order.scheduled_end ?? order.scheduled_start ?? undefined} onChange={set("loadDate")} />
+            <DateInput id="load-date" value={values.loadDate} min={order.scheduled_start ?? undefined} max={order.scheduled_end ?? order.scheduled_start ?? undefined} onChange={set("loadDate")} closedDays={closedDayLabels(closedDays, order.base_id ?? null)} />
           </Field>
           <Field label="Start" htmlFor="load-start" required error={fieldErrors.startTime}>
             <Input id="load-start" type="time" value={values.startTime} onChange={set("startTime")} />
@@ -1013,6 +1023,8 @@ function AssignDialog({
   // reason typed to go ahead is sent with the next Assign.
   const [creditHold, setCreditHold] = useState<string | null>(knownHold);
   const [creditReason, setCreditReason] = useState("");
+  // Closed days (CD1): a refusal shows the closure; someone allowed gives a reason that keeps the day for this order.
+  const closed = useClosedDay();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const interval: Interval = { starts_at: load.starts_at, ends_at: load.ends_at };
@@ -1058,9 +1070,10 @@ function AssignDialog({
     setPending(true);
     setError(null);
     // One reason field (walkthrough 2026-11-11): with a credit hold, the reason for going ahead is also the assignment's note.
-    const r = await assignLoad({ loadId: load.id, orderId: load.order_id, truckId, trailerId: trailerId || null, driverId, note: creditHold && !note.trim() ? creditReason : note, replaceAssignmentId: current?.id ?? null, offShiftReason: offShift ? offShiftReason : undefined, creditReason: creditHold ? creditReason : undefined });
+    const r = await assignLoad({ loadId: load.id, orderId: load.order_id, truckId, trailerId: trailerId || null, driverId, note: creditHold && !note.trim() ? creditReason : note, replaceAssignmentId: current?.id ?? null, offShiftReason: offShift ? offShiftReason : undefined, creditReason: creditHold ? creditReason : undefined, closedDayReason: closed.sendReason });
     setPending(false);
     if (!r.ok) {
+      if (closed.fromResult(r)) return;
       // The customer is on credit hold: show it and ask for a reason; the next Assign sends it.
       if (r.fieldErrors?.creditHold) {
         setCreditHold(r.fieldErrors.creditHold.replace(/\.{2,}(?=\s|$)/g, "."));
@@ -1087,8 +1100,8 @@ function AssignDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-          <Button onClick={submit} loading={pending} disabled={!truckId || !driverId || Boolean(unchanged) || (check ? !check.eligible : true) || (Boolean(offShift) && offShiftReason.trim().length < 3) || (Boolean(creditHold) && creditReason.trim().length < 3)}>
-            {offShift || creditHold ? "Assign anyway" : current ? "Reassign" : "Assign"}
+          <Button onClick={submit} loading={pending} disabled={!truckId || !driverId || Boolean(unchanged) || (check ? !check.eligible : true) || (Boolean(offShift) && offShiftReason.trim().length < 3) || (Boolean(creditHold) && creditReason.trim().length < 3) || closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>
+            {offShift || creditHold || closed.state?.canKeep ? "Assign anyway" : current ? "Reassign" : "Assign"}
           </Button>
         </>
       }
@@ -1096,6 +1109,7 @@ function AssignDialog({
       <div className="space-y-4">
         {step && <p role="status" className="rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink">{step}</p>}
         <FormError message={error} />
+        {closed.state && <ClosedDayPrompt id="assign-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
         {creditHold && (
           <div role="alert" className="space-y-2 rounded-xl border border-critical/40 bg-critical/5 p-3">
             <p className="text-sm font-semibold text-critical">{creditHold}</p>

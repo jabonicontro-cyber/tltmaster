@@ -16,7 +16,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
-import { formatDateTime } from "@/lib/dates";
+import { addDays, formatDateTime } from "@/lib/dates";
 import { can, canManageCosts, canSeeCosts, type Access, type AppRole } from "@/lib/permissions";
 import { CostsTab, COST_TABS, type CostTab } from "@/components/settings/costs-tab";
 import { requireAccess } from "@/server/auth";
@@ -42,6 +42,8 @@ import { parseRules } from "@/lib/fleet/health";
 import { ApprovalChainForm } from "@/components/settings/approval-chain-form";
 import { approvalChain } from "@/server/data/time-off";
 import { BasesPanel } from "@/components/settings/bases-panel";
+import { ClosedDaysSettings } from "@/components/settings/closed-days-settings";
+import { closedDaySuggestions, listClosedDays } from "@/server/data/closed-days";
 import { CompanyMfaPolicyForm } from "@/components/security/company-mfa-policy";
 import { DataExportIcon, DataExportPanel } from "@/components/settings/data-export";
 import { TavironBillingDemo, TavironBillingIcon, TavironBillingPanel } from "@/components/settings/taviron-billing";
@@ -154,7 +156,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   let content: React.ReactNode = null;
 
   if (tab === "company") {
-    const settings = await getSettings();
+    const year = Number(today.slice(0, 4));
+    // Closed days (CD1, 20261120026200): shown once the database update is in.
+    const [settings, closed, thisYear, nextYear, allBases] = await Promise.all([
+      getSettings(),
+      listClosedDays(today, addDays(today, 800)).catch(() => null),
+      closedDaySuggestions(year).catch(() => null),
+      closedDaySuggestions(year + 1).catch(() => null),
+      listBases().catch(() => null),
+    ]);
     content = (
       <>
         <CompanySettingsForm settings={settings} canEdit={can(access, "settings.manage")} />
@@ -173,6 +183,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         {typeof settings.standing_jobs_weekday === "number" && !modulesOff(settings.modules_off).includes("orders") && (
           <div className="border-t border-line" id="standing-jobs">
             <StandingJobsDayForm weekday={settings.standing_jobs_weekday} canEdit={can(access, "settings.manage")} />
+          </div>
+        )}
+        {closed !== null && (
+          <div className="border-t border-line">
+            <ClosedDaysSettings
+              closed={closed}
+              today={today}
+              suggestions={[{ year, items: thisYear ?? [] }, { year: year + 1, items: nextYear ?? [] }]}
+              bases={(allBases ?? []).filter((b) => b.active).map((b) => ({ id: b.id, name: b.name }))}
+              canEdit={can(access, "settings.manage")}
+            />
           </div>
         )}
         <div className="border-t border-line">

@@ -8,7 +8,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { planningSpeed, reviewPace, billingReadySpeed } from "@/lib/command-center/speed";
-import { todayIn } from "@/lib/dates";
+import { addDays, todayIn } from "@/lib/dates";
 import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, seedPrairieLantern } from "@/server/demo/prairie-lantern";
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
@@ -906,6 +906,32 @@ describe.skipIf(!available)("demo feature samples", () => {
     }
   }, 120_000);
 
+  it("a demo gets one sample closed day on a holiday more than three weeks ahead with no work on it; a repeat adds none; one the work nears moves", async () => {
+    const db = as(w.owner);
+    const active = async () => (await q<{ id: string; day: string; name: string; holiday_key: string }>(
+      "select id, day::text, name, holiday_key from public.closed_days where company_id = $1 and is_sample and removed_at is null", [w.company])).rows;
+    if (!(await active()).length) expect((await db.rpc("demo_closed_day_sample")).error).toBeNull();
+    const rows = await active();
+    expect(rows).toHaveLength(1);
+    const t = (await q<{ d: string }>("select private.business_today($1)::text d", [w.company])).rows[0].d;
+    expect(rows[0].day > addDays(t, 21)).toBe(true);
+    expect(rows[0].holiday_key).toMatch(/^[a-z_]+$/);
+    const work = await q<{ n: number }>("select count(*)::int n from public.order_loads where company_id = $1 and status = 'planned' and load_date = $2", [w.company, rows[0].day]);
+    expect(work.rows[0].n).toBe(0);
+    // A repeat adds nothing.
+    expect((await db.rpc("demo_closed_day_sample")).data).toBe(0);
+    expect(await active()).toHaveLength(1);
+    // A closure someone added in the demo is never touched; when the sample work nears the sample, it moves.
+    const own = (await db.rpc("closed_days_add", { p_items: [{ day: addDays(t, 9), name: "Demo picnic (test)" }], p_base: null })).data as { added: Array<{ id: string }> };
+    await q("update public.closed_days set day = $2 where id = $1", [rows[0].id, addDays(t, 10)]);
+    expect((await db.rpc("demo_closed_day_sample")).data).toBe(1);
+    const moved = await active();
+    expect(moved).toHaveLength(1);
+    expect(moved[0].day > addDays(t, 21)).toBe(true);
+    expect((await q<{ removed: boolean }>("select removed_at is not null removed from public.closed_days where id = $1", [own.added[0].id])).rows[0].removed).toBe(false);
+    await q("update public.closed_days set removed_at = now() where id = $1", [own.added[0].id]);
+  }, 60_000);
+
   it("is refused for a real company, which is left untouched", async () => {
     const before = await counts(TOP_LINE);
     await expect(ensureFeatureSamples(as(w.realOwner), todayIn(TZ))).rejects.toThrow(/only added to demo companies/);
@@ -931,5 +957,8 @@ describe.skipIf(!available)("demo feature samples", () => {
     const pitsBefore = await pits();
     expect((await as(w.realOwner).rpc("demo_pit_ticket_samples")).error?.code).toBe("42501");
     expect(await pits()).toBe(pitsBefore);
+    // Closed day sample (CD1): refused for a real company, which gets no sample closure.
+    expect((await as(w.realOwner).rpc("demo_closed_day_sample")).error?.code).toBe("42501");
+    expect((await q("select 1 from public.closed_days where company_id = $1 and is_sample", [TOP_LINE])).rowCount).toBe(0);
   }, 60_000);
 });

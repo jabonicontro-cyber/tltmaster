@@ -8,7 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { DescriptionList } from "@/components/ui/description-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
-import { formatDate, formatDateTime } from "@/lib/dates";
+import { addDays, formatDate, formatDateTime } from "@/lib/dates";
 import { formatBp, formatCents } from "@/lib/money";
 import { buildOrderTimeline } from "@/lib/orders/history";
 import { formatScheduleDates, formatTime, formatWindow, isPastRequested } from "@/lib/orders/schedule";
@@ -48,6 +48,8 @@ import { OrderTrackingCard } from "@/components/portal/order-tracking-card";
 import { getSay } from "@/server/industry";
 import { getModulesOff } from "@/server/modules";
 import { RepeatOrder } from "@/components/orders/repeat-order";
+import { closedDaysOrEmpty } from "@/server/data/closed-days";
+import { closedDayLabels } from "@/lib/closed-days";
 import { getOrderOrigin } from "@/server/data/standing-jobs";
 import { weekdayName, isoWeekday } from "@/lib/orders/standing-jobs";
 
@@ -72,11 +74,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const showStops = stops.installed && (industryOf(companySettings?.industry) !== "aggregate" || stops.stops.length > 0);
   if (!detail) notFound();
   const { order, customer, lines, events, audit, sourceQuote, sourceVersion, names, site: savedSite } = detail;
-  const [docNames, loadTickets, lineTickets] = await Promise.all([
+  const [docNames, loadTickets, lineTickets, closedDays] = await Promise.all([
     // Documents (MK2): shown where stops are (freight), or whenever an order already has some.
     docs.documents.length ? getUserNames() : Promise.resolve({} as Record<string, string>),
     liveTicketsForLoads(dispatch.loads.map((l) => l.id)),
     can(access, "tickets.view") && order.status !== "draft" ? orderLineTickets(id) : Promise.resolve(null),
+    // Closed days at this order's base (CD1): the schedule and repeat date fields say so (the database refuses them).
+    closedDaysOrEmpty(today, addDays(today, 400)).then((d) => closedDayLabels(d, orderBase)),
   ]);
   // Repeat this order / Make this a standing job (RO1): for people who can start orders, once the update is installed.
   // Only a settled order is repeated (security review RO1): never a draft, a canceled order or one with a price to be checked.
@@ -190,8 +194,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               ownNewOrder: ownOrder,
             }}
             completionCheck={completionCheck}
+            closedDays={closedDays}
             extra={canRepeat ? (
-              <RepeatOrder orderId={order.id} orderNumber={order.order_number} today={today} poRequired={Boolean(customer.po_required)}
+              <RepeatOrder orderId={order.id} orderNumber={order.order_number} today={today} poRequired={Boolean(customer.po_required)} closedDays={closedDays}
                 standingHref={origin.standingJob ? undefined : `/orders/standing/new?from=${order.id}`} />
             ) : undefined}
           />

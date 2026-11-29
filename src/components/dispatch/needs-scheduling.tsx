@@ -13,33 +13,15 @@ import { scheduleOrderFromQueue } from "@/app/(app)/dispatch/actions";
 import { formatDate } from "@/lib/dates";
 import { withReturn } from "@/lib/safe-redirect";
 import type { UnscheduledOrder } from "@/server/data/dispatch";
+import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 
 /**
  * Confirmed orders that have no delivery date and so appear on no day of the
  * board. Scheduling one here sets its dates and marks it Scheduled; nothing
  * is assigned automatically.
  */
-export function NeedsScheduling({ items, canSchedule, today, back, schedulers = "the owner's role" }: { items: UnscheduledOrder[]; canSchedule: boolean; today: string; back: string; /** Who may schedule orders, for viewers who cannot ("the Owner / Administrator and Office staff roles"). */ schedulers?: string }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+export function NeedsScheduling({ items, canSchedule, today, back, schedulers = "the owner's role", closedDays = {} }: { items: UnscheduledOrder[]; canSchedule: boolean; today: string; back: string; /** Who may schedule orders, for viewers who cannot ("the Owner / Administrator and Office staff roles"). */ schedulers?: string; /** Closed days (CD1), date → name: the date fields say so. */ closedDays?: Readonly<Record<string, string>> }) {
   if (items.length === 0) return null;
-
-  async function schedule(o: UnscheduledOrder, form: HTMLFormElement) {
-    const fd = new FormData(form);
-    setBusy(o.id);
-    setErrors((e) => ({ ...e, [o.id]: "" }));
-    const r = await scheduleOrderFromQueue({ orderId: o.id, expectedEditSeq: o.edit_seq, start: String(fd.get("start") ?? ""), end: String(fd.get("end") ?? "") });
-    setBusy(null);
-    if (!r.ok) {
-      setErrors((e) => ({ ...e, [o.id]: r.fieldErrors ? Object.values(r.fieldErrors)[0] ?? r.error : r.error }));
-      return;
-    }
-    toast.success(`${o.order_number}: ${r.message ?? "Scheduled."}`);
-    // Same page, another day: the push loads fresh data (the action revalidated the board). A refresh() right after
-    // it would cancel the push and stay on the current day.
-    router.push(`/dispatch?date=${r.data.date}`);
-  }
 
   return (
     <section id="needs-scheduling" aria-label="Needs scheduling" className="mb-4 rounded-2xl border border-amber-300 bg-card">
@@ -67,24 +49,7 @@ export function NeedsScheduling({ items, canSchedule, today, back, schedulers = 
                 <p className="text-sm">{[o.project_name, o.site_label].filter(Boolean).join(" · ") || "No job or site name"}</p>
               </div>
               {canSchedule ? (
-                <form
-                  className="flex flex-wrap items-end gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void schedule(o, e.currentTarget);
-                  }}
-                >
-                  <label className="text-xs font-semibold">
-                    Delivery date
-                    <DateInput name="start" required defaultValue={o.requested_date && o.requested_date >= today ? o.requested_date : ""} className="mt-0.5 h-9" aria-label={`Delivery date for ${o.order_number}`} />
-                  </label>
-                  <label className="text-xs font-semibold">
-                    Through <span className="font-normal text-muted">(optional)</span>
-                    <DateInput name="end" className="mt-0.5 h-9" aria-label={`Last delivery date for ${o.order_number}`} />
-                  </label>
-                  <Button type="submit" size="sm" loading={busy === o.id}>Schedule</Button>
-                  {errors[o.id] ? <p role="alert" className="w-full text-sm text-red-700">{errors[o.id]}</p> : null}
-                </form>
+                <ScheduleForm o={o} today={today} closedDays={closedDays} />
               ) : (
                 <p className="text-sm text-muted">Scheduling orders is part of {schedulers}.</p>
               )}
@@ -93,5 +58,53 @@ export function NeedsScheduling({ items, canSchedule, today, back, schedulers = 
         })}
       </ul>
     </section>
+  );
+}
+
+/** One order's dates (its own state, so a closed-day reason belongs to that order only). */
+function ScheduleForm({ o, today, closedDays }: { o: UnscheduledOrder; today: string; closedDays: Readonly<Record<string, string>> }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const closed = useClosedDay();
+
+  async function schedule(form: HTMLFormElement) {
+    const fd = new FormData(form);
+    setBusy(true);
+    setError("");
+    const r = await scheduleOrderFromQueue({ orderId: o.id, expectedEditSeq: o.edit_seq, start: String(fd.get("start") ?? ""), end: String(fd.get("end") ?? ""), closedDayReason: closed.sendReason });
+    setBusy(false);
+    if (!r.ok) {
+      if (closed.fromResult(r)) return;
+      setError(r.fieldErrors ? Object.values(r.fieldErrors)[0] ?? r.error : r.error);
+      return;
+    }
+    toast.success(`${o.order_number}: ${r.message ?? "Scheduled."}`);
+    // Same page, another day: the push loads fresh data (the action revalidated the board). A refresh() right after
+    // it would cancel the push and stay on the current day.
+    router.push(`/dispatch?date=${r.data.date}`);
+  }
+
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onChange={() => closed.state && !closed.state.canKeep && closed.reset()}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void schedule(e.currentTarget);
+      }}
+    >
+      <label className="text-xs font-semibold">
+        Delivery date
+        <DateInput name="start" required defaultValue={o.requested_date && o.requested_date >= today ? o.requested_date : ""} className="mt-0.5 h-9" aria-label={`Delivery date for ${o.order_number}`} closedDays={closedDays} />
+      </label>
+      <label className="text-xs font-semibold">
+        Through <span className="font-normal text-muted">(optional)</span>
+        <DateInput name="end" className="mt-0.5 h-9" aria-label={`Last delivery date for ${o.order_number}`} closedDays={closedDays} />
+      </label>
+      <Button type="submit" size="sm" loading={busy} disabled={closed.blocked}>{closed.state?.canKeep ? "Schedule anyway" : "Schedule"}</Button>
+      {closed.state && <div className="w-full"><ClosedDayPrompt id={`closed-reason-${o.id}`} message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} /></div>}
+      {error ? <p role="alert" className="w-full text-sm text-red-700">{error}</p> : null}
+    </form>
   );
 }

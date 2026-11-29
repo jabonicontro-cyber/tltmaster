@@ -1144,6 +1144,38 @@ Rollback: `supabase/rollbacks/20261120026000_fin_bundle_hooks.down.sql` (before 
   `public.mfa_service_permit(user)` and `public.mfa_service_sync(user)`. `mfa_move_begin` requires the password check
   after this session started (`auth.sessions.created_at` of the token's `session_id`) and the second proof at or after it.
 
+## Closed days for dispatch (20261120026200, CD1)
+
+| Object | Purpose |
+| --- | --- |
+| `closed_days` | A day the company does not haul: `day`, `name` ("Thanksgiving"), `base_id` (null = company-wide; otherwise that dispatch base only, same-company key), `holiday_key` (when it came from a suggestion), `is_sample` (the demo sample), `created_by/at`, and `removed_at/by` (removing keeps the row). One active closure per day and scope. Read by every member; written only through the functions below. |
+| `closed_day_keeps` | An authorized person's decision that one order works on one closed day: `order_id`, `day`, `closure_name`, `reason` (3 to 500 characters), `kept_by/at`. One per order and day. Read with `dispatch.view` or `orders.view`; written only by `keep_closed_day` / `repeat_order_closed_day`; removed with its order. |
+| Permission `dispatch.closed_days` | "Schedule on closed days" (category Dispatch): owners by default; an owner can give it to another role. Not a money permission. |
+
+Enforcement (from the company's today on; earlier days are history): triggers refuse a planned load dated on a closed
+day of its order's base (new, or its date changed; loads recorded from a delivery ticket never), an order's scheduled
+start or end on one (set, changed, or the order moved to the closed base), a new assignment on such a load, and a
+customer portal booking request on a company-wide closed day. The message is "Closed: Thanksgiving (Thu Nov 26)."
+(`hint = closed_day`, `detail` = the day). A keep for the order and day lets that order's schedule, loads and
+assignments use it. `repeat_order` refuses closed dates; `repeat_order_closed_day(order, dates, reason)` (the
+permission) makes the drafts and keeps each closed date. Standing jobs skip closed days (`private.standing_job_days`).
+`portal_booking_state` marks each closed day (`closed`: its name; never open).
+
+| Function | Permission | Does |
+| --- | --- | --- |
+| `closed_days_add(items, base)` | `settings.manage` | Adds `[{day, name, holiday_key}]` (today to two years ahead, at most 60) company-wide or at one active base; a day already closed in that scope is skipped. Returns each added day with the work on it (`closed_day_affected`). Audited `closed_day.added`. Nothing is moved, canceled or sent. |
+| `closed_day_remove(id)` | `settings.manage` | Marks it removed; audited `closed_day.removed`. |
+| `closed_day_affected(day, base)` | `settings.manage`, `dispatch.view` or `orders.view` | Open orders (confirmed through partially completed) of the caller's bases with planned loads, or a scheduled start or end, on the day and not kept: order, customer, load numbers, whether its dates are on the day. |
+| `closed_day_suggestions(year)` | any member | `private.us_holidays(year)`: the US federal holidays plus the day after Thanksgiving and Christmas Eve, each with the federal observed weekday when a fixed-date holiday falls on a weekend, and the company-wide closure already on it. Only ticked ones are added. |
+| `keep_closed_day(order, day, reason)` | `dispatch.closed_days` | Records the keep for an open order of the caller's company and bases on a day closed at its base; audited `order.closed_day_kept` (the order's history). |
+| `demo_closed_day_sample()` | demo owner | One closure on the first suggested holiday more than three weeks ahead with no work on it; a sample closure within three weeks moves to a later holiday. Closures added in the demo are never touched. |
+
+Command Center kind `closed_day_work` ("Scheduled on a closed day"): per order and closed day from today on, with its
+planned loads or scheduled start or end on the day and not kept (`private.closed_day_work`); key
+`closed_day_work:<order>:<day>`; priority 2 within a week, else 3; seen with `dispatch.view` or `orders.view`; resolved by
+`dispatch.edit`. It goes when the work moves or the day is kept or the closure removed.
+Rollback: `supabase/rollbacks/20261120026200_closed_days.down.sql`.
+
 ## Planned tables (later phases)
 
 Maintenance and work orders, drivers, dispatch assignments, route plans and

@@ -72,7 +72,7 @@ describe("customer self-booking", () => {
       const st = await state(s, alice, slug);
       expect(st.enabled).toBe(true);
       const d = st.days!.find((x) => x.day === day)!;
-      expect(d).toEqual({ day, open: true }); // no counts are shown to customers
+      expect(d).toEqual({ day, open: true, closed: null }); // no counts are shown to customers; closed: a closed day's name (CD1)
       expect(st.days!.find((x) => x.day === inDays(today, 3))!.open).toBe(false); // no capacity opened
       expect(st.days!.some((x) => x.day === today)).toBe(false); // min 1 day ahead
 

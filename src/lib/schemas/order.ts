@@ -80,6 +80,8 @@ export const orderScheduleInput = z
     windowStart: optionalTime,
     windowEnd: optionalTime,
     schedulingNotes: text(2000),
+    /** Why the order goes ahead on a closed day (CD1); only after the closed day was shown. */
+    closedDayReason: z.string().trim().max(500).optional(),
   })
   .superRefine((s, ctx) => {
     if (s.scheduledEnd && !s.scheduledStart) ctx.addIssue({ code: "custom", message: "Enter a start date first.", path: ["scheduledStart"] });
