@@ -69,7 +69,7 @@ describe.skipIf(!available)("freight demo company", () => {
 
     const orders = (await q<{ id: string; stops: string[] }>(
       `select o.id, coalesce((select array_agg(s.kind order by s.seq) from public.order_stops s where s.order_id = o.id and s.removed_at is null), '{}') stops
-         from public.orders o where o.company_id = $1 and o.project_name = any($2)`, [w.company, FREIGHT_LANES.map((l) => l.project)])).rows;
+         from public.orders o where o.company_id = $1 and o.project_name = any($2) and o.repeated_from_order_id is null`, [w.company, FREIGHT_LANES.map((l) => l.project)])).rows;
     expect(orders.length).toBeGreaterThanOrEqual(20);
     expect(orders.every((o) => o.stops.length >= 2 && o.stops[0] === "pickup" && o.stops[o.stops.length - 1] === "delivery")).toBe(true);
     expect(orders.some((o) => o.stops.length === 3)).toBe(true); // a two-drop load

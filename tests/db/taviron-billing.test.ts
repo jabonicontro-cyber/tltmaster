@@ -113,8 +113,8 @@ describe("the owner's billing", () => {
       expect(await one<{ kind: string }>(s, "select public.taviron_billing_begin('checkout') r")).toMatchObject({ kind: "checkout", company_id: c.company });
       expect((await pgError(s.query("select public.taviron_billing_begin('portal')"))).message).toMatch(/set up payment first/);
       await s.asAdmin();
-      expect((await s.query("select action from public.audit_events where company_id = $1 and action like 'billing.%' order by occurred_at", [c.company])).rows.map((r) => r.action))
-        .toEqual(["billing.agreement_accepted", "billing.stripe_opened"]);
+      expect((await s.query("select action from public.audit_events where company_id = $1 and action like 'billing.%' order by occurred_at", [c.company])).rows.map((r) => r.action).sort())
+        .toEqual(["billing.agreement_accepted", "billing.stripe_opened"]); // same transaction: equal times, so compare as a set
       expect((await s.query("select 1 from private.platform_audit where action = 'billing_agreement_signed' and target_id = $1", [c.company])).rowCount).toBe(1);
     });
   });
@@ -184,7 +184,7 @@ describe("the console", () => {
       expect((await pgError(s.query("select public.platform_billing_mark_signed($1, current_date + 1)", [c.company]))).code).toBe("22023");
       const st = await one<{ agreement_signed_via: string; status: string }>(s, "select public.platform_billing_mark_signed($1, current_date - 2) r", [c.company]);
       expect(st).toMatchObject({ agreement_signed_via: "console", status: "onboarding_fee_due" });
-      expect((await pgError(s.query("select public.platform_billing_mark_signed($1, current_date)", [c.company]))).message).toMatch(/already recorded as signed/);
+      expect((await pgError(s.query("select public.platform_billing_mark_signed($1, current_date - 1)", [c.company]))).message).toMatch(/already recorded as signed/); // a past day: UTC current_date can be ahead of the business day
 
       // The founding price needs the password again (last sign-in within 5 minutes).
       expect((await pgError(s.query("select public.platform_billing_set_founding($1, 20)", [c.company]))).message).toMatch(/password again/);
@@ -279,8 +279,8 @@ describe("Stripe events and payments (service role)", () => {
         .toMatchObject({ status: "active", read_only: false, payment_failed_at: null, open_invoice_url: null });
       await s.asAdmin();
       expect((await s.query("select kind, amount_paid_cents::int a from private.billing_payments where company_id = $1 order by kind", [c.company])).rows).toEqual([{ kind: "onboarding", a: 9900 }, { kind: "subscription", a: 24900 }]);
-      expect((await s.query("select action from public.audit_events where company_id = $1 and action in ('billing.payment_failed', 'billing.read_only_lifted', 'billing.onboarding_paid') order by occurred_at", [c.company])).rows.map((r) => r.action))
-        .toEqual(["billing.onboarding_paid", "billing.payment_failed", "billing.read_only_lifted"]);
+      expect((await s.query("select action from public.audit_events where company_id = $1 and action in ('billing.payment_failed', 'billing.read_only_lifted', 'billing.onboarding_paid') order by occurred_at", [c.company])).rows.map((r) => r.action).sort())
+        .toEqual(["billing.onboarding_paid", "billing.payment_failed", "billing.read_only_lifted"]); // equal times possible: compare as a set
 
       // Collected figures: Admin only, demos never count.
       const adm = await staff(s, "admin");
