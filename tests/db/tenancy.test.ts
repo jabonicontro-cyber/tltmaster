@@ -56,6 +56,8 @@ const TENANT_TABLES = [
   "standing_jobs",
   // TKP1 (20261120026100): read by tickets.edit or tickets.review; written only by ticket_pad_reserve / _set_start.
   "ticket_pad_counters", "ticket_pad_ranges",
+  // Closed days (CD1, 20261120026200): read by members (keeps with dispatch.view or orders.view); written by functions only.
+  "closed_days", "closed_day_keeps",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -553,6 +555,14 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "private.billing_exempt", "private.billing_start_on", "private.company_day_start", "private.billing_row", "private.billing_read_only",
   "private.billing_status", "private.billing_next_plan", "private.billing_json", "private.billing_company_log", "private.require_billing_owner",
   "private.require_billable", "private.billing_drives_for",
+  // Closed days (CD1, 20261120026200; tests/db/closed-days.test.ts): require_company(); settings.manage to add or remove
+  // (a base must be an active base of the caller's company); keep_closed_day and repeat_order_closed_day need
+  // dispatch.closed_days and a reason, and find the order in the caller's company under the base rule; closed_day_affected
+  // and closed_day_suggestions read the caller's company only. The triggers act on the row's own company.
+  // demo_closed_day_sample: the demo owner only (demo_owner_company).
+  "public.closed_days_add", "public.closed_day_remove", "public.closed_day_affected", "public.closed_day_suggestions",
+  "public.keep_closed_day", "public.repeat_order_closed_day", "public.demo_closed_day_sample",
+  "private.closed_day_load_check", "private.closed_day_order_check", "private.closed_day_assignment_check", "private.closed_day_booking_check",
 ];
 
 /**

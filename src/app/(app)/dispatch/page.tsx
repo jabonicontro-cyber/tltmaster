@@ -32,6 +32,9 @@ import { loadDayRestrictions } from "./day-restrictions";
 import { creditHoldSentence } from "@/lib/dispatch/board";
 import { rolesPhrase } from "@/lib/permission-words";
 import { rolesWith } from "@/server/permission-holders";
+import { closedDaysOrEmpty } from "@/server/data/closed-days";
+import { closedDayLabels, type ClosedDay } from "@/lib/closed-days";
+import { ClosedDayBanner } from "@/components/dispatch/closed-day-banner";
 
 export const metadata = { title: "Dispatch" };
 
@@ -135,7 +138,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   const horizon = [1, 3, 7].includes(Number(h)) ? Number(h) : 1;
   const smartOpen = h !== undefined && [1, 3, 7].includes(Number(h));
   const base = bases.length > 1 ? parseBaseFilter(baseParam) : null;
-  const [day, urgent, unscheduled, smart, health, weather, restrictions, noPreTrip, backFromShop] = await Promise.all([
+  const [day, urgent, unscheduled, smart, health, weather, restrictions, noPreTrip, backFromShop, closedDays] = await Promise.all([
     getDispatchDay(date, base),
     listOpenUrgencies(),
     view === "board" ? listUnscheduledOrders() : Promise.resolve([]),
@@ -156,7 +159,10 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     view === "board" && date === today ? missingPreTrips().catch(() => []) : Promise.resolve([]),
     // Trucks and trailers a person parked whose shop work is all done (MD1): "Put it back in service?". [] before the update.
     view === "board" && can(access, "fleet.view") ? unitsBackFromShop() : Promise.resolve([]),
+    // Closed days (CD1): the shown day's closure above the board, and the date fields of the load and scheduling forms.
+    closedDaysOrEmpty(date < today ? date : today, addDays(date > today ? date : today, 400)),
   ]);
+  const closedHere: ClosedDay[] = closedDays.filter((c) => c.day === date);
   // Suggested crew on each unassigned load (B136, owner 2026-11-04): Smart Dispatch's first proposal for loads on this
   // day; the dispatcher's click (after the hours confirmation) assigns through the same checks as Approve.
   const suggestions: Record<string, CrewSuggestion> = {};
@@ -231,19 +237,22 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
             </section>
           ) : null;
         })()}
+        {closedHere.length > 0 && (
+          <ClosedDayBanner closures={closedHere} canKeep={can(access, "dispatch.closed_days")} keepers={can(access, "dispatch.closed_days") ? undefined : rolesPhrase(await rolesWith("dispatch.closed_days"))} />
+        )}
         <BackFromShopPrompt units={backFromShop} canReturn={can(access, "fleet.service") || can(access, "fleet.edit") || can(access, "maintenance.manage")} />
         {noPreTrip.length > 0 && (
           <p role="status" className="mb-4 rounded-panel border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <span className="font-semibold">No pre-trip inspection yet:</span> {noPreTrip.map((t) => `Truck ${t.unit}`).join(", ")}. They can still run; remind the driver. <Link href="/fleet/inspections" className="font-semibold underline">Inspections</Link>
           </p>
         )}
-        <DispatchBoard enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} />
+        <DispatchBoard enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} closedDays={closedDays} />
       </div>
       <div className="mt-5">
         {unscheduled === null ? (
           <p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">Orders waiting for a delivery date could not be loaded.</p>
         ) : (
-          <NeedsScheduling items={unscheduled} canSchedule={can(access, "orders.schedule")} today={today} back={`/dispatch?date=${date}`} schedulers={can(access, "orders.schedule") ? undefined : rolesPhrase(await rolesWith("orders.schedule"))} />
+          <NeedsScheduling items={unscheduled} closedDays={closedDayLabels(closedDays)} canSchedule={can(access, "orders.schedule")} today={today} back={`/dispatch?date=${date}`} schedulers={can(access, "orders.schedule") ? undefined : rolesPhrase(await rolesWith("orders.schedule"))} />
         )}
       </div>
     </>

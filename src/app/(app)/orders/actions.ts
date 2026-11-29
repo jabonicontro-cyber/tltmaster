@@ -28,6 +28,8 @@ import { assertAnyPermission, assertPermission } from "@/server/auth";
 import { rolesWith } from "@/server/permission-holders";
 import { getCustomerQuoteContext } from "@/server/data/customers";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
+import { closedDayFailure, withClosedDayKeep } from "@/server/closed-days";
+import { isClosedDayError } from "@/lib/closed-days";
 import { createClient } from "@/server/supabase/server";
 import { creditGate, creditHolds, holdSummary, recordCreditOverride } from "@/server/credit";
 import { creditHoldSentence } from "@/lib/dispatch/board";
@@ -193,15 +195,17 @@ export async function updateOrderDetails(input: OrderDetailsInput): Promise<Acti
 
 export async function updateOrderSchedule(input: OrderScheduleInput): Promise<ActionResult<{ editSeq: number }>> {
   return guard(async () => {
-    await assertPermission("orders.schedule");
+    const access = await assertPermission("orders.schedule");
     const parsed = orderScheduleInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("update_order_schedule", {
+    // A closed day (CD1): refused by the database; with a reason (Schedule on closed days) the day is kept and saved.
+    const { data, error } = await withClosedDayKeep(supabase, parsed.data.orderId, parsed.data.closedDayReason, () => supabase.rpc("update_order_schedule", {
       p_order_id: parsed.data.orderId,
       p_expected_edit_seq: parsed.data.expectedEditSeq,
       p_payload: toOrderSchedulePayload(parsed.data),
-    });
+    }));
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     if (error) return fail(dbErrorMessage(error));
     const r = data as { edit_seq: number; changed: boolean };
     revalidateOrder(parsed.data.orderId);
@@ -217,7 +221,7 @@ export async function updateOrderSchedule(input: OrderScheduleInput): Promise<Ac
  */
 export async function scheduleOrderThenStatus(input: OrderScheduleInput & { from: OrderStatus; then: OrderStatus }): Promise<ActionResult<{ status: OrderStatus; editSeq: number }>> {
   return guard(async () => {
-    await assertPermission("orders.schedule");
+    const access = await assertPermission("orders.schedule");
     const parsed = orderScheduleInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const then = orderStatusInput.shape.status.safeParse(input.then);
@@ -230,11 +234,12 @@ export async function scheduleOrderThenStatus(input: OrderScheduleInput & { from
       const where = await orderHasDeliveryLocation(supabase, parsed.data.orderId);
       if (where && !where.has) return fail(deliveryLocationMessage(where.orderNumber));
     }
-    const saved = await supabase.rpc("update_order_schedule", {
+    const saved = await withClosedDayKeep(supabase, parsed.data.orderId, parsed.data.closedDayReason, () => supabase.rpc("update_order_schedule", {
       p_order_id: parsed.data.orderId,
       p_expected_edit_seq: parsed.data.expectedEditSeq,
       p_payload: toOrderSchedulePayload(parsed.data),
-    });
+    }));
+    if (saved.error && isClosedDayError(saved.error)) return closedDayFailure(saved.error, access);
     if (saved.error) return fail(dbErrorMessage(saved.error));
     const seq = (saved.data as { edit_seq: number }).edit_seq;
     const { data, error } = await supabase.rpc("set_order_status", { p_order_id: parsed.data.orderId, p_status: to, p_note: "", p_expected_edit_seq: seq });

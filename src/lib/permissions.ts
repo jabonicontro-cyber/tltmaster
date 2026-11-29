@@ -22,6 +22,8 @@ export const PERMISSIONS = [
   "fleet.assign",
   "dispatch.view",
   "dispatch.edit",
+  // Schedule on closed days (CD1, 20261120026200): plan or keep work on a closed day with a recorded reason. Owners by default.
+  "dispatch.closed_days",
   "tickets.view",
   "tickets.edit",
   "tickets.review",

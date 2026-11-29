@@ -5,7 +5,7 @@ import { addDays, todayIn } from "@/lib/dates";
 import { demoAssign } from "./assign";
 import { ensureDemoLocations } from "./locations";
 import { seedCommunicationSamples } from "./prairie-lantern";
-import { ensureFeatureSamples } from "./samples";
+import { closedDaySample, ensureFeatureSamples } from "./samples";
 import { savePeople } from "./people";
 import { duplicateNotes, removeDuplicateSamples } from "./duplicates";
 
@@ -191,6 +191,8 @@ export async function refreshFreightDemo(db: Db, timeZone = FREIGHT_DEMO.timeZon
   await requireDemo(db);
   const today = todayIn(timeZone);
   let added = 0;
+  // Closed days (CD1): the sample closure moves away from the days this refresh schedules, before anything is scheduled.
+  await closedDaySample(db);
   // Exact copies of sample customers and people (DP2): removed first, keeping the older row (see ./duplicates).
   const duplicates = await removeDuplicateSamples(db, { customers: FREIGHT_CUSTOMERS.map((c) => c.name), people: [...FREIGHT_STAFF.map((s) => s.full_name), ...FREIGHT_DRIVERS] });
 

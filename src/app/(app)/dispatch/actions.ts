@@ -18,6 +18,8 @@ import { driverNotice } from "./driver-notice";
 import { checkAssignment } from "@/lib/optimization/plan";
 import { getOptimizationInput } from "@/server/data/optimization";
 import { getSmartDispatchInput } from "@/server/data/smart-dispatch";
+import { closedDayFailure, withClosedDayKeep } from "@/server/closed-days";
+import { isClosedDayError } from "@/lib/closed-days";
 
 const optionalUuid = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.uuid().nullable());
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "Enter a valid time.");
@@ -42,6 +44,8 @@ const loadInput = z
       .refine((v) => v === "" || (/^\d{1,6}(\.\d{1,3})?$/.test(v) && Number(v) > 0), "Enter a quantity greater than 0 with up to 3 decimals."),
     unitCode: z.string().default(""),
     notes: z.string().trim().max(1000).default(""),
+    /** Why the work goes ahead on a closed day (CD1); only after the closed day was shown, with Schedule on closed days. */
+    closedDayReason: z.string().trim().max(500).optional(),
   })
   .superRefine((l, ctx) => {
     if (l.endTime <= l.startTime) ctx.addIssue({ code: "custom", message: "Must be after the start time.", path: ["endTime"] });
@@ -50,12 +54,14 @@ const loadInput = z
 
 export async function saveLoad(input: z.input<typeof loadInput>): Promise<ActionResult<{ loadId: string; loadNumber: number }>> {
   return guard(async () => {
-    await assertPermission("dispatch.edit");
+    const access = await assertPermission("dispatch.edit");
     const parsed = loadInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const l = parsed.data;
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("save_order_load", {
+    // A closed day (CD1) is refused by the database; with a reason (and Schedule on closed days) the day is kept for
+    // this order and the load saved again.
+    const { data, error } = await withClosedDayKeep(supabase, l.orderId, l.closedDayReason, () => supabase.rpc("save_order_load", {
       p_payload: {
         load_id: l.loadId,
         order_id: l.orderId,
@@ -66,7 +72,8 @@ export async function saveLoad(input: z.input<typeof loadInput>): Promise<Action
         unit_code: l.unitCode || null,
         notes: l.notes,
       },
-    });
+    }));
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     if (error) return fail(dbErrorMessage(error));
     pushSoon(); // a changed date or time tells the driver (lock screen too, once the keys exist)
     const r = data as { load_id: string; load_number: number };
@@ -104,11 +111,13 @@ const assignInput = z.object({
   offShiftReason: z.string().trim().max(500).optional(),
   /** Why the load goes ahead for a customer on credit hold (B128); only after the hold was shown. */
   creditReason: z.string().trim().max(500).optional(),
+  /** Why the work goes ahead on a closed day (CD1); only after the closed day was shown. */
+  closedDayReason: z.string().trim().max(500).optional(),
 });
 
 export async function assignLoad(input: z.input<typeof assignInput>): Promise<ActionResult<{ assignmentId: string; warnings: string[]; notice: string }>> {
   return guard(async () => {
-    await assertPermission("dispatch.edit");
+    const access = await assertPermission("dispatch.edit");
     const parsed = assignInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const a = parsed.data;
@@ -126,9 +135,18 @@ export async function assignLoad(input: z.input<typeof assignInput>): Promise<Ac
       p_replace_assignment_id: a.replaceAssignmentId,
     };
     // The database checks the credit hold again and records the reason with the assignment (financial review L2).
-    const { data, error, recorded: byDatabase } = a.offShiftReason
-      ? await rpcWithCreditReason(supabase, "assign_load_off_shift", { ...args, p_reason: a.offShiftReason }, a.creditReason)
-      : await rpcWithCreditReason(supabase, "assign_load", args, a.creditReason);
+    const run = () => (a.offShiftReason
+      ? rpcWithCreditReason(supabase, "assign_load_off_shift", { ...args, p_reason: a.offShiftReason }, a.creditReason)
+      : rpcWithCreditReason(supabase, "assign_load", args, a.creditReason));
+    // A closed day (CD1): with a reason the day is kept for this order and the assignment tried again.
+    let recordedByDatabase = false;
+    const { data, error } = await withClosedDayKeep(supabase, a.orderId, a.closedDayReason, async () => {
+      const r = await run();
+      recordedByDatabase = r.recorded;
+      return { data: r.data, error: r.error };
+    });
+    const byDatabase = recordedByDatabase;
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     // The driver is scheduled off then: the dialog asks for a reason and tries again (fieldErrors.offShift).
     if (error && error.hint === "off_shift") return fail(error.message, { offShift: error.message });
     // Put on hold since the board was loaded: the dialog asks for a reason (fieldErrors.creditHold).
@@ -164,6 +182,8 @@ const scheduleInput = z
     expectedEditSeq: z.number().int().nonnegative(),
     start: z.string().refine(isOperationalDate, OPERATIONAL_DATE_MESSAGE),
     end: z.string().default("").refine((v) => v === "" || isOperationalDate(v), OPERATIONAL_DATE_MESSAGE),
+    /** Why the order goes ahead on a closed day (CD1); only after the closed day was shown. */
+    closedDayReason: z.string().trim().max(500).optional(),
   })
   .superRefine((s, ctx) => {
     if (s.end && s.end < s.start) ctx.addIssue({ code: "custom", message: "Must be on or after the delivery date.", path: ["end"] });
@@ -177,19 +197,20 @@ const scheduleInput = z
  */
 export async function scheduleOrderFromQueue(input: z.input<typeof scheduleInput>): Promise<ActionResult<{ date: string }>> {
   return guard(async () => {
-    await assertPermission("orders.schedule");
+    const access = await assertPermission("orders.schedule");
     const parsed = scheduleInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
-    const { orderId, expectedEditSeq, start, end } = parsed.data;
+    const { orderId, expectedEditSeq, start, end, closedDayReason } = parsed.data;
     const supabase = await createClient();
     // The delivery location first (walkthrough D9), so a refusal never leaves the dates saved on an unscheduled order.
     const where = await orderHasDeliveryLocation(supabase, orderId);
     if (where && !where.has) return fail(deliveryLocationMessage(where.orderNumber));
-    const { data, error } = await supabase.rpc("update_order_schedule", {
+    const { data, error } = await withClosedDayKeep(supabase, orderId, closedDayReason, () => supabase.rpc("update_order_schedule", {
       p_order_id: orderId,
       p_expected_edit_seq: expectedEditSeq,
       p_payload: { scheduled_start: start, scheduled_end: end || null },
-    });
+    }));
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     if (error) return fail(dbErrorMessage(error));
     const seq = (data as { edit_seq: number }).edit_seq;
     const { error: sErr } = await supabase.rpc("set_order_status", { p_order_id: orderId, p_status: "scheduled", p_note: "Scheduled from the dispatch queue", p_expected_edit_seq: seq });

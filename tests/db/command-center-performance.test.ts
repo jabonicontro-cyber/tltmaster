@@ -18,6 +18,8 @@ const ALL_KINDS = [
   "assignment_problem", "delay_report", "equipment_report", "urgent_order", "order_unscheduled",
   // PT1 (20261120025510): hauled but not ticketed, one item per pit.
   "pit_not_ticketed",
+  // CD1 (20261120026200): scheduled on a closed day, one item per order and day.
+  "closed_day_work",
 ];
 
 describe("Command Center queue performance structure", () => {

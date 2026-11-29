@@ -125,7 +125,7 @@ describe("overview cards", () => {
     ]);
     expect(cards.find((c) => c.key === "unassigned_loads")?.tone).toBe("bad");
     expect(cards.find((c) => c.key === "assignment_problems")?.tone).toBe("default");
-    expect(EXCEPTION_KINDS).toHaveLength(11); // incl. urgent_order (N10), order_unscheduled (N14), pit_not_ticketed (PT1)
+    expect(EXCEPTION_KINDS).toHaveLength(12); // incl. urgent_order (N10), order_unscheduled (N14), pit_not_ticketed (PT1), closed_day_work (CD1)
     expect(metricCards(summary({ driver_reports: 2 })).map((c) => [c.key, c.href, c.tone])).toEqual([["driver_reports", "/field-reports?view=unresolved", "bad"]]);
   });
 });

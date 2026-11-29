@@ -8,7 +8,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { planningSpeed, reviewPace, billingReadySpeed } from "@/lib/command-center/speed";
-import { todayIn } from "@/lib/dates";
+import { addDays, todayIn } from "@/lib/dates";
 import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, seedPrairieLantern } from "@/server/demo/prairie-lantern";
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
@@ -906,6 +906,46 @@ describe.skipIf(!available)("demo feature samples", () => {
     }
   }, 120_000);
 
+  it("a demo gets one sample closed day more than three weeks ahead with one sample order booked on it (the Command Center item); a repeat adds none; one the work nears moves", async () => {
+    const db = as(w.owner);
+    const active = async () => (await q<{ id: string; day: string; name: string; holiday_key: string }>(
+      "select id, day::text, name, holiday_key from public.closed_days where company_id = $1 and is_sample and removed_at is null", [w.company])).rows;
+    if (!(await active()).length) expect((await db.rpc("demo_closed_day_sample")).error).toBeNull();
+    const rows = await active();
+    expect(rows).toHaveLength(1);
+    const t = (await q<{ d: string }>("select private.business_today($1)::text d", [w.company])).rows[0].d;
+    expect(rows[0].day > addDays(t, 21)).toBe(true);
+    expect(rows[0].holiday_key).toMatch(/^[a-z_]+$/);
+    // The only work on it is the sample order booked "before the closure": scheduled that day with one planned load,
+    // not kept, so "Scheduled on a closed day" lists it (owner 2026-11-28, demo parity).
+    const sampleWork = async (day: string) => (await q<{ id: string; status: string; loads: number; kept: number }>(
+      `select o.id, o.status::text status,
+              (select count(*)::int from public.order_loads l where l.order_id = o.id and l.status = 'planned' and l.load_date = $2) loads,
+              (select count(*)::int from public.closed_day_keeps k where k.order_id = o.id) kept
+         from public.orders o where o.company_id = $1 and o.project_name = 'Booked before the closed day (sample)' and o.scheduled_start = $2`, [w.company, day])).rows;
+    expect(await sampleWork(rows[0].day)).toEqual([{ id: expect.any(String), status: "scheduled", loads: 1, kept: 0 }]);
+    const work = await q<{ n: number }>("select count(*)::int n from public.order_loads where company_id = $1 and status = 'planned' and load_date = $2", [w.company, rows[0].day]);
+    expect(work.rows[0].n).toBe(1);
+    const items = await q<{ order_id: string; name: string }>("select order_id, name from private.closed_day_work($1)", [w.company]);
+    expect(items.rows).toEqual([{ order_id: (await sampleWork(rows[0].day))[0].id, name: rows[0].name }]);
+    // A repeat adds nothing.
+    expect((await db.rpc("demo_closed_day_sample")).data).toBe(0);
+    expect(await active()).toHaveLength(1);
+    // A closure someone added in the demo is never touched; when the sample work nears the sample, it moves.
+    const own = (await db.rpc("closed_days_add", { p_items: [{ day: addDays(t, 9), name: "Demo picnic (test)" }], p_base: null })).data as { added: Array<{ id: string }> };
+    const oldWork = (await sampleWork(rows[0].day))[0].id;
+    await q("update public.closed_days set day = $2 where id = $1", [rows[0].id, addDays(t, 10)]);
+    expect((await db.rpc("demo_closed_day_sample")).data).toBe(2); // the new closure and its sample order
+    const moved = await active();
+    expect(moved).toHaveLength(1);
+    expect(moved[0].day > addDays(t, 21)).toBe(true);
+    // The old sample order went with it (canceled); the new day has its own.
+    expect((await q<{ status: string }>("select status::text status from public.orders where id = $1", [oldWork])).rows[0].status).toBe("canceled");
+    expect((await sampleWork(moved[0].day)).filter((o) => o.status !== "canceled")).toEqual([{ id: expect.any(String), status: "scheduled", loads: 1, kept: 0 }]);
+    expect((await q<{ removed: boolean }>("select removed_at is not null removed from public.closed_days where id = $1", [own.added[0].id])).rows[0].removed).toBe(false);
+    await q("update public.closed_days set removed_at = now() where id = $1", [own.added[0].id]);
+  }, 60_000);
+
   it("is refused for a real company, which is left untouched", async () => {
     const before = await counts(TOP_LINE);
     await expect(ensureFeatureSamples(as(w.realOwner), todayIn(TZ))).rejects.toThrow(/only added to demo companies/);
@@ -931,5 +971,8 @@ describe.skipIf(!available)("demo feature samples", () => {
     const pitsBefore = await pits();
     expect((await as(w.realOwner).rpc("demo_pit_ticket_samples")).error?.code).toBe("42501");
     expect(await pits()).toBe(pitsBefore);
+    // Closed day sample (CD1): refused for a real company, which gets no sample closure.
+    expect((await as(w.realOwner).rpc("demo_closed_day_sample")).error?.code).toBe("42501");
+    expect((await q("select 1 from public.closed_days where company_id = $1 and is_sample", [TOP_LINE])).rowCount).toBe(0);
   }, 60_000);
 });

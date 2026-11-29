@@ -59,7 +59,8 @@ export interface SmartLoad {
   priority_customer?: boolean;
   /**
    * Why this load must not get a one-click proposal (UX3, owner 2026-11-04): the customer is on credit hold, or the load
-   * is offered to a hired truck. The dispatcher decides on the board; nothing is proposed or reserved for it.
+   * is offered to a hired truck, or (CD1) it is on a closed day its order does not keep. The dispatcher decides on the
+   * board; nothing is proposed or reserved for it.
    */
   hold?: string | null;
 }

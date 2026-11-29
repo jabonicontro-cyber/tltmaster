@@ -59,15 +59,16 @@ export interface StandingPattern {
 
 /**
  * The days of the week starting `weekStart` a pattern still needs a draft for: its weekdays, within its first and last
- * day, not skipped, today or later, not prepared already (`prepared`). Same as private.standing_job_days.
+ * day, not skipped, today or later, not prepared already (`prepared`), not a closed day at the copied order's base
+ * (`closed`, CD1). Same as private.standing_job_days.
  */
-export function standingJobDays(p: StandingPattern, weekStart: string, today: string, prepared: ReadonlySet<string> = new Set()): string[] {
+export function standingJobDays(p: StandingPattern, weekStart: string, today: string, prepared: ReadonlySet<string> = new Set(), closed: ReadonlySet<string> = new Set()): string[] {
   const out: string[] = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(weekStart, i);
     if (!p.weekdays.includes(isoWeekday(d))) continue;
     if (d < p.start_date || (p.end_date && d > p.end_date) || d < today) continue;
-    if (p.skipped_dates.includes(d) || prepared.has(d)) continue;
+    if (p.skipped_dates.includes(d) || prepared.has(d) || closed.has(d)) continue;
     out.push(d);
   }
   return out;

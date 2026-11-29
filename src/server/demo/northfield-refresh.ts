@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, todayIn } from "@/lib/dates";
 import { seedCommunicationSamples } from "./prairie-lantern";
 import { NORTHFIELD_LOCATIONS, ensureDemoLocations } from "./locations";
-import { ensureFeatureSamples } from "./samples";
+import { closedDaySample, ensureFeatureSamples } from "./samples";
 import { AVATARS, CAPACITY, CHARGE_ITEMS, CUSTOMERS, DRIVER_TITLES, DRIVERS, MATERIALS, STAFF, TRAILERS, TRUCKS } from "./seed";
 import { demoAssign } from "./assign";
 import { savePeople } from "./people";
@@ -54,6 +54,8 @@ export async function refreshNorthfield(db: Db): Promise<RefreshResult> {
   const timeZone = settings?.timezone || "America/Chicago";
   const today = todayIn(timeZone);
   let added = 0;
+  // Closed days (CD1): the sample closure moves away from the days this refresh schedules, before anything is scheduled.
+  await closedDaySample(db);
   // Exact copies of sample customers and people (DP2): removed first, keeping the older row (see ./duplicates).
   const duplicates = await removeDuplicateSamples(db, { customers: CUSTOMERS.map((c) => c.name), people: [...STAFF.map((s) => s.full_name), ...DRIVERS] });
 

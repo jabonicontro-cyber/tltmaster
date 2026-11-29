@@ -72,6 +72,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   const { userId, companyId } = await demoCompany(db);
   const result: SampleResult = { added: 0, features: [], notes: [] };
   const note = (feature: string, n: number) => { if (n > 0) { result.added += n; result.features.push(feature); } };
+  // Closed days (CD1, 20261120026200), first: one closure on the next common holiday more than three weeks ahead with no
+  // work on it, so the samples below (at most about two weeks ahead) never land on it. A sample closure the work is about
+  // to reach moves to a later holiday; closures added in the demo are never changed. Once per demo.
+  note("closed day", await closedDaySample(db));
   const trucks = ((await db.from("trucks").select("id, unit_number").eq("active", true).order("unit_number")).data ?? []) as Array<{ id: string; unit_number: string }>;
   note("maintenance", await maintenance(db, today, trucks));
   note("maintenance board", await maintenanceBoard(db, trucks));
@@ -253,6 +257,17 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // jobs only; a second run moves nothing.
   note("repair history spread over months", await rpcCount(db, "demo_repair_history"));
   return result;
+}
+
+/**
+ * The demo's sample closed day (CD1), through public.demo_closed_day_sample (demo owner only). Run before anything
+ * schedules sample work (the refreshes call it first too). Nothing before 20261120026200 is installed.
+ */
+export async function closedDaySample(db: Db): Promise<number> {
+  const { data, error } = await db.rpc("demo_closed_day_sample");
+  if (missing(error)) return 0;
+  if (error) throw new Error(`Demo samples (closed day): ${error.message}`);
+  return Number(data ?? 0);
 }
 
 /** Demo sample rate and free time for detention: fictional, set on one demo customer only. */

@@ -11,7 +11,7 @@ export const metadata = { title: "Book loads" };
 
 type State = {
   enabled: boolean;
-  days?: Array<{ day: string; open: boolean }>;
+  days?: Array<{ day: string; open: boolean; closed?: string | null }>;
   requests?: Array<{ id: string; day: string; loads: number; material: string; time_window: TimeWindow; notes: string; status: BookingStatus; decision_note: string; site: string | null; order_id: string | null; order_number: string | null }>;
 };
 
@@ -37,7 +37,7 @@ export default async function PortalBook({ params }: { params: Promise<{ slug: s
         <p className="text-sm text-muted">Ask {c.name} for loads on an open day. Nothing is scheduled until they approve it; you will see the answer here.</p>
       </div>
       <Card>
-        <CardHeader title="New request" description={days.some((d) => d.open) ? "Full days cannot be chosen." : "No open days right now. Check back soon or contact us."} />
+        <CardHeader title="New request" description={days.some((d) => d.open) ? (days.some((d) => d.closed) ? `Full days and days we are closed cannot be chosen. Closed: ${days.filter((d) => d.closed).map((d) => `${d.closed} (${formatDate(d.day)})`).join(", ")}.` : "Full days cannot be chosen.") : "No open days right now. Check back soon or contact us."} />
         <CardBody><BookingRequestForm slug={slug} days={days} sites={sites} /></CardBody>
       </Card>
       <Card>

@@ -4,7 +4,7 @@ import { addDays, todayIn } from "@/lib/dates";
 import { CAM_WEBSTER, COLBY_CUSTOMERS, ensureColbySamples } from "./prairie-lantern-colby";
 import { duplicateNotes, removeDuplicateSamples } from "./duplicates";
 import { PRAIRIE_LANTERN_LOCATIONS, ensureDemoLocations } from "./locations";
-import { ensureFeatureSamples } from "./samples";
+import { closedDaySample, ensureFeatureSamples } from "./samples";
 import { CUSTOMERS, DRIVERS, PRAIRIE_LANTERN, seedCommunicationSamples, STAFF, TRAILERS, TRUCKS } from "./prairie-lantern";
 import { demoAssign } from "./assign";
 import { savePeople } from "./people";
@@ -51,6 +51,8 @@ export interface RefreshResult { added: number; loads: number; notes?: string[] 
 export async function refreshPrairieLantern(db: Db, timeZone = PRAIRIE_LANTERN.timeZone): Promise<RefreshResult> {
   const today = todayIn(timeZone);
   let added = 0;
+  // Closed days (CD1): the sample closure moves away from the days this refresh schedules, before anything is scheduled.
+  await closedDaySample(db);
 
   // Exact copies of sample customers and people left by an early first-fill race (DP2, owner 2026-11-17): removed first,
   // keeping the older row; a copy with records of its own stays. Demo companies only (the database refuses others).

@@ -14,6 +14,8 @@ import { hiredIds } from "./hired-trucks";
 import { creditHolds } from "@/server/credit";
 import { canSeeCosts } from "@/lib/permissions";
 import { getAccess } from "@/server/auth";
+import { holdClosedDayLoads } from "@/lib/closed-days";
+import { closedDayKeeps, closedDaysOrEmpty } from "./closed-days";
 
 export const DISPATCHABLE = ["scheduled", "dispatched", "in_progress", "partially_completed"];
 
@@ -187,6 +189,17 @@ export async function getSmartDispatchInput(from: string, to: string): Promise<S
     if (offered.get(l.id) === "accepted") l.hold = "A hired truck accepted this load. Confirm it in Hired trucks, or withdraw the offer there before giving it to your own crew.";
     else if (offered.has(l.id)) l.hold = "This load is offered to a hired truck. Withdraw the offer before giving it to your own crew.";
     else if (l.customer_id && holds.has(l.customer_id)) l.hold = `${holds.get(l.customer_id)!.name} is on credit hold. Billing decides on the hold.`;
+  }
+  // Closed days (CD1): nothing is proposed on a closed day of the order's base that the order does not keep (the
+  // database refuses the assignment too). Read with the person's session; none when the update is not installed.
+  const closures = smartLoads.length ? await closedDaysOrEmpty(from, to) : [];
+  if (closures.length) {
+    const orderIds = [...new Set(smartLoads.map((l) => l.order_id))];
+    const [baseRows, kept] = await Promise.all([
+      supabase.from("orders").select("id, base_id").in("id", orderIds).then((r) => (r.error ? [] : (r.data ?? []) as Array<{ id: string; base_id: string | null }>)),
+      closedDayKeeps(supabase, orderIds, from, to),
+    ]);
+    holdClosedDayLoads(smartLoads, closures, new Map(baseRows.map((o) => [o.id, o.base_id])), kept);
   }
 
   const bookings: SmartBooking[] = (assignments.data ?? []).map((a) => {

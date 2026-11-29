@@ -12,20 +12,23 @@ import { Field, Input } from "@/components/ui/form";
 import { addDays, formatDate } from "@/lib/dates";
 import { MAX_REPEAT_DATES, repeatDatesProblem } from "@/lib/orders/standing-jobs";
 import { repeatOrder } from "@/app/(app)/orders/standing-actions";
+import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 
 /**
  * "Repeat this order" (RO1, owner decisions 2026-11-28): choose the day(s); each becomes a new draft with this order's
  * customer, site, contacts, instructions, terms, lines and rates. The PO is left empty. The person lands on the new draft
  * to check it and confirm it. "Make this a standing job" sits next to it for orders that come back every week.
  */
-export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingHref }: { orderId: string; orderNumber: string; today: string; poRequired: boolean; standingHref?: string }) {
+export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingHref, closedDays }: { orderId: string; orderNumber: string; today: string; poRequired: boolean; standingHref?: string; /** Closed days at this order's base (CD1), date → name. */ closedDays?: Readonly<Record<string, string>> }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dates, setDates] = useState<string[]>([addDays(today, 1)]);
   const [reasonAsked, setReasonAsked] = useState(false);
   const [reason, setReason] = useState("");
+  // Closed days (CD1): refused; someone allowed gives a reason, recorded on each new order.
+  const closed = useClosedDay();
 
-  const reset = () => { setDates([addDays(today, 1)]); setReasonAsked(false); setReason(""); };
+  const reset = () => { setDates([addDays(today, 1)]); setReasonAsked(false); setReason(""); closed.reset(); };
 
   return (
     <>
@@ -44,8 +47,10 @@ export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingH
         onConfirm={async () => {
           const problem = repeatDatesProblem(dates, today);
           if (problem) return problem;
-          const r = await repeatOrder({ orderId, dates: dates.filter(Boolean), creditReason: reasonAsked ? reason : undefined });
+          if (closed.blocked) return "Give a reason for working on the closed day, or choose an open day.";
+          const r = await repeatOrder({ orderId, dates: dates.filter(Boolean), creditReason: reasonAsked ? reason : undefined, closedDayReason: closed.sendReason });
           if (!r.ok) {
+            if (closed.fromResult(r)) return r.fieldErrors?.closedDayKeep ? "Closed day: give a reason above to go ahead, or choose an open day." : "Closed day: choose an open day.";
             if (r.fieldErrors?.creditReason) setReasonAsked(true);
             return r.error;
           }
@@ -54,12 +59,13 @@ export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingH
           router.push(`/orders/${r.data.orders[0].id}`);
         }}
       >
+        {closed.state && <ClosedDayPrompt id="repeat-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-semibold text-ink">Delivery {dates.length > 1 ? "days" : "day"}</legend>
           {dates.map((d, i) => (
             <div key={i} className="flex items-center gap-2">
               <label className="sr-only" htmlFor={`repeat-date-${i}`}>Delivery day {i + 1}</label>
-              <DateInput id={`repeat-date-${i}`} min={today} value={d} onChange={(e) => setDates((ds) => ds.map((x, j) => (j === i ? e.target.value : x)))} />
+              <DateInput id={`repeat-date-${i}`} min={today} value={d} closedDays={closedDays} onChange={(e) => { closed.reset(); setDates((ds) => ds.map((x, j) => (j === i ? e.target.value : x))); }} />
               {dates.length > 1 && (
                 <button type="button" className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label={`Remove ${d ? formatDate(d) : `day ${i + 1}`}`} onClick={() => setDates((ds) => ds.filter((_, j) => j !== i))}>
                   <X className="size-4" />

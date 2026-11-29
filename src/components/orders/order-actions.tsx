@@ -23,6 +23,7 @@ import {
 } from "@/lib/orders/status";
 import type { OrderStatus } from "@/server/data/types";
 import { scheduleOrderThenStatus, setOrderStatus, updateOrderSchedule } from "@/app/(app)/orders/actions";
+import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 
 interface Props {
   orderId: string;
@@ -41,6 +42,8 @@ interface Props {
   completionCheck?: { loadsWithoutTicket: number; ticketsAwaitingReview: number; loadsStillToRun: number };
   /** Further actions shown before Cancel (Repeat this order, RO1). */
   extra?: ReactNode;
+  /** The company's closed days for this order's base (CD1), date → name: the date fields say so. */
+  closedDays?: Readonly<Record<string, string>>;
 }
 
 const FORWARD: OrderStatus[] = ["confirmed", "scheduled", "dispatched", "in_progress", "completed"];
@@ -68,7 +71,7 @@ function iconFor(to: OrderStatus) {
 /** "HH:MM:SS" → "HH:MM" for <input type="time">. */
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : "");
 
-export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck, extra }: Props) {
+export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck, extra, closedDays }: Props) {
   const router = useRouter();
   // The server returns the new status and edit counter immediately; the page
   // props catch up after router.refresh(). Use whichever is newer so a quick
@@ -194,6 +197,7 @@ export function OrderActions({ orderId, orderNumber, status: shownStatus, source
           orderDate={orderDate}
           initial={schedule}
           requestedDate={requestedDate}
+          closedDays={closedDays}
           then={scheduleThen}
           onClose={() => setScheduleOpen(false)}
           onSaved={(next) => {
@@ -243,6 +247,7 @@ function ScheduleDialog({
   orderDate,
   initial,
   requestedDate,
+  closedDays,
   then,
   onClose,
   onSaved,
@@ -254,6 +259,7 @@ function ScheduleDialog({
   orderDate: string;
   initial: Props["schedule"];
   requestedDate: string | null;
+  closedDays?: Readonly<Record<string, string>>;
   then: OrderStatus | null;
   onClose: () => void;
   onSaved: (next: { status: OrderStatus; editSeq: number }) => void;
@@ -266,6 +272,8 @@ function ScheduleDialog({
   const [notes, setNotes] = useState(initial.notes);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const mustHaveDate = scheduleRequired(status) || Boolean(then);
+  // Closed days (CD1): a refusal shows the closure; someone allowed gives a reason that keeps the day for this order.
+  const closed = useClosedDay();
 
   return (
     <ConfirmDialog
@@ -280,11 +288,13 @@ function ScheduleDialog({
           setErrors({ scheduledStart: "Choose a date." });
           return "A scheduled date is required.";
         }
-        const form = { orderId, expectedEditSeq: editSeq, scheduledStart: start, scheduledEnd: end, windowStart, windowEnd, schedulingNotes: notes };
+        if (closed.blocked) return "Give a reason for working on the closed day, or choose an open day.";
+        const form = { orderId, expectedEditSeq: editSeq, scheduledStart: start, scheduledEnd: end, windowStart, windowEnd, schedulingNotes: notes, closedDayReason: closed.sendReason };
         if (then) {
           // The schedule and the status change go together: a refusal for a missing delivery location saves nothing.
           const r = await scheduleOrderThenStatus({ ...form, from: status, then });
           if (!r.ok) {
+            if (closed.fromResult(r)) return r.fieldErrors?.closedDayKeep ? "Closed day: give a reason above to schedule it anyway, or choose an open day." : "Closed day: choose an open day.";
             setErrors(r.fieldErrors ?? {});
             return r.error;
           }
@@ -294,6 +304,7 @@ function ScheduleDialog({
         }
         const r = await updateOrderSchedule(form);
         if (!r.ok) {
+          if (closed.fromResult(r)) return r.fieldErrors?.closedDayKeep ? "Closed day: give a reason above to schedule it anyway, or choose an open day." : "Closed day: choose an open day.";
           setErrors(r.fieldErrors ?? {});
           return r.error;
         }
@@ -301,12 +312,13 @@ function ScheduleDialog({
         onSaved({ status, editSeq: r.data.editSeq });
       }}
     >
+      {closed.state && <div className="mb-3"><ClosedDayPrompt id="sched-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} /></div>}
       <div className="grid grid-cols-2 gap-3">
         <Field label="Delivery date" htmlFor="sched-start" required={mustHaveDate} error={errors.scheduledStart}>
-          <DateInput id="sched-start" min={orderDate} value={start} onChange={(e) => setStart(e.target.value)} />
+          <DateInput id="sched-start" min={orderDate} value={start} onChange={(e) => { closed.reset(); setStart(e.target.value); }} closedDays={closedDays} />
         </Field>
         <Field label="Through (multi-day)" htmlFor="sched-end" error={errors.scheduledEnd} hint="Optional">
-          <DateInput id="sched-end" min={start || orderDate} value={end} disabled={!start} onChange={(e) => setEnd(e.target.value)} />
+          <DateInput id="sched-end" min={start || orderDate} value={end} disabled={!start} onChange={(e) => { closed.reset(); setEnd(e.target.value); }} closedDays={closedDays} />
         </Field>
         <Field label="Window from" htmlFor="sched-wstart" error={errors.windowStart} hint="Optional">
           <Input id="sched-wstart" type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />

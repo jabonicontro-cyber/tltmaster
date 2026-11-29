@@ -9,13 +9,16 @@ import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { DateInput } from "@/components/ui/date-input";
 import { Checkbox, Field, FormError, Input, Textarea } from "@/components/ui/form";
 import { applyTruckHours, planTruckDay, releaseTruck } from "@/app/(app)/dispatch/truck-day-actions";
+import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 
 // Truck-day jobs (UX11): plan N trucks for a day, and release one truck (dispatch or its own driver; the database
 // decides who may).
 
-export function TruckDayDialog({ order, date, onClose, onSaved }: {
+export function TruckDayDialog({ order, date, closedDays, onClose, onSaved }: {
   order: { id: string; order_number: string; scheduled_start: string | null; scheduled_end: string | null; window_start: string | null; window_end: string | null };
   date: string;
+  /** Closed days at the order's base (CD1), date → name: the date field says so. */
+  closedDays?: Readonly<Record<string, string>>;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
@@ -27,7 +30,12 @@ export function TruckDayDialog({ order, date, onClose, onSaved }: {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
-  const set = (k: keyof typeof values) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [k]: e.target.value }));
+  // Closed days (CD1): a refusal shows the closure; someone allowed gives a reason that keeps the day for this order.
+  const closed = useClosedDay();
+  const set = (k: keyof typeof values) => (e: { target: { value: string } }) => {
+    if (k === "date") closed.reset();
+    setValues((v) => ({ ...v, [k]: e.target.value }));
+  };
   const count = Math.min(50, Math.max(0, Math.trunc(Number(values.trucks)) || 0));
   const startFor = (i: number) => starts[i] ?? values.startTime;
   const setStart = (i: number, t: string) => setStarts(() => Array.from({ length: count }, (_, j) => (j === i ? t : startFor(j))));
@@ -40,9 +48,10 @@ export function TruckDayDialog({ order, date, onClose, onSaved }: {
     // With different start times, the earliest one is the day's start (the shared field is hidden).
     const startTimes = perTruck ? Array.from({ length: count }, (_, i) => startFor(i)) : undefined;
     const startTime = startTimes?.length ? [...startTimes].sort()[0] : values.startTime;
-    const r = await planTruckDay({ orderId: order.id, ...values, startTime, startTimes });
+    const r = await planTruckDay({ orderId: order.id, ...values, startTime, startTimes, closedDayReason: closed.sendReason });
     setPending(false);
     if (!r.ok) {
+      if (closed.fromResult(r)) return;
       setError(r.error);
       setFieldErrors(r.fieldErrors ?? {});
       return;
@@ -59,15 +68,16 @@ export function TruckDayDialog({ order, date, onClose, onSaved }: {
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-          <Button onClick={submit} loading={pending}>Add trucks</Button>
+          <Button onClick={submit} loading={pending} disabled={closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>{closed.state?.canKeep ? "Add trucks anyway" : "Add trucks"}</Button>
         </>
       }
     >
       <div className="space-y-4">
         <FormError message={error} />
+        {closed.state && <ClosedDayPrompt id="td-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="Date" htmlFor="td-date" required error={fieldErrors.date} className="col-span-2 sm:col-span-1">
-            <DateInput id="td-date" value={values.date} min={order.scheduled_start ?? undefined} max={order.scheduled_end ?? order.scheduled_start ?? undefined} onChange={set("date")} />
+            <DateInput id="td-date" value={values.date} min={order.scheduled_start ?? undefined} max={order.scheduled_end ?? order.scheduled_start ?? undefined} onChange={set("date")} closedDays={closedDays} />
           </Field>
           <Field label="Trucks" htmlFor="td-trucks" required error={fieldErrors.trucks}>
             <Input id="td-trucks" type="number" min={1} max={50} inputMode="numeric" value={values.trucks} onChange={set("trucks")} className="text-right tabular" />

@@ -13,6 +13,8 @@ import { businessToday } from "@/server/data/settings";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
 import { moduleIsOn } from "@/server/modules";
 import { createClient } from "@/server/supabase/server";
+import { closedDayFailure } from "@/server/closed-days";
+import { isClosedDayError } from "@/lib/closed-days";
 import { setOrderStatus } from "./actions";
 
 // Repeat an order and standing jobs (RO1, owner decisions 2026-11-28; migration 20261120025100). Each action checks
@@ -39,6 +41,8 @@ const repeatInput = z.object({
   orderId: z.uuid("Order not found."),
   dates: z.array(z.string().trim()).min(1, "Choose a date for the new order.").max(MAX_REPEAT_DATES * 2),
   creditReason: z.string().trim().max(500).optional(),
+  /** Why the new orders go ahead on a closed day (CD1); only after the closed day was shown, with Schedule on closed days. */
+  closedDayReason: z.string().trim().max(500).optional(),
 });
 
 /**
@@ -68,7 +72,12 @@ export async function repeatOrder(input: z.input<typeof repeatInput>): Promise<A
     }
     const gate = mayGoAhead ? await creditGate(src.customer_id, parsed.data.creditReason) : null;
     if (gate) return fail(gate.message, { creditReason: "Give a reason to go ahead." });
-    const { data, error } = await supabase.rpc("repeat_order", { p_order_id: parsed.data.orderId, p_dates: dates });
+    // Closed days (CD1): refused by the database; with a reason and Schedule on closed days, made and kept (recorded).
+    const closedReason = parsed.data.closedDayReason && parsed.data.closedDayReason.length >= 3 && can(access, "dispatch.closed_days") ? parsed.data.closedDayReason : null;
+    const { data, error } = closedReason
+      ? await supabase.rpc("repeat_order_closed_day", { p_order_id: parsed.data.orderId, p_dates: dates, p_reason: closedReason })
+      : await supabase.rpc("repeat_order", { p_order_id: parsed.data.orderId, p_dates: dates });
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     if (error) return fail(missingFn(error) ? "Repeating an order needs a database update that is not installed yet." : dbErrorMessage(error));
     const made = ((data as { orders: Array<{ order_id: string; order_number: string; date: string; price_check: boolean }> }).orders ?? []).map((o) => ({ id: o.order_id, number: o.order_number, date: o.date, priceCheck: o.price_check }));
     if (mayGoAhead && parsed.data.creditReason) for (const o of made) await recordCreditOverride(src.customer_id, "order", o.id, parsed.data.creditReason);

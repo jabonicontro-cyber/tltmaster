@@ -25,6 +25,7 @@ export const PERMISSION_WORDS: Record<Permission, string> = {
   "fleet.assign": "setting the truck each driver usually drives",
   "dispatch.view": "seeing the dispatch board",
   "dispatch.edit": "planning loads and assigning trucks and drivers",
+  "dispatch.closed_days": "scheduling work on closed days",
   "tickets.view": "seeing delivery tickets",
   "tickets.edit": "entering and correcting delivery tickets",
   "tickets.review": "accepting and correcting delivery tickets",
