@@ -30,6 +30,15 @@ export function parseSchedule(text: string): number[] | null {
   return [...new Set(values)].sort((a, b) => a - b);
 }
 
+/**
+ * The email service's idempotency key for one reminder: the same for the same invoice, step and mode, so a send whose
+ * recording failed (and is tried again, by the same or another person) never reaches the customer twice; the email
+ * service keeps a key for 24 hours. The mode keeps a test-inbox send from standing in for the real one.
+ */
+export function reminderIdempotencyKey(invoiceId: string, stage: number, mode: "live" | "test"): string {
+  return `payment-reminder-${invoiceId}-${stage}-${mode}`;
+}
+
 export interface ReminderDetails {
   invoiceNumber: string | null;
   orderNumber: string;

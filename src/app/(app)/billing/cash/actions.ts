@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { parseSchedule, reminderEmail } from "@/lib/billing/reminders";
+import { parseSchedule, reminderEmail, reminderIdempotencyKey } from "@/lib/billing/reminders";
 import { assertPermission } from "@/server/auth";
 import { getInvoice } from "@/server/data/invoices";
 import { deliveryProof, withProof } from "@/server/deliveries";
@@ -95,8 +95,8 @@ export async function sendReminders(formData: FormData) {
         text: testing ? `TEST MODE. Intended for: ${b.to.join(", ")}\n\n${email.text}` : email.text,
         attachments: [],
       },
-      // One key per reminder record: a retried request never sends a second email.
-      { idempotencyKey: `payment-reminder-${b.id}` },
+      // One key per invoice, step and mode (not per record): a send whose recording failed and is tried again is not emailed twice.
+      { idempotencyKey: reminderIdempotencyKey(d.invoice, d.stage, mode.mode) },
     );
     if (!result.ok) {
       await supabase.rpc("payment_reminder_finish", { p_reminder: b.id, p_ok: false, p_message_id: "", p_error: result.error });

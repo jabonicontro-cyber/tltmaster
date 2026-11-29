@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cashProjection, expectInvoice, habitLabel, type OpenInvoice, type PayingHabit } from "@/lib/billing/cash-projection";
-import { parseSchedule, reminderEmail, stageLabel } from "@/lib/billing/reminders";
+import { parseSchedule, reminderEmail, reminderIdempotencyKey, stageLabel } from "@/lib/billing/reminders";
 
 // Cash coming in (CASH1): the 30-day estimate by week from due dates and each customer's paying habit, and the reminder
 // wording. The habit itself (median days late, unknown under 3 paid invoices) is computed and tested in the database
@@ -83,6 +85,25 @@ describe("labels", () => {
     expect(parseSchedule("7, x")).toBeNull();
     expect(parseSchedule("200")).toBeNull();
     expect(parseSchedule("1 2 3 4 5 6 7")).toBeNull();
+  });
+});
+
+describe("reminder idempotency key", () => {
+  it("is the same for the same invoice, step and mode (a retry after a failed recording is not emailed twice)", () => {
+    const inv = "6f1c2a7e-0000-4000-8000-000000000001";
+    expect(reminderIdempotencyKey(inv, 7, "live")).toBe(`payment-reminder-${inv}-7-live`);
+    expect(reminderIdempotencyKey(inv, 7, "live")).toBe(reminderIdempotencyKey(inv, 7, "live"));
+    // A different step, mode or invoice is a different email.
+    expect(reminderIdempotencyKey(inv, 15, "live")).not.toBe(reminderIdempotencyKey(inv, 7, "live"));
+    expect(reminderIdempotencyKey(inv, -3, "live")).toBe(`payment-reminder-${inv}--3-live`);
+    expect(reminderIdempotencyKey(inv, 7, "test")).not.toBe(reminderIdempotencyKey(inv, 7, "live"));
+    expect(reminderIdempotencyKey("6f1c2a7e-0000-4000-8000-000000000002", 7, "live")).not.toBe(reminderIdempotencyKey(inv, 7, "live"));
+  });
+
+  it("the send action uses it, not the reminder record's id", () => {
+    const src = readFileSync(join(process.cwd(), "src/app/(app)/billing/cash/actions.ts"), "utf8");
+    expect(src).toContain("idempotencyKey: reminderIdempotencyKey(d.invoice, d.stage, mode.mode)");
+    expect(src).not.toMatch(/idempotencyKey: `payment-reminder-\$\{b\.id\}`/);
   });
 });
 
