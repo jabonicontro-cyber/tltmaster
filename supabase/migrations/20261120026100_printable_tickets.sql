@@ -62,6 +62,8 @@ alter table public.ticket_pad_counters enable row level security;
 alter table public.ticket_pad_ranges enable row level security;
 revoke all on public.ticket_pad_counters, public.ticket_pad_ranges from anon, authenticated;
 grant select on public.ticket_pad_counters, public.ticket_pad_ranges to authenticated;
+-- A company that is read-only over an unpaid bill reserves no new pad numbers (PAY1 guard, security review 2026-11-28).
+select private.billing_guard_attach();
 
 drop policy if exists ticket_pad_counters_read on public.ticket_pad_counters;
 create policy ticket_pad_counters_read on public.ticket_pad_counters for select to authenticated
