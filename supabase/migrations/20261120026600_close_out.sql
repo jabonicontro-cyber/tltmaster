@@ -71,6 +71,9 @@ create policy close_outs_read on public.close_outs for select to authenticated
          and ((select private.has_permission('dispatch.view')) or (select private.has_permission('tickets.view'))
               or (select private.has_permission('settings.manage'))));
 grant select on public.close_outs to authenticated;
+-- Base-limited people read only their own bases' rows (as the other base-limited tables).
+create policy close_outs_base_access on public.close_outs as restrictive for select to authenticated
+  using ((select private.base_unrestricted()) or base_id = any (coalesce((select private.my_bases()), '{}')));
 
 create table public.close_out_carries (
   id          uuid primary key default gen_random_uuid(),
@@ -93,6 +96,9 @@ create policy close_out_carries_read on public.close_out_carries for select to a
          and ((select private.has_permission('dispatch.view')) or (select private.has_permission('tickets.view'))
               or (select private.has_permission('settings.manage'))));
 grant select on public.close_out_carries to authenticated;
+-- Base-limited people read only their own bases' rows (as the other base-limited tables).
+create policy close_out_carries_base_access on public.close_out_carries as restrictive for select to authenticated
+  using ((select private.base_unrestricted()) or base_id = any (coalesce((select private.my_bases()), '{}')));
 
 -- One reminder per company and day (internal: never read by the app).
 create table private.close_out_reminders (

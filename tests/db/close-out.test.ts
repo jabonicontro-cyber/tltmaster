@@ -187,6 +187,14 @@ describe("close-out checklist", () => {
       expect((await state(s, day)).bases.map((b) => b.id)).toEqual([main]);
       expect((await pgError(state(s, day, north))).code).toBe("P0002");
       expect((await pgError(close(s, north, day))).code).toBe("P0002");
+      // Base-limited reads through the tables (REST): nothing of the North base, only the main base's rows.
+      expect((await s.query("select 1 from public.close_outs where base_id = $1", [north])).rowCount).toBe(0);
+      expect((await s.query("select 1 from public.close_out_carries where base_id = $1", [north])).rowCount).toBe(0);
+      expect((await s.query<{ base_id: string }>("select distinct base_id from public.close_out_carries")).rows.every((r) => r.base_id === main)).toBe(true);
+      // The owner (every base) still reads them.
+      await s.as(owner);
+      expect((await s.query("select 1 from public.close_outs where base_id = $1", [north])).rowCount).toBe(1);
+      expect((await s.query("select 1 from public.close_out_carries where base_id = $1", [north])).rowCount).toBe(1);
     });
   }, 60_000);
 });

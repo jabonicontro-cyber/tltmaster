@@ -23,6 +23,17 @@ drop function if exists private.close_out_allowed();
 drop function if exists private.close_out_times(uuid);
 drop function if exists private.close_out_started();
 
+-- The restrictive base policies go with their tables; dropped first so a partial earlier rollback leaves nothing behind.
+do $$
+begin
+  if to_regclass('public.close_out_carries') is not null then
+    drop policy if exists close_out_carries_base_access on public.close_out_carries;
+  end if;
+  if to_regclass('public.close_outs') is not null then
+    drop policy if exists close_outs_base_access on public.close_outs;
+  end if;
+end;
+$$;
 drop table if exists public.close_out_carries;
 drop table if exists public.close_outs;
 drop table if exists public.close_out_settings;

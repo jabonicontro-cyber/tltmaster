@@ -1191,8 +1191,8 @@ never blocks drivers, tickets or billing.
 
 | Object | Purpose |
 | --- | --- |
-| `close_outs` | A closed day: `base_id`, `day`, `carried` (items carried over at close), `closed_by/at`. One per base and day. Read with `dispatch.view`, `tickets.view` or `settings.manage`; written only by `close_out_close`. |
-| `close_out_carries` | "Carry over" of one open item: `base_id`, `day`, `item_key`, `kind`, `label` (what it was), `note` (3 to 300 characters), `carried_by/at`. One per item, base and day. Same read rule; written only by `close_out_carry`. |
+| `close_outs` | A closed day: `base_id`, `day`, `carried` (items carried over at close), `closed_by/at`. One per base and day. Read with `dispatch.view`, `tickets.view` or `settings.manage`, and only at the reader's bases (restrictive policy, as the other base-limited tables); written only by `close_out_close`. |
+| `close_out_carries` | "Carry over" of one open item: `base_id`, `day`, `item_key`, `kind`, `label` (what it was), `note` (3 to 300 characters), `carried_by/at`. One per item, base and day. Same read rule, bases included; written only by `close_out_carry`. |
 | `close_out_settings` | `remind_at` (default 19:00) and `show_from` (default 17:00), company time; read by members; written by `save_close_out_settings`. |
 | `private.close_out_reminders` | One row per company and day a reminder went out (the bases not closed, the alert). Internal. |
 | `private.close_out_install` | The UTC date the update was installed: no reminder for a day before it. |
