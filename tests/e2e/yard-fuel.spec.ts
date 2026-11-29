@@ -108,3 +108,42 @@ test("a delivery prices the tank, the driver's fill is charged to the truck, and
     await q("select public.yard_fuel_tank_save($1::jsonb)", [JSON.stringify({ id, name: tank, fuel_type: "diesel", capacity_gallons: 4000, active: false })]);
   });
 });
+
+// Driver walkthrough 2026-11-29: a fill saved without signal kept saying "not sent yet" after the phone had sent it; the
+// gallons box showed "84.6" as if already filled in; the card did not say which button is for which fuel.
+test("a fill saved without signal says it was sent once the phone sends it", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const tank = `Yard offline ${unique()} (test)`;
+  const fx = await driverFixture();
+  await asUser(USERS.owner.email, (q) => q("select public.yard_fuel_tank_save($1::jsonb)", [JSON.stringify({ name: tank, fuel_type: "diesel", capacity_gallons: 4000 })]));
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const driver = await ctx.newPage();
+    await signIn(driver, "driver");
+    await driver.goto("/driver");
+    await expect(driver.getByText("for the company's tank and Record fuel for a station receipt")).toBeVisible({ timeout: 30_000 });
+    const yard = driver.getByTestId("yard-fuel");
+    await yard.getByRole("button", { name: "Filled from yard tank" }).click();
+    const form = yard.getByRole("form", { name: "Filled from yard tank" });
+    const choice = form.getByRole("radio", { name: tank });
+    if (await choice.count()) await choice.check();
+    const truck = form.getByRole("radio", { name: new RegExp(`Truck ${fx.myTruck}`) });
+    if (await truck.count()) await expect(truck).toBeChecked();
+    const gallons = form.getByLabel("Gallons on the pump display");
+    expect(await gallons.getAttribute("placeholder")).toBeNull();
+    await ctx.setOffline(true);
+    await gallons.fill("40.5");
+    await form.getByRole("button", { name: "Save fill" }).click();
+    await expect(form.getByTestId("yard-fill-queued")).toContainText("not sent yet");
+    await ctx.setOffline(false);
+    await driver.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(form.getByTestId("yard-fill-sent")).toContainText("Sent to the office", { timeout: 45_000 });
+    await expect(form.getByTestId("yard-fill-queued")).toHaveCount(0);
+  } finally {
+    await ctx.close();
+    await asUser(USERS.owner.email, async (q) => {
+      const id = (await q("select id from public.yard_fuel_tanks where name = $1", [tank])).rows[0].id as string;
+      await q("select public.yard_fuel_tank_save($1::jsonb)", [JSON.stringify({ id, name: tank, fuel_type: "diesel", capacity_gallons: 4000, active: false })]);
+    });
+  }
+});

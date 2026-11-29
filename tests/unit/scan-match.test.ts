@@ -38,6 +38,23 @@ describe("the load in progress", () => {
     expect(m.close).toBe(false);
   });
 
+  // Driver walkthrough 2026-11-29: a load whose ticket is in but whose site was never tapped Left was picked as "you are
+  // on this load". A load with a ticket is finished.
+  it("a load that already has its ticket is finished, even with its last stop never left", () => {
+    const m = run([
+      load(1, { stops: tapped("10:05", null, null, null), tickets: ["T-1"], ticketRefs: [{ id: "t1", number: "T-1", paper: null }] }),
+      load(2, { start: "10:30:00", end: "11:30:00" }),
+    ]);
+    expect(m.pick?.load.loadNumber).toBe(2);
+    expect(m.pick?.step).toBe("planned");
+    expect(m.others[0].step).toBe("has_ticket");
+    expect(m.others[0].why[0]).toBe("This load already has ticket T-1.");
+    // The only load today, with its ticket: offered, but as a load that already has one (never "in progress").
+    const only = run([load(1, { stops: tapped("10:05", null, null, null), tickets: ["T-1"], ticketRefs: [{ id: "t1", number: "T-1", paper: null }] })]);
+    expect(only.pick?.step).toBe("has_ticket");
+    expect(only.pick?.warnings[0]).toContain("already has ticket T-1");
+  });
+
   it("counts a tap still waiting on the phone (no signal)", () => {
     const m = run([load(1), load(2)], { queued: queuedTaps([{ kind: "stop", status: "waiting", payload: { load: "l2", stop: "pickup", event: "arrive", at: at("10:30") } }]) });
     expect(m.pick?.load.loadNumber).toBe(2);

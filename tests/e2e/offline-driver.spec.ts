@@ -56,6 +56,32 @@ test("without signal, taps and tickets wait on the phone and reach the office on
   expect(Math.abs(new Date(rows.stop.arrived_at as string).getTime() - tappedAt)).toBeLessThan(60_000);
 });
 
+// Driver walkthrough 2026-11-29: "Enter delivery ticket" without signal opened the list of loads, so the driver had to
+// find the load again; the page also showed Taviron's colour inside a company's workspace.
+test("without signal, Enter delivery ticket opens that load's ticket form on the offline page, in the company's name", async ({ page, context }) => {
+  const f = await driverFixture();
+  await signIn(page, "driver");
+  await expect(page.getByRole("heading", { name: "My Day" })).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("taviron-offline-day")), { timeout: 20_000 }).toContain(f.myTruck);
+  const brand = await page.evaluate(() => (JSON.parse(localStorage.getItem("taviron-offline-day") ?? "{}") as { brand?: { name: string } }).brand);
+  const href = await page.getByRole("listitem", { name: `Load 2, ${f.orderNumber}` }).getByRole("link", { name: "Enter delivery ticket" }).getAttribute("href");
+  expect(href).toBe(`/driver/assignments/${f.late}/ticket`);
+
+  await context.setOffline(true);
+  await page.goto(href!).catch(() => undefined);
+  await expect(page.getByRole("heading", { name: "No connection" })).toBeVisible();
+  const form = page.getByRole("region", { name: "Delivery ticket" });
+  await expect(form.getByRole("heading", { name: "Delivery ticket" })).toBeVisible();
+  await expect(form).toContainText(`${f.orderNumber} · load 2`);
+  if (brand?.name) await expect(page.getByTestId("offline-company")).toHaveText(brand.name);
+
+  // The list of the day: the inspection is folded, so the loads are in view.
+  await page.goto("/driver").catch(() => undefined);
+  await expect(page.getByRole("region", { name: "Saved loads" })).toBeVisible();
+  await expect(page.getByRole("form", { name: "Vehicle inspection" })).toBeHidden();
+  await context.setOffline(false);
+});
+
 test("sign-out removes the saved day and anything waiting", async ({ page }) => {
   await driverFixture();
   await signIn(page, "driver");

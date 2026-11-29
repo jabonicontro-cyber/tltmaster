@@ -21,7 +21,9 @@ import { toJpeg } from "@/lib/files/to-jpeg";
 import { takePhoto, useNativeApp } from "@/lib/native";
 import { announceOutbox, enqueue, enqueueWithPhotos, outboxTime, readDay, readPhoto, removeItem, type DaySnapshot, type OutboxItem, type SnapshotLoad } from "@/lib/offline/store";
 import { formatTime } from "@/lib/orders/schedule";
+import { formatUnitQuantity } from "@/lib/units";
 import { Choice } from "./choice";
+import { showAbove } from "./field-report-form";
 import { currentPosition } from "./driver-ticket-form";
 
 // SCAN1 "Scan ticket" (owner 2026-11-28, docs/COMPANION_APP.md §4): one tap on My Day opens the camera; the photo is
@@ -87,14 +89,15 @@ type Reading = { ai: "read"; reading: TicketReading } | { ai: "off" } | { ai: "f
  * One reading per photo: a second render of the same sheet (React's development double run, a quick reopen) reuses the
  * answer instead of spending a second AI call.
  */
-const readings = new Map<string, Promise<Reading>>();
-function readOnce(key: string, blob: Blob): Promise<Reading> {
+const readings = new Map<string, { ready: Promise<boolean>; reading: Promise<Reading> }>();
+function readOnce(key: string, blob: Blob): { ready: Promise<boolean>; reading: Promise<Reading> } {
   let p = readings.get(key);
   if (!p) {
-    p = aiReady().then((ok) => (ok ? readPhotoWithAi(blob) : { ai: "off" as const }));
+    const ready = aiReady();
+    p = { ready, reading: ready.then((ok) => (ok ? readPhotoWithAi(blob) : { ai: "off" as const })) };
     readings.set(key, p);
     // Kept briefly; a later "Check it now" of the same photo reads it again.
-    void p.finally(() => setTimeout(() => readings.delete(key), 30_000));
+    void p.reading.finally(() => setTimeout(() => readings.delete(key), 30_000));
   }
   return p;
 }
@@ -215,6 +218,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
   const [day, setDay] = useState<DaySnapshot | null | undefined>(undefined);
   const [ai, setAi] = useState<AiState>(offlineNow() ? "offline" : "reading");
   const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiReading, setAiReading] = useState(false);
   const [reading, setReading] = useState<TicketReading | null>(null);
   const [pickedLoad, setPickedLoad] = useState<string | null>(shot.preferred ?? null);
   const [picking, setPicking] = useState(false);
@@ -230,13 +234,17 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
   const [errors, setErrors] = useState<TicketErrors>({});
   const [send, setSend] = useState<Send>({ kind: "idle" });
   const queued = queuedTaps(useOutbox(userId));
+  const qtyBlock = useRef<HTMLDivElement>(null);
 
   // The day (fresh from Taviron when there is signal, else the one saved on the phone) and the AI reading, together.
   useEffect(() => {
     let live = true;
     const offline = offlineNow();
     const dayP = (offline ? Promise.resolve(null) : loadOfflineDay().catch(() => null)).then((d) => d ?? readDay(Date.now(), userId));
-    const readP: Promise<Reading> = offline ? Promise.resolve({ ai: "offline" }) : readOnce(shot.key, shot.blob);
+    const once = offline ? null : readOnce(shot.key, shot.blob);
+    const readP: Promise<Reading> = once ? once.reading : Promise.resolve({ ai: "offline" });
+    // "Reading the ticket…" only once Taviron says it reads tickets; with AI off it never claims to (walkthrough 2026-11-29).
+    void once?.ready.then((ok) => { if (live && ok) setAiReading(true); });
     void Promise.all([dayP, readP]).then(([d, r]) => {
       if (!live) return;
       setDay(d);
@@ -348,6 +356,9 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
 
   const sending = send.kind === "sending";
   const ready = day !== undefined && ai !== "reading";
+  // The button says what is saved, unit in words: "Confirm 11.8 tons".
+  const amount = effectiveUnit && /^\d+(\.\d+)?$/.test(quantity.trim()) ? formatUnitQuantity(quantity.trim(), units.find((u) => u.code === effectiveUnit)?.label ?? effectiveUnit) : "";
+  const confirmLabel = amount ? `Confirm ${amount}` : "Confirm";
   const summary = load ? scanSummary({ loadNumber: load.loadNumber, customer: load.customer, quantity, unitLabel: effectiveUnit ? unitLabel(effectiveUnit) : null, ticketNumber: reference }) : null;
 
   return (
@@ -368,7 +379,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
           <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {!ready ? (
               <p role="status" className="flex items-center gap-2 rounded-xl bg-card px-4 py-4 font-semibold text-ink ring-1 ring-line">
-                <Loader2 className="size-5 animate-spin" aria-hidden /> {ai === "reading" ? "Reading the ticket…" : "Finding your load…"}
+                <Loader2 className="size-5 animate-spin" aria-hidden /> {ai === "reading" && aiReading ? "Reading the ticket…" : "Finding your load…"}
               </p>
             ) : !match?.pick || !load ? (
               <div role="alert" className="space-y-3 rounded-xl bg-card px-4 py-4 ring-1 ring-line">
@@ -406,7 +417,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
 
                 {/* What the AI did, in plain words; the fields it filled carry "Read by AI". */}
                 {ai === "read" && <p className="flex gap-2 rounded-xl bg-card px-4 py-3 text-sm text-ink ring-1 ring-line" data-testid="scan-ai"><Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden />Numbers marked &quot;Read by AI&quot; were read from the photo. Check each one against the paper ticket before you confirm.</p>}
-                {ai === "off" && <p className="rounded-xl bg-card px-4 py-3 text-sm text-ink ring-1 ring-line" data-testid="scan-ai">Type the numbers from the paper ticket. The photo goes to the office with the ticket.</p>}
+                {ai === "off" && <p className="rounded-xl bg-card px-4 py-3 text-sm text-ink ring-1 ring-line" data-testid="scan-ai">Taviron doesn&apos;t read the numbers yet: type them from the paper.</p>}
                 {ai === "failed" && <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200" data-testid="scan-ai">{aiMessage}</p>}
                 {ai === "offline" && <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200" data-testid="scan-ai">No signal. Type the numbers now and confirm (it sends when you have signal), or tap Check it later to keep the photo on this phone.</p>}
                 {reading?.date && reading.date !== effectiveDate && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">The photo shows the date {formatDate(reading.date)}. Check the date below.</p>}
@@ -424,22 +435,25 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
                   {errors.line && <p id="s-line-error" className="mt-1 font-semibold text-critical">{errors.line}</p>}
                 </fieldset>
 
-                <div>
-                  <label htmlFor="s-qty" className="mb-2 flex items-center text-base font-bold">Quantity on the ticket {tag("quantity")}</label>
-                  <input id="s-qty" inputMode="decimal" autoComplete="off" value={quantity} onChange={(e) => { setQuantity(e.target.value); setErrors((x) => ({ ...x, quantity: undefined })); if (send.kind === "check") setSend({ kind: "idle" }); }} className={cn(field, "text-right text-2xl font-bold tabular")} aria-invalid={Boolean(errors.quantity)} />
-                  {errors.quantity && <p className="mt-1 font-semibold text-critical">{errors.quantity}</p>}
+                {/* The quantity and its unit together (driver walkthrough 2026-11-29: the unit sat below, under the Confirm
+                    bar, and tons were saved as the order's cubic yards). The unit the AI read is chosen when Taviron
+                    knows it; otherwise the order unit, with the same hint as the ticket form. */}
+                <div ref={qtyBlock} className="space-y-2">
+                  <label htmlFor="s-qty" className="flex items-center text-base font-bold">Quantity on the ticket {tag("quantity")}</label>
+                  <input id="s-qty" inputMode="decimal" autoComplete="off" value={quantity} onFocus={() => showAbove(qtyBlock.current)} onChange={(e) => { setQuantity(e.target.value); setErrors((x) => ({ ...x, quantity: undefined })); if (send.kind === "check") setSend({ kind: "idle" }); }} className={cn(field, "text-right text-2xl font-bold tabular")} aria-invalid={Boolean(errors.quantity)} />
+                  {errors.quantity && <p className="font-semibold text-critical">{errors.quantity}</p>}
+                  <fieldset aria-describedby={errors.unit ? "s-unit-error" : "s-unit-hint"} data-testid="scan-unit">
+                    <legend className="mb-2 flex items-center text-base font-bold">Unit on the ticket {tag("unit")}</legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      {units.filter((u) => u.code === line?.unit_code || u.code === effectiveUnit || ["ton", "cu_yd", "load"].includes(u.code)).map((u) => (
+                        <Choice key={u.code} name="scan-unit" value={u.code} checked={effectiveUnit === u.code} onChange={(v) => { setUnit(v); setErrors((x) => ({ ...x, unit: undefined })); if (send.kind === "check") setSend({ kind: "idle" }); }} hint={line && u.code === line.unit_code ? "Order unit" : undefined}>{u.label}</Choice>
+                      ))}
+                    </div>
+                    {line && effectiveUnit && effectiveUnit === line.unit_code && unit === null && !readUnit && <p id="s-unit-hint" className="mt-2 text-sm text-muted">Set to the order unit. Tap another if the paper ticket shows a different one.</p>}
+                    {line && effectiveUnit && effectiveUnit !== line.unit_code && <p id="s-unit-hint" className="mt-2 text-sm text-amber-900">Different from the order unit. The office will check it. No conversion is made.</p>}
+                    {errors.unit && <p id="s-unit-error" className="mt-1 font-semibold text-critical">{errors.unit}</p>}
+                  </fieldset>
                 </div>
-
-                <fieldset aria-describedby={errors.unit ? "s-unit-error" : undefined}>
-                  <legend className="mb-2 flex items-center text-base font-bold">Unit {tag("unit")}</legend>
-                  <div className="grid grid-cols-2 gap-2">
-                    {units.filter((u) => u.code === line?.unit_code || u.code === effectiveUnit || ["ton", "cu_yd", "load"].includes(u.code)).map((u) => (
-                      <Choice key={u.code} name="scan-unit" value={u.code} checked={effectiveUnit === u.code} onChange={(v) => { setUnit(v); setErrors((x) => ({ ...x, unit: undefined })); }} hint={line && u.code === line.unit_code ? "Order unit" : undefined}>{u.label}</Choice>
-                    ))}
-                  </div>
-                  {line && effectiveUnit && effectiveUnit !== line.unit_code && <p className="mt-2 text-sm text-amber-900">Different from the order unit. The office will check it. No conversion is made.</p>}
-                  {errors.unit && <p id="s-unit-error" className="mt-1 font-semibold text-critical">{errors.unit}</p>}
-                </fieldset>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -495,7 +509,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
               ) : (
                 <>
                   <button type="button" disabled={sending || send.kind === "check" || (send.kind === "duplicate" && !confirmDuplicate)} onClick={() => void confirm()} className={buttonClasses("primary", "lg", "min-h-14 w-full justify-center text-lg")}>
-                    {sending ? <><Loader2 className="size-5 animate-spin" aria-hidden /> Saving…</> : <>Confirm</>}
+                    {sending ? <><Loader2 className="size-5 animate-spin" aria-hidden /> Saving…</> : <>{confirmLabel}</>}
                   </button>
                   {ai === "offline" && !shot.fromScan && (
                     <button type="button" disabled={sending} onClick={() => void later()} className={buttonClasses("secondary", "md", "min-h-12 w-full justify-center text-base")}>

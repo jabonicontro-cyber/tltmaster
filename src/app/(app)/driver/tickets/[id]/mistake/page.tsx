@@ -7,10 +7,9 @@ import { formatDateTime } from "@/lib/dates";
 import { uuid } from "@/lib/schemas/common";
 import { requirePagePermission } from "@/server/auth";
 import { loadDriverHome } from "@/server/data/driver";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Mistake on my ticket" };
-
-const trim = (q: number | string) => String(Number(q));
 
 /**
  * "Mistake on my ticket" (owner decision 2026-11-17, TM1): one of the driver's own sent tickets (their recent tickets or
@@ -37,7 +36,7 @@ export default async function TicketMistakePage({ params }: { params: Promise<{ 
     <div className="mx-auto max-w-xl">
       <h1 className="text-2xl font-black">Mistake on ticket {t.number}</h1>
       <p className="mb-4 text-muted">
-        {t.order_number} · load {t.load_number}{t.paper_number ? ` · paper ticket ${t.paper_number}` : ""} · {trim(t.quantity)} {t.unit_code}
+        {t.order_number} · load {t.load_number}{t.paper_number ? ` · paper ticket ${t.paper_number}` : ""} · {formatUnitQuantity(t.quantity, t.unit_code)}
         {recent ? ` · ${formatDateTime(recent.delivered_at, h.timezone)}` : ""}
       </p>
       {recent?.mistake_reported ? (

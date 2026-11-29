@@ -43,7 +43,7 @@ export function UserMenu({ name, email, photo = "", fallbackPhoto = "", roleLabe
   return (
     <>
       <M.Root>
-        <M.Trigger className="flex items-center gap-1.5 rounded-full py-1 pr-1 pl-1 text-left text-ink transition-colors hover:bg-card lg:gap-2 lg:pr-2.5">
+        <M.Trigger className="flex min-h-11 min-w-11 items-center gap-1.5 rounded-full p-1.5 text-left text-ink transition-colors hover:bg-card lg:gap-2 lg:pr-2.5">
           {/* Spoken name starts with what is shown (the person's name), not a hidden aria-label (WCAG 2.5.3). */}
           <span className="sr-only">Account menu: {name || email}{demo && !demo.presentation ? " (demo company)" : ""}</span>
           <span className="relative shrink-0">

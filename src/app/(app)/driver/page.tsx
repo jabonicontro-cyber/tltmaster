@@ -10,7 +10,7 @@ import { pushPlatforms } from "@/server/push";
 import { passkeyRefusal, passkeysAvailable } from "@/server/passkeys";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AlertTriangle, ArrowRight, ClipboardCheck, FilePlus2, MapPin, MessagesSquare, Navigation, Package, Phone, ShieldAlert, Truck, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ClipboardCheck, FilePlus2, MapPin, MessagesSquare, Navigation, Package, Phone, ShieldAlert, Truck, Wrench } from "lucide-react";
 import { directionsUrl, telUrl, type LoadPickup } from "@/lib/driver/navigate";
 import { appointmentText, STOP_KIND_LABELS, type DriverStop } from "@/lib/orders/stops";
 import { vocabulary, type Vocabulary } from "@/lib/industry";
@@ -29,7 +29,7 @@ import { shownName } from "@/server/data/profile";
 import { isPlatformAdmin } from "@/server/platform";
 import { addDays, formatDate, formatDateTime } from "@/lib/dates";
 import { DRIVER_TICKET_STATUS, REPORT_KIND_LABELS, REPORT_STATUS_LABELS, qualificationReminders, siteAddress } from "@/lib/driver/rules";
-import { trimNumber } from "@/lib/fleet/labels";
+import { formatUnitQuantity } from "@/lib/units";
 import { dayLine, nextLoad, preTripBanner, preTripProgress, reportEquipmentLabel, restrictedTrucks, todaysTrucks } from "@/lib/driver/my-day";
 import { formatTime } from "@/lib/orders/schedule";
 import { reviewReasonLabel } from "@/lib/tickets/rules";
@@ -178,7 +178,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
             ) : null}
           </div>
         )}
-        {a.load.planned_quantity !== null && <p>Planned: <strong className="tabular">{trimNumber(a.load.planned_quantity)} {(a.load.unit_code ?? "").replace(/_/g, " ")}</strong></p>}
+        {a.load.planned_quantity !== null && <p>Planned: <strong className="tabular">{formatUnitQuantity(a.load.planned_quantity, a.load.unit_code)}</strong></p>}
         {a.order.customer_po && <p className="text-sm text-muted">Customer PO {a.order.customer_po}</p>}
         {(toPickup || toSite || call) && (
           <div className="flex flex-wrap gap-2" aria-label="Directions and calls">
@@ -195,7 +195,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
         )}
         {(a.order.job_instructions || a.site.directions || a.load.notes || a.assignment_note || a.order.contact_name || photos.length > 0) && (
           <details className="rounded-xl bg-surface px-3 py-2 text-sm">
-            <summary className="cursor-pointer py-1 pointer-coarse:py-2.5 font-semibold">Instructions and directions</summary>
+            <summary className="min-h-11 cursor-pointer py-3 font-semibold">Instructions and directions</summary>
             <dl className="mt-1 space-y-1.5">
               {a.order.job_instructions && <div><dt className="font-semibold">Job</dt><dd className="whitespace-pre-line">{a.order.job_instructions}</dd></div>}
               {a.site.directions && (
@@ -244,7 +244,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
                 <ClipboardCheck className="size-4 text-green-700" aria-hidden />
                 <span className="font-semibold tabular">{t.number}</span>
                 {t.paper_number && <span className="text-muted tabular" data-testid="paper-number">paper {t.paper_number}</span>}
-                <span className="tabular">{trimNumber(t.quantity)} {t.unit_code}</span>
+                <span className="tabular" data-testid="ticket-quantity">{formatUnitQuantity(t.quantity, t.unit_code)}</span>
                 <TicketStatusBadge status={t.status} />
                 {t.status !== "voided" && t.status !== "superseded" && <TellOffice ticketId={t.id} ticket={t.number} />}
               </li>
@@ -355,6 +355,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
     nowTime,
     delivered: (a: DriverAssignment) => stopRows(a.load.id).some((t) => t.kind === "site" && Boolean(t.departedAt)),
     started: (a: DriverAssignment) => stopRows(a.load.id).some((t) => Boolean(t.arrivedAt)),
+    leftPickup: (a: DriverAssignment) => stopRows(a.load.id).some((t) => t.kind === "pickup" && Boolean(t.departedAt)),
   };
   const next = nextLoad(h.assignments, h.today, progress);
   const preTrip = preTripProgress(inspRows, neededUnits);
@@ -377,7 +378,11 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const isRestricted = (a: DriverAssignment) => !!a.truck && restricted.has(a.truck);
   // The load a ticket or report belongs to (by order and load number), for its "Tell the office" link and truck label.
   const loadOf = (order: string, load: string | number) => h.assignments.find((a) => a.order.number === order && String(a.load.number) === String(load)) ?? null;
-  const nextLine = dayLine(h.assignments, h.today, progress, (a) => ({ pickup: routes[a.load.id]?.find((r) => r.kind === "pickup")?.name ?? pickups[a.load.id]?.name, site: siteLabel(a) }))?.text ?? null;
+  // The step follows the driver's taps (pick up, deliver, enter the ticket); never "done" while loads have no ticket.
+  const day = dayLine(h.assignments, h.today, progress, (a) => ({ pickup: routes[a.load.id]?.find((r) => r.kind === "pickup")?.name ?? pickups[a.load.id]?.name, site: siteLabel(a) }), words.one);
+  const nextLine = day?.text ?? null;
+  // Where the line leads: the ticket form once the site is left; today's loads while loads still lack a ticket.
+  const nextHref = day?.load && day.step === "ticket" && day.load.can_submit_ticket ? `/driver/assignments/${day.load.assignment_id}/ticket` : day && !day.load && day.withoutTicket > 0 ? "#today-loads" : null;
   const shiftToday = shiftLine(shifts?.find((d) => d.date === h.today));
   const shiftTomorrow = shiftLine(shifts?.find((d) => d.date === addDays(h.today, 1)));
   // When this answer was read from Taviron: the phone says so once it may be out of date (docs/COMPANION_APP.md §4).
@@ -406,7 +411,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
         <Link href="/time-off" className="mt-1 hidden text-sm font-semibold underline md:inline-block">Request time off</Link>
         {nextLine && (
           <p className={cn("mt-2 text-base font-semibold", next && isRestricted(next) ? "text-critical" : "text-ink")} data-testid="next-load">
-            {nextLine}{next && isRestricted(next) ? " (out of service)" : ""}
+            {nextHref ? <Link href={nextHref} className="underline decoration-line underline-offset-4 hover:decoration-current" data-testid="next-load-link">{nextLine}</Link> : nextLine}{next && isRestricted(next) ? " (out of service)" : ""}
           </p>
         )}
         {/* Safety stays one tap away, as a clear button (owner 2026-11-28), never folded away. */}
@@ -455,7 +460,16 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
         // Keyed by what is due: once the pre-trip is saved the panel starts closed again for the post-trip.
         <details id="pre-trip" key={preTripDue ? "pre-trip" : "post-trip"} className={cn("rounded-2xl border bg-card", preTripDue ? "border-amber-300 ring-1 ring-amber-200" : "border-line")}>
           <summary className="flex min-h-14 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-base font-semibold text-ink">
-            <span data-testid="inspection-banner">{preTripText ?? "Post-trip inspection"}</span>
+            <span className="min-w-0">
+              {/* Once every pre-trip needed today is saved, the panel folds and says so (driver walkthrough 2026-11-29). */}
+              {!preTripDue && preTrip.done.length > 0 && (
+                <span className="mb-0.5 flex items-center gap-1.5 text-sm font-semibold text-green-800" data-testid="pre-trip-done">
+                  <CheckCircle2 className="size-4 shrink-0" aria-hidden /> Pre-trip done: {preTrip.done.map((u) => `Truck ${u}`).join(", ")}
+                </span>
+              )}
+              <span className="block" data-testid="inspection-banner">{preTripText ?? "Post-trip inspection"}</span>
+              {!preTripDue && <span className="block text-sm font-normal text-muted">At the end of your shift</span>}
+            </span>
             <span className="text-sm font-medium text-brand-fg">Open</span>
           </summary>
           <div className="border-t border-line px-4 pt-3 pb-4">
@@ -474,7 +488,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       </section>
       {/* First steps for a new driver, after today's loads (owner 2026-11-28: on a phone the loads come first); ticks
           itself from their own inspections and tickets. */}
-      <GettingStarted access={access} place="my-day" facts={{ myTicket: h.assignments.some((x) => x.tickets.length > 0), todayLoadAnchor: today.length ? "today-loads" : null }} />
+      <GettingStarted access={access} place="my-day" facts={{ myTicket: h.assignments.some((x) => x.tickets.length > 0), todayLoadAnchor: today.length ? "today-loads" : null, myLoadWorkedToday: today.some((a) => a.tickets.length > 0 || progress.started(a)) }} />
       <DispatchUpdates items={updates} timeZone={h.timezone} />
 
       {/* Hired trucks (B83): loads offered to this hauler's driver. Answering never assigns by itself: dispatch confirms. */}
@@ -486,7 +500,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
               <li key={o.id} className="rounded-2xl border border-line bg-card p-4" aria-label={`Offer ${o.order_number} load ${o.load_number}`}>
                 <p className="font-semibold text-ink">{formatDate(o.load_date)} · {formatTime(o.start_time)}–{formatTime(o.end_time)}</p>
                 <p className="text-sm text-ink">{o.order_number} load {o.load_number}{o.site ? ` · ${o.site}` : ""}</p>
-                <p className="text-sm text-muted">Truck {o.truck}{o.planned_quantity ? ` · ${trimNumber(o.planned_quantity)} ${o.unit_code ?? ""}` : ""} · {formatCents(o.rate_cents)} {RATE_UNIT_LABELS[o.rate_unit]}</p>
+                <p className="text-sm text-muted">Truck {o.truck}{o.planned_quantity ? ` · ${formatUnitQuantity(o.planned_quantity, o.unit_code)}` : ""} · {formatCents(o.rate_cents)} {RATE_UNIT_LABELS[o.rate_unit]}</p>
                 {o.note && <p className="mt-1 text-sm text-ink">“{o.note}”</p>}
                 {o.status === "offered" ? (
                   <form action={answerMyOffer} className="mt-3 flex flex-wrap gap-2">
@@ -553,7 +567,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
 
 
       {/* Yard fuel tanks (FUEL3): "Filled from yard tank", only when the company has a tank. */}
-      <YardFuelCard day={h.today} userId={access.userId} timeZone={h.timezone} trucks={fuelTrucks} preferredUnit={neededUnits[0] ?? null} />
+      <YardFuelCard day={h.today} userId={access.userId} timeZone={h.timezone} trucks={fuelTrucks} preferredUnit={next?.truck ?? neededUnits[0] ?? null} />
 
       {fuelTrucks.length > 0 && (
         <Card>
@@ -609,7 +623,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
                   <span className="font-semibold tabular">{t.number}</span>
                   {t.paper_number && <span className="text-sm text-muted tabular">paper {t.paper_number}</span>}
                   <TicketStatusBadge status={t.status} />
-                  <span className="ml-auto font-semibold tabular">{trimNumber(t.quantity)} {t.unit_code}</span>
+                  <span className="ml-auto font-semibold tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</span>
                 </div>
                 <p className="text-sm text-muted">{t.order_number} · load {t.load_number} · {formatDateTime(t.delivered_at, h.timezone)}</p>
                 {/* The badge already says Accepted or Voided; the line explains only the in-between states. */}

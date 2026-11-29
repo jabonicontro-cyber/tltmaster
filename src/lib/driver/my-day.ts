@@ -19,7 +19,12 @@ export interface LoadProgress<T> {
   nowTime?: string;
   delivered?: (a: T) => boolean;
   started?: (a: T) => boolean;
+  /** Left the pickup (on the way to the job site). */
+  leftPickup?: (a: T) => boolean;
 }
+
+/** Where a load stands, for the "Next" line: still to pick up, on the way to the site, or the ticket to enter. */
+export type NextStep = "pickup" | "deliver" | "ticket";
 
 /** A load whose planned window has ended by `nowTime` (an overnight window, ending after midnight, never has today). */
 function windowOver(a: LoadRef, nowTime: string | undefined): boolean {
@@ -30,14 +35,22 @@ function windowOver(a: LoadRef, nowTime: string | undefined): boolean {
 }
 
 /**
- * The next load today that is not done: no ticket yet, not delivered, and either its planned window has not ended or
- * the driver is still on it (arrived but not left the site). The evening no longer shows the morning's load as "Next"
- * (owner 2026-11-28). Null when every load of today is done (or there are none).
+ * The next load today that is not done: no ticket yet, and either the driver is on it (arrived somewhere, or left the
+ * job site with the ticket still to enter) or its planned window has not ended. The evening no longer shows the
+ * morning's load as "Next" (owner 2026-11-28), and a delivered load stays next until its ticket is in (driver
+ * walkthrough 2026-11-29). Null when nothing is left to do today (or there are no loads).
  */
 export function nextLoad<T extends LoadRef>(assignments: T[], today: string, progress: LoadProgress<T> = {}): T | null {
   return todayInOrder(assignments, today).find((a) =>
-    a.tickets.length === 0 && !progress.delivered?.(a) && (!windowOver(a, progress.nowTime) || Boolean(progress.started?.(a))),
+    a.tickets.length === 0 && (Boolean(progress.delivered?.(a)) || Boolean(progress.started?.(a)) || !windowOver(a, progress.nowTime)),
   ) ?? null;
+}
+
+/** The step a load is at, from the driver's own Arrived / Left taps: the ticket after the site, the site after the pickup. */
+export function nextStep<T extends LoadRef>(a: T, progress: LoadProgress<T> = {}): NextStep {
+  if (progress.delivered?.(a)) return "ticket";
+  if (progress.leftPickup?.(a)) return "deliver";
+  return "pickup";
 }
 
 /** The first load tomorrow, or null. */
@@ -46,28 +59,52 @@ export function tomorrowFirstLoad<T extends LoadRef>(assignments: T[], today: st
 }
 
 /**
- * One plain line for the top of My Day: "Next: 7:30 AM · Pick up at River Gravel Pit · Truck 103". The pickup is
- * named when known, otherwise where the load goes; the truck only when one is assigned. `label` "Tomorrow" for
- * tomorrow's first load.
+ * One plain line for the top of My Day: "Next: 7:30 AM · Pick up at River Gravel Pit · Truck 103". The step follows
+ * the driver's progress: "Pick up at …", then "Deliver to {site}" once the pickup is left, then "Enter the ticket" once
+ * the site is left. Without a known pickup the first step is where the load goes; the truck only when one is assigned.
+ * `label` "Tomorrow" for tomorrow's first load; `ticketWord` is the company's word ("ticket" or "BOL").
  */
-export function nextLoadLine(a: LoadRef, place: { pickup?: string | null; site?: string | null }, label = "Next"): string {
+export function nextLoadLine(a: LoadRef, place: { pickup?: string | null; site?: string | null }, label = "Next", step: NextStep = "pickup", ticketWord = "ticket"): string {
   const parts = [formatTime(a.load.start_time)];
-  if (place.pickup) parts.push(`Pick up at ${place.pickup}`);
+  if (step === "ticket") parts.push(`Enter the ${ticketWord}`);
+  else if (step === "pickup" && place.pickup) parts.push(`Pick up at ${place.pickup}`);
   else if (place.site) parts.push(`Deliver to ${place.site}`);
   if (a.truck) parts.push(`Truck ${a.truck}`);
   return `${label}: ${parts.filter(Boolean).join(" · ")}`;
 }
 
+/** The top line of My Day. */
+export interface DayLine<T> {
+  text: string;
+  /** The load the line is about (the next one), or null when nothing is left to do today. */
+  load: T | null;
+  step: NextStep | null;
+  /** Nothing is left today and every load of today has its ticket. */
+  allDone: boolean;
+  /** Loads of today still without a ticket once nothing is left to do (never started, window over). */
+  withoutTicket: number;
+}
+
 /**
- * The top line of My Day: the next load that is not done; when every load of today is done, "All loads done for today",
- * with tomorrow's first load after it when there is one. Null without loads today (the figures below say so).
+ * The top line of My Day: the next load that is not done, at its step. When nothing is left to do: "All loads done for
+ * today" only when every load has its ticket; otherwise "No more loads planned today · 2 loads without a ticket" (never
+ * "done" while loads were never started and have no ticket: driver walkthrough 2026-11-29). Tomorrow's first load
+ * follows when there is one. Null without loads today (the figures below say so).
  */
-export function dayLine<T extends LoadRef>(assignments: T[], today: string, progress: LoadProgress<T>, place: (a: T) => { pickup?: string | null; site?: string | null }): { text: string; load: T | null; allDone: boolean } | null {
+export function dayLine<T extends LoadRef>(assignments: T[], today: string, progress: LoadProgress<T>, place: (a: T) => { pickup?: string | null; site?: string | null }, ticketWord = "ticket"): DayLine<T> | null {
   const next = nextLoad(assignments, today, progress);
-  if (next) return { text: nextLoadLine(next, place(next)), load: next, allDone: false };
-  if (todayInOrder(assignments, today).length === 0) return null;
+  if (next) {
+    const step = nextStep(next, progress);
+    return { text: nextLoadLine(next, place(next), "Next", step, ticketWord), load: next, step, allDone: false, withoutTicket: 0 };
+  }
+  const todays = todayInOrder(assignments, today);
+  if (todays.length === 0) return null;
+  const withoutTicket = todays.filter((a) => a.tickets.length === 0).length;
+  const head = withoutTicket
+    ? `No more loads planned today · ${withoutTicket} ${withoutTicket === 1 ? "load" : "loads"} without a ${ticketWord}`
+    : "All loads done for today";
   const tomorrow = tomorrowFirstLoad(assignments, today);
-  return { text: tomorrow ? `All loads done for today · ${nextLoadLine(tomorrow, place(tomorrow), "Tomorrow")}` : "All loads done for today", load: null, allDone: true };
+  return { text: tomorrow ? `${head} · ${nextLoadLine(tomorrow, place(tomorrow), "Tomorrow")}` : head, load: null, step: null, allDone: withoutTicket === 0, withoutTicket };
 }
 
 /** Unique trucks of today's loads, in the order the loads start (the trucks the driver needs today). */

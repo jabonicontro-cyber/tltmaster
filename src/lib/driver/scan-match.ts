@@ -11,7 +11,7 @@ import type { SnapshotLoad } from "@/lib/offline/store";
 //   1. A known number for the load equals the ticket number: a pit or pad number recorded for the load before the
 //      ticket (`refs`: stop references today; TKP1 pad numbers plug in here), or the paper number of a ticket the
 //      driver already sent for it (then the driver is warned it may be a second copy).
-//   2. Where the driver is: the load in progress (Arrived tapped, the last stop not left yet), then the load just left
+//   2. Where the driver is (a load that has its ticket counts as finished, whatever its taps say): the load in progress (Arrived tapped, the last stop not left yet), then the load just left
 //      today that has no ticket yet, then (no taps at all) the load planned closest to now, then loads that already
 //      have their ticket.
 //   3. Tie-breaks inside the same step: the truck printed on the ticket, then the material, then time (the latest tap,
@@ -163,6 +163,12 @@ export function matchScan(input: {
       why.push(`You already sent a ticket with number ${facts.ticketNumber} for this load (${sentWithNumber.number}).`);
       warnings.push(`This may be a second copy of ticket ${sentWithNumber.number}. Confirm only if it is a separate delivery.`);
       timeKey = 0;
+    } else if (hasTicket) {
+      // A load with its ticket is finished, even when its last stop was never tapped Left (driver walkthrough
+      // 2026-11-29: the scan picked such a load as "you are on this load").
+      step = "has_ticket";
+      why.push(`This load already has ticket ${tickets.map((t) => t.number).join(", ")}.`);
+      timeKey = lastTap ? -lastTap : Infinity;
     } else if (started && !left) {
       step = "in_progress";
       const firstArrived = stops.find((s) => s.arrivedAt);
@@ -173,11 +179,11 @@ export function matchScan(input: {
           ? `You are on this load: you arrived at ${stopName(firstArrived)} at ${clock(firstArrived.arrivedAt!, input.timeZone)} and have not finished it.`
           : "You are on this load: it is started and not finished.");
       timeKey = -lastTap; // the most recent tap first
-    } else if (started && left && !hasTicket) {
+    } else if (started && left) {
       step = "just_left";
       why.push(`You left ${stopName(last)} at ${clock(last.departedAt!, input.timeZone)} and this load has no ticket yet.`);
       timeKey = -lastTap;
-    } else if (!started && !hasTicket && !anyTap) {
+    } else if (!started && !anyTap) {
       step = "planned";
       const s = minutes(load.start);
       const e = minutes(load.end);
@@ -186,16 +192,12 @@ export function matchScan(input: {
         ? `Planned for ${formatTime(load.start)} to ${formatTime(load.end)} today, which is now. No Arrived or Left taps today yet.`
         : `Planned for ${formatTime(load.start)} to ${formatTime(load.end)} today, the closest to now. No Arrived or Left taps today yet.`);
       timeKey = inWindow ? 0 : Math.min(Math.abs(now - s), Number.isFinite(e) ? Math.abs(now - e) : Infinity);
-    } else if (!started && !hasTicket) {
+    } else {
       // Taps on other loads but not on this one: after the loads the driver is on or just left.
       step = "planned";
       why.push(`Planned for ${formatTime(load.start)} to ${formatTime(load.end)} today and has no ticket yet.`);
       const s = minutes(load.start);
       timeKey = Number.isFinite(s) ? Math.abs(now - s) : Infinity;
-    } else {
-      step = "has_ticket";
-      why.push(`This load already has ticket ${tickets.map((t) => t.number).join(", ")}.`);
-      timeKey = lastTap ? -lastTap : Infinity;
     }
     if (hasTicket && step !== "duplicate") warnings.push(`This load already has ticket ${tickets.map((t) => t.number).join(", ")}. Confirm only if this is a separate delivery.`);
 

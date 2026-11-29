@@ -8,6 +8,16 @@ export function safeNextPath(next: string | null | undefined, fallback = "/comma
   return next;
 }
 
+/**
+ * The path, query and fragment of a same-site address, percent-encoded so it is a valid header value. Normalising can
+ * turn "/..//host" into "//host" (another site): that falls back to the start page.
+ */
+export function relativeLocation(target: string, fallback = "/dashboard"): string {
+  const u = new URL(target, "http://same-site.invalid");
+  const path = `${u.pathname}${u.search}${u.hash}`;
+  return u.origin === "http://same-site.invalid" && path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : fallback;
+}
+
 const RETURN_TARGETS: Array<{ prefix: string; label: string }> = [
   { prefix: "/command-center", label: "Back to the Command Center" },
   { prefix: "/tickets", label: "Back to the ticket queue" },
