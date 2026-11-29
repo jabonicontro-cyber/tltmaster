@@ -173,9 +173,10 @@ describe("Costs and profit permission in the app", () => {
 describe("data download", () => {
   it("writes the cost sheets only when the database counted them (Costs and profit)", () => {
     const costSheets = EXPORT_SHEETS.filter((s) => s.costs).map((s) => s.table);
-    expect(costSheets).toEqual(["material_costs", "markup_entries", "fuel_price_entries", "truck_mpg_entries"]);
+    expect(costSheets).toEqual(["material_costs", "markup_entries", "fuel_price_entries", "truck_mpg_entries", "yard_fuel_delivery_prices"]);
     expect(sheetsFor({ customers: 1 }).some((s) => s.costs)).toBe(false);
     expect(sheetsFor({ customers: 1, material_costs: 3, markup_entries: 1, fuel_price_entries: 0, truck_mpg_entries: 0 }).filter((s) => s.costs)).toHaveLength(4);
+    expect(sheetsFor({ customers: 1, yard_fuel_delivery_prices: 2 }).filter((s) => s.costs).map((s) => s.table)).toEqual(["yard_fuel_delivery_prices"]);
     expect(readme("Demo", "2026-11-28", { customers: 1 })).toMatch(/material-costs\.csv\s+Material costs \(history\) \(not included: only with Costs and profit\)/);
   });
 });

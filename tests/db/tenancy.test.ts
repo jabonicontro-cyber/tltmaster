@@ -58,6 +58,10 @@ const TENANT_TABLES = [
   "ticket_pad_counters", "ticket_pad_ranges",
   // Closed days (CD1, 20261120026200): read by members (keeps with dispatch.view or orders.view); written by functions only.
   "closed_days", "closed_day_keeps",
+  // Yard fuel tanks (FUEL3, 20261120026500): gallons for fleet.view (drivers: active tanks, their own fills); the
+  // delivery prices, fill charges and tank-check decisions for costs.view only. Written by functions only.
+  "yard_fuel_tanks", "yard_fuel_deliveries", "yard_fuel_delivery_prices", "yard_fuel_fills", "yard_fuel_fill_costs",
+  "yard_fuel_readings", "yard_fuel_settings", "yard_fuel_check_reviews",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
 ];
@@ -571,6 +575,20 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.closed_days_add", "public.closed_day_remove", "public.closed_day_affected", "public.closed_day_suggestions",
   "public.keep_closed_day", "public.repeat_order_closed_day", "public.demo_closed_day_sample",
   "private.closed_day_load_check", "private.closed_day_order_check", "private.closed_day_assignment_check", "private.closed_day_booking_check",
+  // Yard fuel tanks (FUEL3, 20261120026500; tests/db/yard-fuel.test.ts): every public function takes the company from
+  // private.require_company() (require_costs_manage / require_costs_view for deliveries, prices, the threshold, Fuel to
+  // check and decisions; never during a support visit for changes). Tanks, fills (office), corrections and voids need
+  // fleet.edit; a driver's fill goes through private.fuel_writer (their own truck or a truck on their load that day) and
+  // a replay with the same submission key returns the same fill; every tank, truck, driver, delivery, fill and reading
+  // is looked up in the caller's company. yard_fuel_status: fleet.view or costs.view, the average cost only with
+  // costs.view. The private helpers take a company id but are not granted and are called only with that company.
+  // demo_yard_fuel_samples: the demo owner only (demo_owner_company).
+  "private.yard_fuel_moment", "private.yard_tank_recost", "private.yard_fuel_check_rows", "private.yard_fuel_open_checks",
+  "public.yard_fuel_tank_save", "public.yard_fuel_delivery_record", "public.yard_fuel_delivery_void", "public.yard_fuel_fill_record",
+  "public.yard_fuel_fill_correct", "public.yard_fuel_fill_void", "public.yard_fuel_fill_photo_begin", "public.yard_fuel_fill_photo_path",
+  "public.yard_fuel_delivery_photo_begin", "public.yard_fuel_delivery_photo_path", "public.yard_fuel_reading_record",
+  "public.yard_fuel_reading_void", "public.yard_fuel_set_gap_threshold", "public.yard_fuel_review", "public.yard_fuel_status",
+  "public.yard_fuel_to_check", "public.demo_yard_fuel_samples",
 ];
 
 /**

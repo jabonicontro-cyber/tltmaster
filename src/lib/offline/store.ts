@@ -12,8 +12,11 @@ import type { Stop } from "@/lib/dispatch/wait-times";
 //
 // Browser storage can be missing or refuse writes (private mode, full disk); every call is wrapped and reports it.
 
-/** mistake: "Mistake on my ticket" (TM1), sent like a problem report, with its one optional photo after it. */
-export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake";
+/**
+ * mistake: "Mistake on my ticket" (TM1), sent like a problem report, with its one optional photo after it.
+ * yard_fill: "Filled from yard tank" (FUEL3), sent with its submission key, its optional meter photo after it.
+ */
+export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake" | "yard_fill";
 
 export interface OutboxItem {
   /** Also the idempotency key sent with the item. */

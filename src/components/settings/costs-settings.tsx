@@ -14,6 +14,7 @@ import { useFormAction } from "@/components/ui/use-form-action";
 import { calcPriceCents, fuelPriceLabel, percentLabel } from "@/lib/costs/calc";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { bpToInput, formatCents } from "@/lib/money";
+import { fuelPriceSourceText, mpgSourceText } from "@/lib/fuel/yard";
 import { removeMaterialCost, saveFuelPrice, saveMarkup, saveMaterialCost, saveTruckMpg } from "@/app/(app)/settings/cost-actions";
 
 // Settings → Material costs, Markups and Fuel cost (FIN1, owner decisions 2026-11-28). Plain words, the next step shown
@@ -343,15 +344,15 @@ export function MarkupsPanel({ companyDefault, materials, customers, current, hi
 // ---------------------------------------------------------------------------------------------------------------------
 
 export interface FuelView {
-  price: { mills: number | null; source: "entered" | "receipts" | "unknown"; receipts: number; gallons: number | null; from: string | null };
-  trucks: Array<{ id: string; unit: string; mpg: number | null; source: "typed" | "receipts" | "unknown"; miles: number | null; gallons: number | null; reason: string | null; typed: number | null }>;
+  price: { mills: number | null; source: "entered" | "receipts" | "yard" | "receipts_yard" | "unknown"; receipts: number; gallons: number | null; from: string | null };
+  trucks: Array<{ id: string; unit: string; mpg: number | null; source: "typed" | "receipts" | "yard" | "receipts_yard" | "unknown"; miles: number | null; gallons: number | null; reason: string | null; typed: number | null }>;
   history: Array<{ id: string; mills: number | null; from: string; note: string; enteredBy: string; enteredAt: string }>;
 }
 
 const MPG_REASONS: Record<string, string> = {
-  too_few_readings: "needs two fuel receipts with odometer readings in the last 90 days",
-  odometer_backwards: "the receipts' odometer readings go backwards",
-  no_miles: "the receipts' odometer readings show no miles",
+  too_few_readings: "needs two fuel receipts or yard fills with odometer readings in the last 90 days",
+  odometer_backwards: "the odometer readings go backwards",
+  no_miles: "the odometer readings show no miles",
 };
 
 function TruckMpgForm({ truck, canEdit }: { truck: FuelView["trucks"][number]; canEdit: boolean }) {
@@ -397,14 +398,15 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
         <h3 className="mb-1 text-sm font-semibold text-ink">Price per gallon today</h3>
         <p className="text-[1.875rem] leading-tight font-semibold tracking-[-0.03em] tabular" data-testid="fuel-price">{fuelPriceLabel(p.mills)}</p>
         <p className="mt-1 text-sm text-muted" data-testid="fuel-price-source">
-          {p.source === "entered" && `Entered price, from ${formatDate(p.from)}. Clear it below to use your receipts again.`}
+          {p.source === "entered" && `Entered price, from ${formatDate(p.from)}. Clear it below to use your receipts and yard-tank fills again.`}
           {p.source === "receipts" && `Average of your own ${p.receipts} fuel receipt${p.receipts === 1 ? "" : "s"} over the last 14 days (by gallons).`}
-          {p.source === "unknown" && "Not known: no fuel receipts with dollars in the last 14 days. Enter a price below, or record fuel receipts in Fleet → Fuel."}
+          {(p.source === "yard" || p.source === "receipts_yard") && `${fuelPriceSourceText(p.source, p.receipts)}.`}
+          {p.source === "unknown" && "Not known: no fuel receipts or yard-tank fills with a known cost in the last 14 days. Enter a price below, or record fuel receipts in Fleet → Fuel and yard tank deliveries in Fleet → Yard fuel."}
         </p>
         {canEdit && (
           <form onSubmit={onSubmit} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4" noValidate data-guard-unsaved aria-label="Enter a fuel price">
             <div className="sm:col-span-4"><FormError message={formError} /></div>
-            <Field label="Price per gallon ($)" htmlFor="fuel-price-input" error={fieldError("price")} hint="Leave empty to use your receipts' average.">
+            <Field label="Price per gallon ($)" htmlFor="fuel-price-input" error={fieldError("price")} hint="Leave empty to use the average of your receipts and yard-tank fills.">
               <Input id="fuel-price-input" name="price" inputMode="decimal" placeholder="3.459" />
             </Field>
             <Field label="From" htmlFor="fuel-from" error={fieldError("effective_from")}>
@@ -420,7 +422,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
           <ul className="mt-4 space-y-1 text-sm" aria-label="Fuel price history">
             {fuel.history.map((h) => (
               <li key={h.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
-                <span className="text-ink">From {formatDate(h.from)}: {h.mills === null ? "your receipts' average" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${h.note}` : ""}</span>
+                <span className="text-ink">From {formatDate(h.from)}: {h.mills === null ? "your receipts' and yard-tank fills' average" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${h.note}` : ""}</span>
                 <span className="whitespace-nowrap text-muted tabular">{h.enteredBy}, {formatDateTime(h.enteredAt, timeZone)}</span>
               </li>
             ))}
@@ -429,7 +431,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
       </CardBody>
       <CardBody>
         <h3 className="mb-1 text-sm font-semibold text-ink">Miles per gallon by truck</h3>
-        <p className="mb-3 text-sm text-muted">From each truck&apos;s fuel receipts and their odometer readings (last 90 days), unless you type a figure. Hired trucks burn their own fuel and are not listed.</p>
+        <p className="mb-3 text-sm text-muted">From each truck&apos;s fuel receipts and yard-tank fills with their odometer readings (last 90 days): the miles between the first and last reading over the gallons put in after the first one. Unless you type a figure. Hired trucks burn their own fuel and are not listed.</p>
         {fuel.trucks.length === 0 ? <EmptyState title="No trucks yet" description="Add your trucks in Fleet; their miles per gallon then shows here." /> : (
           <TableWrap>
             <Table aria-label="Miles per gallon by truck">
@@ -441,7 +443,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
                     <Td align="right" className="tabular" data-testid={`mpg-${t.unit}`}>{t.mpg === null ? "Not known" : t.mpg.toFixed(1)}</Td>
                     <Td className="text-sm text-muted">
                       {t.source === "typed" && "Typed in"}
-                      {t.source === "receipts" && `Receipts: ${Math.round(t.miles ?? 0).toLocaleString("en-US")} miles on ${Math.round(t.gallons ?? 0).toLocaleString("en-US")} gallons`}
+                      {t.source !== "typed" && t.source !== "unknown" && mpgSourceText(t.source, t.miles, t.gallons)}
                       {t.source === "unknown" && `Fuel cost not known: ${MPG_REASONS[t.reason ?? ""] ?? "not enough data"}`}
                     </Td>
                     {canEdit && <Td><TruckMpgForm truck={t} canEdit={canEdit} /></Td>}

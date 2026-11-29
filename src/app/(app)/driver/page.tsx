@@ -57,6 +57,7 @@ import { myShiftOffers } from "@/server/data/shift-offers";
 import { MyShiftOffers } from "@/components/schedule/shift-offers";
 import { FuelForm, TripSheetForm } from "@/components/fleet/fuel-forms";
 import { homeState } from "@/server/data/fuel";
+import { YardFuelCard } from "@/components/driver/yard-fuel-card";
 
 export const metadata = { title: "My Day" };
 
@@ -533,6 +534,9 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       <OfflineSupport userId={access.userId} timeZone={h.timezone} />
 
 
+
+      {/* Yard fuel tanks (FUEL3): "Filled from yard tank", only when the company has a tank. */}
+      <YardFuelCard day={h.today} userId={access.userId} timeZone={h.timezone} trucks={fuelTrucks} preferredUnit={neededUnits[0] ?? null} />
 
       {fuelTrucks.length > 0 && (
         <Card>

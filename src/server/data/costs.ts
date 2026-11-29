@@ -43,8 +43,11 @@ export interface MpgRow { id: string; truck_id: string; mpg: number | null; ente
 
 export interface FuelStatus {
   on: string;
-  price: { price_mills: number | null; source: "entered" | "receipts" | "unknown"; receipts: number; gallons: number | null; entered_from: string | null };
-  trucks: Array<{ truck_id: string; unit_number: string; mpg: number | null; source: "typed" | "receipts" | "unknown"; miles: number | null; gallons: number | null; receipts: number; reason: string | null }>;
+  /** receipts / yard / receipts_yard: the 14-day average of receipts and yard-tank fills (FUEL3, 20261120026500). */
+  price: { price_mills: number | null; source: "entered" | "receipts" | "yard" | "receipts_yard" | "unknown"; receipts: number; gallons: number | null; entered_from: string | null };
+  /** Yard-tank fills with a known cost in the same 14 days; absent before 20261120026500. */
+  yard?: { fills: number; gallons: number };
+  trucks: Array<{ truck_id: string; unit_number: string; mpg: number | null; source: "typed" | "receipts" | "yard" | "receipts_yard" | "unknown"; miles: number | null; gallons: number | null; receipts: number; reason: string | null }>;
 }
 
 async function guarded<T>(access: Access, run: () => Promise<{ data: T | null; error: { code?: string; message: string } | null }>): Promise<CostsLoad<T>> {

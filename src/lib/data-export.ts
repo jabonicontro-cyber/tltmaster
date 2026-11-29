@@ -6,9 +6,10 @@ import { csvCell } from "@/lib/portal-tickets";
 
 /**
  * One spreadsheet per table, in this order. `costs`: only in the download of an owner with Costs and profit (FIN1,
- * 20261120025430); the database leaves them out of the counts and refuses their rows otherwise.
+ * 20261120025430); the database leaves them out of the counts and refuses their rows otherwise. `counted`: written only
+ * when the database counted it (a sheet added by a later database update, so a download before that update is complete).
  */
-export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: string; costs?: true }> = [
+export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: string; costs?: true; counted?: true }> = [
   { table: "customers", file: "customers.csv", label: "Customers" },
   { table: "customer_contacts", file: "customer-contacts.csv", label: "Customer contacts" },
   { table: "customer_sites", file: "job-sites.csv", label: "Job sites" },
@@ -47,11 +48,17 @@ export const EXPORT_SHEETS: ReadonlyArray<{ table: string; file: string; label: 
   { table: "markup_entries", file: "markups.csv", label: "Markups (history)", costs: true },
   { table: "fuel_price_entries", file: "fuel-prices.csv", label: "Entered fuel prices", costs: true },
   { table: "truck_mpg_entries", file: "truck-miles-per-gallon.csv", label: "Typed miles per gallon", costs: true },
+  // FUEL3 (20261120026500): yard tanks; the delivery dollars only with Costs and profit.
+  { table: "yard_fuel_tanks", file: "yard-fuel-tanks.csv", label: "Yard fuel tanks", counted: true },
+  { table: "yard_fuel_deliveries", file: "yard-fuel-deliveries.csv", label: "Yard fuel deliveries (gallons)", counted: true },
+  { table: "yard_fuel_fills", file: "yard-fuel-fills.csv", label: "Yard fuel fills (gallons by truck)", counted: true },
+  { table: "yard_fuel_readings", file: "yard-fuel-readings.csv", label: "Yard fuel tank readings", counted: true },
+  { table: "yard_fuel_delivery_prices", file: "yard-fuel-delivery-prices.csv", label: "Yard fuel delivery prices", costs: true },
 ];
 
 /** The sheets a download writes: the cost sheets only when the database counted them (the owner holds Costs and profit). */
 export function sheetsFor(counts: Record<string, number> | null): typeof EXPORT_SHEETS {
-  return EXPORT_SHEETS.filter((s) => !s.costs || Boolean(counts && s.table in counts));
+  return EXPORT_SHEETS.filter((s) => (!s.costs && !s.counted) || Boolean(counts && s.table in counts));
 }
 
 /** Photos and documents per download, so a big company gets several smaller zips instead of one that times out. */
@@ -110,7 +117,7 @@ export function readme(company: string, day: string, counts: Record<string, numb
     "Ticket photos and order documents are in separate downloads (Settings, Download your data).",
     "",
     "Spreadsheets:",
-    ...EXPORT_SHEETS.map((s) => `  ${s.file.padEnd(28)} ${s.label}${counts && s.table in counts ? ` (${counts[s.table]})` : s.costs && counts ? " (not included: only with Costs and profit)" : ""}`),
+    ...EXPORT_SHEETS.filter((s) => !s.counted || Boolean(counts && s.table in counts)).map((s) => `  ${s.file.padEnd(28)} ${s.label}${counts && s.table in counts ? ` (${counts[s.table]})` : s.costs && counts ? " (not included: only with Costs and profit)" : ""}`),
     "",
   ];
   return lines.join("\r\n");

@@ -7,10 +7,11 @@ import { EmptyState, ErrorState, Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
 import {
-  groupProfit, missingLabel, milesLabel, percentLabel, profitTotals, PROFIT_GROUP_LABELS, PROFIT_GROUPS, sortLoadsByMargin, weekStart,
+  fuelPriceLabel, groupProfit, missingLabel, milesLabel, percentLabel, profitTotals, PROFIT_GROUP_LABELS, PROFIT_GROUPS, sortLoadsByMargin, weekStart,
   type ProfitGroupBy, type ProfitLoad,
 } from "@/lib/costs/calc";
 import { addDays, formatDate } from "@/lib/dates";
+import { fuelPriceShortLabel } from "@/lib/fuel/yard";
 import { formatCents } from "@/lib/money";
 import { canManageCosts } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
@@ -183,7 +184,7 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
       <p className="text-xs text-muted">
         Revenue: accepted tickets × the agreed rate (actual). Material: delivered quantity × your cost on the delivery day at the order&apos;s pickup location (actual).
         Time: planned hours × your truck and driver rates (estimated). Fixed: your cost per load (estimated). Fuel: miles × the fuel price ÷ the truck&apos;s miles per gallon
-        (estimated); miles are GPS miles when a GPS provider is connected, otherwise straight-line from the pickup to the job site to the truck&apos;s next pickup (or back to the yard after its last load), with no padding.
+        (estimated); the fuel price is your entered price, or the 14-day average of your fuel receipts and yard-tank fills (each fill at its tank&apos;s average cost); miles are GPS miles when a GPS provider is connected, otherwise straight-line from the pickup to the job site to the truck&apos;s next pickup (or back to the yard after its last load), with no padding.
       </p>
     </div>
   );
@@ -220,6 +221,9 @@ function LoadTable({ loads }: { loads: ProfitLoad[] }) {
                 <Td align="right">
                   <Figure value={money(l.fuelCents)} missing="Not known" />
                   <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi, ${milesLabel(l)}` : milesLabel(l)}</span>
+                  {l.fuelPriceMills !== null && fuelPriceShortLabel(l.fuelPriceSource) && (
+                    <span className="block max-w-48 text-xs text-muted" data-testid="profit-fuel-price">{fuelPriceLabel(l.fuelPriceMills)}/gal, {fuelPriceShortLabel(l.fuelPriceSource)}</span>
+                  )}
                 </Td>
                 <Td align="right" className={cn("font-semibold", (l.profitCents ?? 0) < 0 && "text-critical")}>
                   {l.complete ? <span className="tabular">{formatCents(l.profitCents!)}</span> : <span className="font-normal text-muted">Incomplete</span>}

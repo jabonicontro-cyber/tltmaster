@@ -1063,6 +1063,38 @@ database, never widened, no AI tool, audited.
 Rollbacks, newest first: `supabase/rollbacks/20261120025430_export_costs.down.sql`, `…025420_demo_cost_samples`,
 `…025410_profit_with_costs` (report_profit back to 20261120023100), `…025400_fuel_costs`, `…025300_material_costs_markups`,
 `…025200_costs_permission` (rates and profit back to billing.view / billing.manage).
+## Yard fuel tanks (20261120026500, FUEL3)
+
+Owner decisions 2026-11-28 (master plan §12 FUEL3). All writes through SECURITY DEFINER functions; reads by RLS.
+
+- `yard_fuel_tanks`: name, `fuel_type` (diesel / gasoline), `capacity_gallons`, optional `location_id`, `active`. Read:
+  fleet.view, costs.view, drivers (active tanks). Written by `yard_fuel_tank_save` (fleet.edit).
+- `yard_fuel_deliveries` (gallons, `delivered_on` / `delivered_at`, supplier, invoice number; no money) and
+  `yard_fuel_delivery_prices` (same id: `total_cents`, `price_mills` when entered per gallon, invoice photo path). Money
+  readable only with costs.view (RLS). Written by `yard_fuel_delivery_record` / `_void` (costs.manage, no support visit;
+  audited as `costs.yard_fuel.*`, hidden from the history without costs.view).
+- `yard_fuel_fills`: tank, truck, driver, `filled_at` / `filled_on`, gallons, optional odometer and meter photo, `source`
+  (`my_day` / `office`), `submission_key` (unique per company: an offline replay records once). Read: fleet.view,
+  costs.view, the driver their own. `yard_fuel_fill_record` (a driver only for a truck `private.fuel_writer` allows, at
+  most 48 h back; fleet.edit for the office), `_correct` / `_void` (fleet.edit, reason kept, audited).
+- `yard_fuel_fill_costs` (same id as the fill): `avg_mills`, `cost_cents`, recalculated per tank by
+  `private.yard_tank_recost` (moving weighted average; null before the tank's first delivery). costs.view only.
+- `yard_fuel_readings` (gallons, or `percent` converted with the capacity) and `yard_fuel_settings.gap_gallons` (null:
+  only show the gap). `private.yard_fuel_check_rows`: expected = previous reading + delivered - pumped; gap = read -
+  expected. `yard_fuel_check_reviews` (OK / follow_up with a note; latest counts; costs.view). `yard_fuel_to_check()`
+  (costs.view) and `private.yard_fuel_open_checks` (Command Center "Fuel to check").
+- `yard_fuel_status(days)`: tanks with estimated level, fills per truck, recent checks; average cost and dollars only
+  with costs.view.
+- FIN1 replaced with the same signatures: `private.fuel_price_at` averages receipts and yard fills with a known cost
+  (source `receipts`, `yard`, `receipts_yard`; an entered price still wins); `private.truck_mpg_at` counts yard fills
+  and every purchase between the first and last odometer reading; `fuel_cost_status` adds `yard`.
+- Read-only (PAY1): guard attached; `yard_fuel_fill_record` and `yard_fuel_fill_photo_begin` open for drivers.
+- Data download: tanks, deliveries, fills, readings; `yard_fuel_delivery_prices` only with costs.view.
+- `demo_yard_fuel_samples()`: demo owner only (DEMO_TENANTS §5).
+
+Rollback: `supabase/rollbacks/20261120026500_yard_fuel_tanks.down.sql` (restores the FIN1 fuel functions, the read-only
+entry points and the export list).
+
 ## Taviron billing (20261120025700, 20261120025710, PAY1)
 
 Taviron's own bill to its customer companies through Stripe (docs/BILLING.md). No card or bank numbers anywhere.
