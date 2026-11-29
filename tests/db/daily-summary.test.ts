@@ -11,7 +11,7 @@ describe("daily summary", () => {
       const owner = await s.createUser("owner");
       await s.as(owner);
       const mine = (await s.query<{ r: Record<string, number> }>("select public.my_daily_summary(current_date) r")).rows[0].r;
-      expect(Object.keys(mine).sort()).toEqual(["day", "delivered", "loads", "missing_tickets", "open_reports", "to_review", "tomorrow_loads", "tomorrow_without_truck", "trucks_down", "without_truck"].sort());
+      expect(Object.keys(mine).sort()).toEqual(["close_out", "day", "delivered", "loads", "missing_tickets", "open_reports", "to_review", "tomorrow_loads", "tomorrow_without_truck", "trucks_down", "without_truck"].sort());
       // The scheduled-job functions are not for app users.
       expect((await pgError(s.query("select public.daily_summary_due()"))).message).toMatch(/permission denied/);
       expect((await pgError(s.query("select public.daily_summary_record($1, current_date, 'sent', 1, '')", [TOP_LINE]))).message).toMatch(/permission denied/);

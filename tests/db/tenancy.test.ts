@@ -60,6 +60,9 @@ const TENANT_TABLES = [
   "closed_days", "closed_day_keeps",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
+  // EOD1 (20261120026600): close-out records read with dispatch.view, tickets.view or settings.manage; times by members;
+  // written only through the close_out_* functions.
+  "close_outs", "close_out_carries", "close_out_settings",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -571,6 +574,13 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.closed_days_add", "public.closed_day_remove", "public.closed_day_affected", "public.closed_day_suggestions",
   "public.keep_closed_day", "public.repeat_order_closed_day", "public.demo_closed_day_sample",
   "private.closed_day_load_check", "private.closed_day_order_check", "private.closed_day_assignment_check", "private.closed_day_booking_check",
+  // End-of-day close-out (EOD1, 20261120026600; tests/db/close-out.test.ts): close_out_scope takes the company from
+  // require_company(), needs dispatch.edit or tickets.review and a base of the caller (my_bases); state, carry, close and
+  // glance go through it (glance returns null without the permission). save_close_out_settings: settings.manage.
+  // close_out_remind acts on the company it is given and is internal; close_out_remind_cron is service role only and
+  // close_out_remind_check uses the caller's current company.
+  "private.close_out_scope", "public.close_out_state", "public.close_out_carry", "public.close_out_close", "public.close_out_glance",
+  "public.save_close_out_settings", "private.close_out_remind", "public.close_out_remind_cron", "public.close_out_remind_check",
 ];
 
 /**

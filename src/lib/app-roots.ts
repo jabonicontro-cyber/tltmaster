@@ -11,6 +11,7 @@ export const APP_ROOTS: readonly string[] = [
   "billing",
   "brand",
   "briefing",
+  "close-out",
   "command-center",
   "communications",
   "customer-portal",

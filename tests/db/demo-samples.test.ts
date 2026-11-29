@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
+import { closeOutSample, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -655,6 +655,39 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect(baseYard.rows).toEqual([{ base_id: base, located: true }]);
   }, 180_000);
 
+  it("a demo day has open close-out items (a load delivered without a ticket, a ticket waiting, a truck not released) for the owner, dispatcher and office; a repeat adds none", async () => {
+    const db = as(w.owner);
+    const today = todayIn(TZ);
+    type St = { items: Array<{ kind: string; key: string }>; now_local: string; base: { id: string } };
+    const read = async (client: SupabaseClient) => {
+      const r = await client.rpc("close_out_state", { p_day: today, p_base: null });
+      expect(r.error).toBeNull();
+      return r.data as St;
+    };
+    const st = await read(db);
+    const kinds = new Set(st.items.map((i) => i.kind));
+    // Right after midnight no load can have ended yet today; otherwise the sample made sure of one.
+    if (st.now_local >= "00:40") expect(kinds.has("no_ticket")).toBe(true);
+    expect(kinds.has("ticket_review")).toBe(true);
+    expect(kinds.has("not_released")).toBe(true);
+    // The sample loads come from the records (real loads, assignments and tickets), at the demo's default base.
+    const keys = st.items.filter((i) => i.kind === "not_released").map((i) => i.key.split(":")[1]);
+    const slots = await q<{ released_at: string | null; job_type: string; base_id: string }>(
+      "select l.released_at, o.job_type, o.base_id from public.order_loads l join public.orders o on o.id = l.order_id where l.id = any($1::uuid[])", [keys]);
+    expect(slots.rows.every((r) => r.released_at === null && r.job_type === "truck_day" && r.base_id === st.base.id)).toBe(true);
+    // A second run adds nothing.
+    const loadsBefore = (await counts(w.company)).loads;
+    expect(await closeOutSample(db, today)).toBe(0);
+    expect((await counts(w.company)).loads).toBe(loadsBefore);
+    // The same list for a dispatcher and an office person of the demo (the Dispatcher and Office modes' roles).
+    for (const role of ["dispatcher", "office"]) {
+      const person = await newUser(`demo-${role}`);
+      await q("insert into public.company_memberships (company_id, user_id, role, active) values ($1, $2, $3, true)", [w.company, person, role]);
+      await q("update public.profiles set active_company_id = $1 where id = $2", [w.company, person]);
+      expect((await read(as(person))).items.map((i) => i.key).sort()).toEqual(st.items.map((i) => i.key).sort());
+    }
+  }, 120_000);
+
   it("a sample load for a customer on credit hold goes ahead with the demo's reason, which is recorded", async () => {
     // Whether a sample load of the held customer gets assigned depends on the hour the seed runs (since 20261120014200
     // the hold avoids the coming days' planned loads), so the path the samples use (demoAssign) is exercised directly:
@@ -974,5 +1007,9 @@ describe.skipIf(!available)("demo feature samples", () => {
     // Closed day sample (CD1): refused for a real company, which gets no sample closure.
     expect((await as(w.realOwner).rpc("demo_closed_day_sample")).error?.code).toBe("42501");
     expect((await q("select 1 from public.closed_days where company_id = $1 and is_sample", [TOP_LINE])).rowCount).toBe(0);
+    // Close-out sample day (EOD1): refused for a real company, which gets no sample loads.
+    const loads = (await counts(TOP_LINE)).loads;
+    await expect(closeOutSample(as(w.realOwner), todayIn(TZ))).rejects.toThrow(/only added to demo companies/);
+    expect((await counts(TOP_LINE)).loads).toBe(loads);
   }, 60_000);
 });

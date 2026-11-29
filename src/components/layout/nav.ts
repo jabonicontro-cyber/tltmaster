@@ -1,6 +1,6 @@
 import {
   Sunrise,
-  BarChart3, Calculator, Boxes, ShieldAlert, CalendarClock, IdCard, ReceiptText, Siren, Route, MessageSquareWarning, CalendarRange, ClipboardList, FileText, Settings, Ticket, Truck, Users, Wrench, CalendarOff, MessagesSquare, Workflow, Wallet, Globe, LifeBuoy,
+  BarChart3, Calculator, Boxes, ShieldAlert, CalendarClock, IdCard, ReceiptText, Siren, Route, MessageSquareWarning, CalendarRange, ClipboardCheck, ClipboardList, FileText, Settings, Ticket, Truck, Users, Wrench, CalendarOff, MessagesSquare, Workflow, Wallet, Globe, LifeBuoy,
   type LucideIcon,
 } from "lucide-react";
 import type { Permission } from "@/lib/permissions";
@@ -50,6 +50,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/dispatch", label: "Dispatch", icon: CalendarRange, permission: "dispatch.view", group: "Operations" },
   { href: "/tickets", label: "Delivery Tickets", icon: Ticket, permission: "tickets.view", group: "Operations" },
   { href: "/field-reports", label: "Driver Reports", icon: MessageSquareWarning, permission: "field_reports.view", group: "Operations" },
+  // End-of-day close-out (EOD1): dispatch or ticket review closes each day.
+  { href: "/close-out", label: "Close the day", icon: ClipboardCheck, anyOf: ["dispatch.edit", "tickets.review"], group: "Operations" },
   { href: "/fleet", label: "Fleet", icon: Truck, permission: "fleet.view", group: "Operations" },
   { href: "/maintenance", label: "Maintenance", icon: Wrench, permission: "maintenance.view", group: "Operations" },
   { href: "/safety", label: "Safety", icon: ShieldAlert, permission: "safety.view", group: "Operations" },

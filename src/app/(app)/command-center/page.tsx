@@ -34,6 +34,8 @@ import { pendingPriceChecks } from "@/server/data/orders";
 import { priceCheckRow } from "@/lib/orders/price-check";
 import { standingConfirmRow } from "@/lib/orders/standing-jobs";
 import { standingDraftsToConfirm } from "@/server/data/standing-jobs";
+import { closeOutRow } from "@/lib/close-out";
+import { loadCloseOutGlance, runCloseOutReminder } from "@/server/data/close-out";
 import { PrepareStandingJobs } from "@/components/orders/prepare-standing-jobs";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
@@ -140,6 +142,10 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // is on; an app-level row like the two above. Nothing shown if it cannot be read (before the update).
   const standingOn = canCreateOrders(access) && !off.includes("orders");
   const standingP = ops && standingOn ? standingDraftsToConfirm().catch(() => null) : Promise.resolve(null);
+  // "Close today" (EOD1): from the company's set hour, while a base of this person is not closed today; for dispatch or
+  // ticket review. Opening the page also runs the owners' reminder check (the daily jobs run once a day). An app-level
+  // row like the ones above; nothing shown if it cannot be read (before the update).
+  const closeOutP = ops && (has("dispatch.edit") || has("tickets.review")) ? runCloseOutReminder().then(() => loadCloseOutGlance()) : Promise.resolve(null);
   const [attention, activity, people, names, layout, quotes, customers, fleet, driver, outlook, speed, weather, leaks, support, money] = await Promise.all([
     ops ? loadOverview({ kind, mine, page, hidden, mineLimit: 5 }) : Promise.resolve(null),
     loadActivity(access, activityPage),
@@ -285,7 +291,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     const timeOffRow = timeOffWaitingRow((await timeOffP) ?? []);
     const costRow = costIncreaseRow(await costsP);
     const standingRow = standingConfirmRow(await standingP);
-    const appRows = [standingRow, priceRow, costRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
+    const closeRow = closeOutRow(await closeOutP);
+    const appRows = [closeRow, standingRow, priceRow, costRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
     const kindRows: AttentionKindRow[] = s
       ? EXCEPTION_KINDS.filter((k) => (s.by_kind[k] ?? 0) > 0)
           .map((k): AttentionKindRow => {
