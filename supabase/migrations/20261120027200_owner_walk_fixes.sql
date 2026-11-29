@@ -4,14 +4,20 @@
 -- 1. Profit per load counts a ticket written in loads as that many loads (FINANCIAL ACCURACY). Before, one 12-load
 --    ticket on one dispatch assignment was one "load": its revenue was 12 loads' worth while its time, fuel and fixed
 --    cost per load were one trip's, so ORD-1036 showed $7,680 for one load at a 98% margin.
---    private.profit_load_rows (the 20261120026500 definition) gains `load_count`: the sum of the quantities of its
---    tickets in the unit "load" (at least 1; a load without load-unit tickets stays 1, as before). Per load:
---      time  = planned hours of the trip x load_count x the truck and driver rates
---      fixed = the company's cost per load x load_count
---      fuel  = (miles of the trip x load_count) x price per gallon / miles per gallon
---    `hours` and `miles` stay one trip's figures (the Profit page shows "x 12 loads"). Revenue and material were already
---    the tickets' full quantity. public.profit_loads returns the new column; public.report_profit counts loads
---    (loads, loads_costed, the reasons, by customer and by truck) and hours by load_count. The costs.view check
+--    private.profit_load_rows (the 20261120026500 definition) gains `load_count`: per order line, the sum of its
+--    tickets' quantities in the unit "load"; then the largest of those lines (two per-load lines on one trip, such as a
+--    haul and a surcharge, are one trip, not two). At least 1; a load without load-unit tickets stays 1, as before.
+--    What is multiplied by load_count depends on the order (security review 2026-11-29):
+--      time  = planned hours x the truck and driver rates, x load_count only for a loads job. A truck-day order
+--              (orders.job_type = 'truck_day') holds the truck for its whole slot, whose hours already cover every
+--              trip, so the slot's hours count once (`time_loads` = 1).
+--      fixed = the company's cost per load x load_count (every job)
+--      fuel  = miles x price per gallon / miles per gallon, with miles x load_count only for straight-line miles of a
+--              loads job (one trip's estimate repeated). GPS miles are what the truck drove over the whole slot and a
+--              truck-day slot's straight-line miles are not one trip's, so neither is multiplied (`miles_loads` = 1).
+--    `hours` and `miles` stay as read; `time_loads` and `miles_loads` say how many times each counts (the Profit page
+--    shows "x 12"). Revenue and material were already the tickets' full quantity. public.profit_loads returns the new
+--    columns; public.report_profit counts loads by load_count and hours by hours x time_loads. The costs.view check
 --    (private.require_costs_view) and the one-year period check are unchanged.
 -- 2. Demo material samples (public.demo_material_samples, the demo owner only; refused for every real company): a demo
 --    whose orders carry no material (the hauling prospect demos) gets three fictional sample materials, a cost at each of
@@ -28,7 +34,7 @@ create function private.profit_load_rows(p_company uuid, p_from date, p_to date)
 returns table (
   key uuid, load_id uuid, assignment_id uuid, delivered_on date, order_id uuid, order_number text, customer_id uuid,
   customer_name text, truck_id uuid, truck_unit text, hired boolean, driver_id uuid, driver_name text, material_id uuid,
-  materials text, tickets integer, load_count numeric, revenue_cents bigint, material_cost_cents bigint, hours numeric, time_cost_cents bigint,
+  materials text, tickets integer, load_count numeric, time_loads numeric, miles_loads numeric, revenue_cents bigint, material_cost_cents bigint, hours numeric, time_cost_cents bigint,
   fixed_cents bigint, miles numeric, miles_source text, miles_note text, fuel_price_mills integer, fuel_price_source text,
   mpg numeric, mpg_source text, fuel_cents bigint, profit_cents bigint, margin_bp integer, complete boolean, missing text[]
 )
@@ -61,24 +67,31 @@ begin
                         from private.material_cost_at(p_company, coalesce(t.material_id, l.material_id), t.unit_code, o.pickup_location_id,
                                                       (t.delivered_at at time zone v_tz)::date) m) end as material_cents,
            -- A ticket written in loads counts as that many loads (owner walkthrough 2026-11-29).
-           case when t.unit_code = 'load' and t.quantity > 0 then t.quantity end as load_qty
+           case when t.unit_code = 'load' and t.quantity > 0 then t.quantity end as load_qty,
+           t.order_line_id as olid
       from public.delivery_tickets t
       left join public.order_lines l on l.id = t.order_line_id and l.company_id = p_company
       left join public.orders o on o.id = t.order_id and o.company_id = p_company
      where t.company_id = p_company and t.status = 'accepted'
        and (t.delivered_at at time zone v_tz)::date between p_from and p_to
+  ), per_line as (
+    -- Loads per order line of a load: two per-load lines on one trip count once (the largest line, below).
+    select pl.k, max(pl.q) as q from (
+      select tk.k, sum(tk.load_qty) as q from tk where tk.load_qty is not null group by tk.k, tk.olid
+    ) pl group by pl.k
   ), loads as (
     select tk.k, min(tk.lid::text)::uuid as lid, min(tk.aid::text)::uuid as aid, min(tk.oid::text)::uuid as oid,
            min(tk.tid::text)::uuid as tid, min(tk.did::text)::uuid as did, min(tk.day) as day,
            case when count(distinct tk.mid) = 1 then min(tk.mid::text)::uuid end as mid,
            array_remove(array_agg(distinct tk.mid), null) as mids,
-           count(*)::integer as n, greatest(1, coalesce(sum(tk.load_qty), 0))::numeric as nloads, sum(tk.value_cents)::bigint as revenue, bool_or(tk.value_cents is null) as unpriced,
+           count(*)::integer as n, greatest(1, coalesce((select pl.q from per_line pl where pl.k = tk.k), 0))::numeric as nloads, sum(tk.value_cents)::bigint as revenue, bool_or(tk.value_cents is null) as unpriced,
            sum(tk.material_cents)::bigint as material, bool_or(tk.material_cents is null) as material_missing
       from tk group by tk.k
   ), base as (
     select l.*, a.starts_at, a.ends_at, coalesce(a.truck_id, l.tid) as truck, coalesce(a.driver_id, l.did) as driver,
            round(extract(epoch from (a.ends_at - a.starts_at)) / 3600.0, 2) as hrs,
-           o.order_number as onum, o.customer_id as cid, o.pickup_location_id as pit, o.site_id, o.site_label
+           o.order_number as onum, o.customer_id as cid, o.pickup_location_id as pit, o.site_id, o.site_label,
+           coalesce(o.job_type, 'loads') = 'truck_day' as truck_day
       from loads l
       left join public.dispatch_assignments a on a.id = l.k and a.company_id = p_company
       left join public.orders o on o.id = l.oid and o.company_id = p_company
@@ -144,12 +157,18 @@ begin
       left join lateral private.fuel_price_at(p_company, m.day,
         coalesce((select tf.fuel_type from public.trucks tf where tf.id = m.truck and tf.company_id = p_company), 'diesel')) fp on true
       left join lateral private.truck_mpg_at(p_company, m.truck, m.day) tm on m.truck is not null
+  ), factored as (
+    -- How many times the trip's hours and miles count (see the header): only a loads job repeats them per load.
+    select f.*,
+           case when f.truck_day then 1::numeric else f.nloads end as tl,
+           case when f.truck_day or f.mi_source is distinct from 'straight' then 1::numeric else f.nloads end as ml
+      from fueled f
   ), costed as (
     select f.*,
            case when v_has_rates and not coalesce(f.is_hired, false) and f.hrs is not null and f.hrs > 0
-                then round(f.hrs * f.nloads * (coalesce(r.truck_hour_cents, 0) + coalesce(r.driver_hour_cents, 0)))::bigint end as time_cost,
+                then round(f.hrs * f.tl * (coalesce(r.truck_hour_cents, 0) + coalesce(r.driver_hour_cents, 0)))::bigint end as time_cost,
            case when v_has_rates and not coalesce(f.is_hired, false) then round(coalesce(r.per_load_cents, 0) * f.nloads)::bigint end as fixed,
-           case when coalesce(f.is_hired, false) then null else private.fuel_cost_cents(f.mi * f.nloads, f.fpm, f.tmpg) end as fuel,
+           case when coalesce(f.is_hired, false) then null else private.fuel_cost_cents(f.mi * f.ml, f.fpm, f.tmpg) end as fuel,
            array_remove(array[
              case when f.revenue is null then 'revenue' end,
              case when f.revenue is not null and f.unpriced then 'unpriced_ticket' end,
@@ -161,10 +180,10 @@ begin
              case when not coalesce(f.is_hired, false) and f.fpm is null then 'fuel_price' end,
              case when not coalesce(f.is_hired, false) and f.truck is not null and f.tmpg is null then 'mpg' end
            ], null) as gaps
-      from fueled f
+      from factored f
   )
   select c.k, c.lid, c.aid, c.day, c.oid, c.onum, c.cid, c.cname, c.truck, c.unit_number, coalesce(c.is_hired, false), c.driver,
-         c.dname, c.mid, c.mnames, c.n, trim_scale(c.nloads), c.revenue, case when c.material_missing then null else c.material end, c.hrs, c.time_cost,
+         c.dname, c.mid, c.mnames, c.n, trim_scale(c.nloads), trim_scale(c.tl), trim_scale(c.ml), c.revenue, case when c.material_missing then null else c.material end, c.hrs, c.time_cost,
          c.fixed, c.mi, c.mi_source, c.mi_note, c.fpm, c.fps, c.tmpg, c.tms, c.fuel,
          case when cardinality(c.gaps) = 0 then c.revenue - c.material - c.time_cost - c.fixed - c.fuel end,
          case when cardinality(c.gaps) = 0 and c.revenue > 0
@@ -181,7 +200,7 @@ create function public.profit_loads(p_from date, p_to date)
 returns table (
   key uuid, load_id uuid, assignment_id uuid, delivered_on date, order_id uuid, order_number text, customer_id uuid,
   customer_name text, truck_id uuid, truck_unit text, hired boolean, driver_id uuid, driver_name text, material_id uuid,
-  materials text, tickets integer, load_count numeric, revenue_cents bigint, material_cost_cents bigint, hours numeric, time_cost_cents bigint,
+  materials text, tickets integer, load_count numeric, time_loads numeric, miles_loads numeric, revenue_cents bigint, material_cost_cents bigint, hours numeric, time_cost_cents bigint,
   fixed_cents bigint, miles numeric, miles_source text, miles_note text, fuel_price_mills integer, fuel_price_source text,
   mpg numeric, mpg_source text, fuel_cents bigint, profit_cents bigint, margin_bp integer, complete boolean, missing text[]
 )
@@ -201,7 +220,8 @@ end;
 $$;
 
 -- The profit summary (Reports, most profitable customers, the what-if planner, quote pricing help): as 20261120025410,
--- with loads and hours counted by load_count (a 12-load ticket is 12 loads, so cost per load divides by 12).
+-- with loads counted by load_count (a 12-load ticket is 12 loads, so cost per load divides by 12) and hours by
+-- time_loads (a truck-day slot's hours once).
 create or replace function public.report_profit(p_from date, p_to date)
 returns jsonb
 language plpgsql
@@ -240,14 +260,14 @@ begin
     'fixed_cents', (select coalesce(sum(fixed_cents), 0) from complete),
     'fuel_cents', (select coalesce(sum(fuel_cents), 0) from complete),
     'cost_cents', (select coalesce(sum(revenue_cents - profit_cents), 0) from complete),
-    'hours', (select coalesce(trim_scale(sum(hours * load_count)), 0) from complete),
+    'hours', (select coalesce(trim_scale(sum(hours * time_loads)), 0) from complete),
     'by_customer', coalesce((select jsonb_agg(x order by x.profit_cents desc) from (
         select coalesce(k.customer_name, 'Unknown customer') as name, trim_scale(sum(k.load_count)) as loads, sum(k.revenue_cents) as revenue_cents,
                sum(k.revenue_cents - k.profit_cents) as cost_cents, sum(k.profit_cents) as profit_cents
           from complete k group by k.customer_name order by sum(k.profit_cents) desc limit 15) x), '[]'),
     'by_truck', coalesce((select jsonb_agg(x order by x.profit_cents desc) from (
         select coalesce(k.truck_unit, 'No truck') as name, trim_scale(sum(k.load_count)) as loads, sum(k.revenue_cents) as revenue_cents,
-               sum(k.revenue_cents - k.profit_cents) as cost_cents, sum(k.profit_cents) as profit_cents, trim_scale(sum(k.hours * k.load_count)) as hours
+               sum(k.revenue_cents - k.profit_cents) as cost_cents, sum(k.profit_cents) as profit_cents, trim_scale(sum(k.hours * k.time_loads)) as hours
           from complete k group by k.truck_unit order by sum(k.profit_cents) desc limit 15) x), '[]'))
   into v_out;
   return v_out;
