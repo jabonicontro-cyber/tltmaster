@@ -74,6 +74,9 @@ const ALLOWED = new Set([
   "src/app/portal/actions.ts", // PR1: a demo portal sends no password reset email
   // Lock-screen notifications (APP1): a demo never registers a phone or sends a push (the database never queues one).
   "src/lib/push.ts",
+  // Something's wrong / Suggest (FB1): reports from a demo are stored and labelled demo in the console, never emailed.
+  "src/server/feedback.ts",
+  "src/components/admin/feedback-list.tsx",
 ]);
 
 function files(dir: string): string[] {

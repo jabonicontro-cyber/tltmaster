@@ -7,6 +7,7 @@ import { Dialog as D } from "radix-ui";
 import { CircleHelp, Search, X } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
 import { startGuide } from "./guide-player";
+import { openFeedback } from "@/components/feedback/feedback-button";
 import { articlesForPath, searchArticles } from "@/lib/help/search";
 import type { HelpArticle } from "@/lib/help/types";
 
@@ -112,6 +113,7 @@ export function HelpPanel({ index, guides }: { index: HelpIndexEntry[]; guides: 
           <div className="space-y-2 border-t border-line p-4 text-sm">
             <Link href="/help" onClick={() => setOpen(false)} className="block font-semibold text-brand-fg hover:underline">Open the Help Center</Link>
             <Link href={`/help/contact?from=${encodeURIComponent(path)}`} onClick={() => setOpen(false)} className="block font-semibold text-brand-fg hover:underline">Contact Taviron support</Link>
+            <button type="button" onClick={() => { setOpen(false); openFeedback(); }} className="block text-left font-semibold text-brand-fg hover:underline">Something&apos;s wrong? Suggest something</button>
           </div>
         </D.Content>
       </D.Portal>
