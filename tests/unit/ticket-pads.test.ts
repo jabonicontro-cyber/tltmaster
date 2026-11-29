@@ -8,6 +8,10 @@ import {
   copyFooterRight, pageCount, padNumbers, padPages, parsePadCount, parsePadStart, rangeLabel, timeOfDay,
 } from "@/lib/tickets/pads";
 import { initials } from "@/components/tickets/printed-ticket";
+import { crossCheck, padCandidate, readingSuggestion, type RecordedTicket, type TicketReading } from "@/lib/ai/ticket-reading";
+import { padNumberError } from "@/lib/tickets/pads";
+import { REVIEW_REASON_HELP, REVIEW_REASON_LABELS } from "@/lib/tickets/rules";
+import { knowsReason } from "@/lib/command-center/rules";
 
 const ROOT = join(__dirname, "..", "..");
 const SQL = readFileSync(join(ROOT, "supabase/migrations/20261120026100_printable_tickets.sql"), "utf8");
@@ -75,5 +79,41 @@ describe("the printed layout (owner-approved mockup)", () => {
     expect(initials("Sample Hauling Co.")).toBe("SH");
     expect(initials("Prairie")).toBe("PR");
     expect(initials("")).toBe("T");
+  });
+});
+
+describe("the pad ticket number (owner decision 2026-11-28: separate fields)", () => {
+  const READ: TicketReading = { readable: true, ticket_number: "1042", date: "2026-11-27", material: "Gravel #53", quantity: 22, unit: "tons", gross_weight: null, tare_weight: null, net_weight: null, weight_unit: null, truck: "T-12" };
+  const RECORDED: RecordedTicket = { externalReference: "SC-55123", deliveredDate: "2026-11-27", loadDate: "2026-11-27", lineDescription: "Gravel #53", quantity: 22, unitCode: "ton", unitLabel: "Tons", truckUnit: "T-12", otherTicketsWithNumber: [] };
+  const numberCheck = (r: TicketReading, t: RecordedTicket) => crossCheck(r, t).find((c) => c.key === "ticket_number")!;
+
+  it("accepts digits only, or nothing", () => {
+    expect(padNumberError("")).toBeNull();
+    expect(padNumberError(" 1042 ")).toBeNull();
+    for (const bad of ["A12", "0", "12.5", "1234567890"]) expect(padNumberError(bad)).not.toBeNull();
+  });
+
+  it("is what the reader read when Taviron finds the number in a printed range; otherwise the scale number is", () => {
+    expect(padCandidate(" 1 042 ")).toBe(1042);
+    expect(padCandidate("No. 1042")).toBeNull();
+    expect(padCandidate("SC-204518")).toBeNull();
+    // One of our pads, pad number entered: compared with it, not with the scale number.
+    expect(numberCheck(READ, { ...RECORDED, readIsPad: true, padNumber: "1042" })).toMatchObject({ label: "Pad ticket #", recorded: "1042", verdict: "matches" });
+    // Not entered yet: a difference, so the reviewer is offered the correction with the number filled in.
+    expect(numberCheck(READ, { ...RECORDED, readIsPad: true, padNumber: null }).verdict).toBe("differs");
+    expect(readingSuggestion(READ, { readIsPad: true })).toEqual({ pad: "1042" });
+    // Not a printed range: the usual paper / scale comparison, unchanged.
+    expect(numberCheck(READ, RECORDED)).toMatchObject({ label: "Paper ticket #", recorded: "SC-55123", verdict: "differs" });
+    expect(readingSuggestion({ ...READ, ticket_number: "SC-55123" }, { readIsPad: false })).toEqual({ scale: "SC-55123" });
+    expect(readingSuggestion({ ...READ, ticket_number: null }, { readIsPad: true })).toEqual({});
+  });
+
+  it("has plain-word review reasons the Command Center knows", () => {
+    for (const code of ["pad_number_not_printed", "duplicate_pad_number"]) {
+      expect(REVIEW_REASON_LABELS[code]).toBeTruthy();
+      expect(REVIEW_REASON_HELP[code]?.next).toBeTruthy();
+      expect(knowsReason(code)).toBe(true);
+      expect(SQL).toContain(`'${code}'`);
+    }
   });
 });

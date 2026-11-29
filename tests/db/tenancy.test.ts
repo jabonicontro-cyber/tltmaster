@@ -68,6 +68,12 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // called with the caller's company); ticket_pad_prefix_guard is the document_sequences trigger (the row's own company).
   "public.ticket_pad_reserve", "public.ticket_pad_set_start", "public.ticket_print_details", "private.ticket_pad_prefix_ok",
   "private.ticket_pad_prefix_guard",
+  // The pad ticket number (same migration): ticket_pad_number_apply is the delivery_tickets insert trigger (reads only
+  // the new row's own company's ranges and tickets); the *_tkp1_base functions are the unchanged originals of
+  // driver_submit_ticket, submit_ticket_without_dispatch and correct_delivery_ticket (reviewed under those names),
+  // not granted to anyone, called only by their public wrappers.
+  "private.ticket_pad_number_apply", "private.driver_submit_ticket_tkp1_base", "private.submit_ticket_without_dispatch_tkp1_base",
+  "private.correct_delivery_ticket_tkp1_base",
   // Two-step reset (MFA2, 20261120025900): mfa_reset_member_check/_begin act in the caller's own company
   // (require_company; begin needs a real owner, aal2 and a fresh password and code); the platform pair needs the Admin
   // level (require_platform_admin) and a fresh password and code; finish only for the person who began it (15 minutes);

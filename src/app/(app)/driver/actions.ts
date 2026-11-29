@@ -7,6 +7,7 @@ import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { OPERATIONAL_DATE_MESSAGE, isOperationalDate } from "@/lib/dates";
 import { REPORT_KINDS } from "@/lib/driver/rules";
 import { quantityError } from "@/lib/tickets/rules";
+import { padNumberError } from "@/lib/tickets/pads";
 import { MISTAKE_FIELDS, mistakeError } from "@/lib/tickets/mistakes";
 import { assertPermission } from "@/server/auth";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
@@ -21,6 +22,8 @@ const ticketInput = z
     quantity: z.string().trim(),
     unitCode: z.string().min(1, "Tap the unit on the paper ticket."),
     externalReference: z.string().trim().max(60).default(""),
+    /** The red number on the company's printed blank ticket (TKP1): "" for none. */
+    padNumber: z.string().trim().max(9, "Digits only.").default(""),
     notes: z.string().trim().max(2000).default(""),
     /** Made when the form opens and kept for retries: a repeated send returns the same ticket. */
     submissionKey: z.uuid(),
@@ -31,6 +34,8 @@ const ticketInput = z
   .superRefine((t, ctx) => {
     const q = quantityError(t.quantity, t.unitCode);
     if (q) ctx.addIssue({ code: "custom", message: q, path: ["quantity"] });
+    const pad = padNumberError(t.padNumber);
+    if (pad) ctx.addIssue({ code: "custom", message: pad, path: ["padNumber"] });
   });
 
 type Sent = { ticketId: string; ticketNumber: string; status: string; created: boolean };
@@ -53,6 +58,7 @@ export async function submitDriverTicket(input: z.input<typeof ticketInput>): Pr
         quantity: t.quantity,
         unit_code: t.unitCode,
         external_reference: t.externalReference,
+        pad_number: t.padNumber,
         notes: t.notes,
         submission_key: t.submissionKey,
         confirm_duplicate: t.confirmDuplicate,

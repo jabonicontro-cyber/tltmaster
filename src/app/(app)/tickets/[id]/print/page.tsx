@@ -79,7 +79,8 @@ export default async function PrintedTicketPage({ params }: { params: Promise<{ 
     { label: words.Material, value: s.line_description },
     { label: "Quantity", value: `${trimNumber(t.quantity)} ${unitLabel(t.unit_code)}` },
     { label: "Order", value: s.without_dispatch ? s.order_number : `${s.order_number}, load ${s.load_number}` },
-    ...(t.external_reference ? [{ label: "Paper ticket", value: t.external_reference }] : []),
+    ...(t.external_reference ? [{ label: "Paper / scale ticket", value: t.external_reference }] : []),
+    ...(t.pad_number ? [{ label: "Pad ticket", value: String(t.pad_number) }] : []),
     ...(extras?.pitShown ? [{ label: "Pit ticket", value: extras.pitTicketNumber ?? "Not matched" }] : []),
     ...(stops ? [
       { label: "Arrived", value: timeOfDay(stops.arrived_at, timezone) || missing },

@@ -265,3 +265,112 @@ describe("printed copy of a ticket (TKP1)", () => {
     });
   });
 });
+
+describe("the pad ticket number on a delivery ticket (owner decision 2026-11-28: separate fields)", () => {
+  type T = { id: string; ticket_number: string; status: string; pad_number: string | null; external_reference: string; review_reasons: string[] };
+  const row = (s: Session, id: string) => s.query<T>("select id, ticket_number, status, pad_number::text, external_reference, review_reasons from public.delivery_tickets where id = $1", [id]).then((x) => x.rows[0]);
+
+  async function world(s: Session) {
+    const today = await businessToday(s);
+    const yesterday = addDays(today, -1);
+    const office = await s.createUser("office");
+    const f = await fleet(s, office, yesterday);
+    const order = await scheduledOrder(s, office, addDays(today, -2), addDays(today, 2), addDays(today, -2));
+    const loads: string[] = [];
+    const assignments: string[] = [];
+    for (const [start, end] of [["06:00", "07:00"], ["08:00", "09:00"], ["10:00", "11:00"]]) {
+      const l = await planLoad(s, order.id, yesterday, start, end, { planned_quantity: "22", unit_code: "ton" });
+      loads.push(l.load_id);
+      assignments.push(await assign(s, l.load_id, f.t1, null, f.d1));
+    }
+    // Only this test's pads (other runs' ranges are removed inside this rolled-back transaction).
+    await s.asAdmin();
+    await s.query("delete from public.ticket_pad_ranges where company_id = $1", [TOP_LINE]);
+    await s.as(office);
+    const pad = await reserve(s, 10);
+    const submit = (load: string, extra: Record<string, unknown> = {}) =>
+      s.query<{ r: { ticket_id: string; status: string } }>("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
+        load_id: load, order_line_id: order.materialLine, delivered_date: yesterday, delivered_time: "08:30", quantity: "22", unit_code: "ton",
+        external_reference: `SC-${randomUUID().slice(0, 6)}`, notes: "", truck_id: f.t1, trailer_id: null, driver_id: f.d1, submission_key: randomUUID(), confirm_duplicate: true, ...extra,
+      })]).then((x) => x.rows[0].r);
+    return { today, yesterday, office, f, order, loads, assignments, pad, submit };
+  }
+
+  it("is kept beside the scale ticket number; a printed, unused number raises nothing", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const t = await w.submit(w.loads[0], { pad_number: String(w.pad.first_number), external_reference: "SC-77001" });
+      expect(await row(s, t.ticket_id)).toMatchObject({ status: "submitted", pad_number: String(w.pad.first_number), external_reference: "SC-77001", review_reasons: [] });
+      // Without a pad number nothing changes from before.
+      const plain = await w.submit(w.loads[1]);
+      expect((await row(s, plain.ticket_id)).pad_number).toBeNull();
+      // Only digits.
+      expect((await pgError(w.submit(w.loads[2], { pad_number: "A12" }))).code).toBe("22023");
+    });
+  });
+
+  it("warns, never blocks, when the number was not printed or is already on another live ticket", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const unprinted = await w.submit(w.loads[0], { pad_number: String(w.pad.last_number + 500) });
+      expect(await row(s, unprinted.ticket_id)).toMatchObject({ status: "needs_review", review_reasons: ["pad_number_not_printed"] });
+      const first = await w.submit(w.loads[1], { pad_number: String(w.pad.first_number + 1) });
+      expect((await row(s, first.ticket_id)).status).toBe("submitted");
+      const dup = await w.submit(w.loads[2], { pad_number: String(w.pad.first_number + 1) });
+      expect(await row(s, dup.ticket_id)).toMatchObject({ status: "needs_review", review_reasons: ["duplicate_pad_number"] });
+      // A voided ticket no longer counts as the other one.
+      await s.query("select public.review_delivery_ticket($1, 'void', 'Entered twice (test)')", [first.ticket_id]);
+      await s.query("select public.review_delivery_ticket($1, 'void', 'Entered twice (test)')", [dup.ticket_id]);
+      const again = await w.submit(w.loads[2], { pad_number: String(w.pad.first_number + 1) });
+      expect((await row(s, again.ticket_id)).review_reasons).not.toContain("duplicate_pad_number");
+    });
+  });
+
+  it("follows corrections: kept when not sent, changed or cleared when sent", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const t = await w.submit(w.loads[0], { pad_number: String(w.pad.first_number + 2) });
+      const base = { load_id: w.loads[0], order_line_id: w.order.materialLine, delivered_date: w.yesterday, delivered_time: "08:30", quantity: "21", unit_code: "ton", external_reference: "SC-1", notes: "", truck_id: w.f.t1, trailer_id: null, driver_id: w.f.d1, confirm_duplicate: true };
+      const correct = (id: string, p: Record<string, unknown>) => s.query<{ r: { ticket_id: string } }>("select public.correct_delivery_ticket($1, $2::jsonb, 'Pad test') as r", [id, JSON.stringify({ ...base, ...p })]).then((x) => x.rows[0].r.ticket_id);
+      const kept = await correct(t.ticket_id, {});
+      expect((await row(s, kept)).pad_number).toBe(String(w.pad.first_number + 2));
+      const changed = await correct(kept, { pad_number: String(w.pad.first_number + 3) });
+      expect(await row(s, changed)).toMatchObject({ pad_number: String(w.pad.first_number + 3) });
+      expect((await row(s, changed)).review_reasons).not.toContain("duplicate_pad_number"); // its own earlier revisions do not count
+      const cleared = await correct(changed, { pad_number: "" });
+      expect((await row(s, cleared)).pad_number).toBeNull();
+      // The setting does not leak into a later insert in the same transaction.
+      const later = await w.submit(w.loads[1]);
+      expect((await row(s, later.ticket_id)).pad_number).toBeNull();
+    });
+  });
+
+  it("is entered by the driver too, and leaves pit matching on the scale ticket number", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const driver = await s.createUser("driver");
+      await s.query("update public.drivers set user_id = $2 where id = $1", [w.f.d1, driver]);
+      await s.as(driver);
+      const t = (await s.query<{ r: { ticket_id: string } }>("select public.driver_submit_ticket($1::jsonb) as r", [JSON.stringify({
+        assignment_id: w.assignments[0], order_line_id: w.order.materialLine, delivered_date: w.yesterday, delivered_time: "08:30",
+        quantity: "22", unit_code: "ton", external_reference: "SC-55123", pad_number: String(w.pad.first_number + 4), notes: "", submission_key: randomUUID(),
+      })])).rows[0].r;
+      await s.as(w.office);
+      expect(await row(s, t.ticket_id)).toMatchObject({ pad_number: String(w.pad.first_number + 4), external_reference: "SC-55123", status: "submitted" });
+      // A pit ticket numbered like the pad number does not match; the scale number does.
+      await s.asAdmin();
+      const pit = (await s.query<{ id: string }>("insert into public.company_locations (company_id, kind, name) values ($1, 'quarry', $2) returning id", [TOP_LINE, `Pad Pit ${randomUUID().slice(0, 6)} (test)`])).rows[0].id;
+      await s.as(w.office);
+      await s.query("select public.pit_ticket_upload($1::jsonb)", [JSON.stringify({ location_id: pit, file_name: "pad.csv", file_sha256: createHash("sha256").update(randomUUID()).digest("hex"),
+        columns: { "Ticket No": "ticket_number", Truck: "truck", Net: "quantity", UOM: "unit", Date: "date" },
+        rows: [
+          { row_number: 2, ticket_number: String(w.pad.first_number + 4), ticket_date: w.yesterday, truck: "x", quantity: "22", unit: "Tons" },
+          { row_number: 3, ticket_number: "SC-55123", ticket_date: w.yesterday, truck: "x", quantity: "22", unit: "Tons" },
+        ] })]);
+      const list = (await s.query<{ r: { rows: Array<{ ticket_number: string; state: string; ticket: { id: string } | null }> } }>("select public.pit_ticket_list($1::jsonb) as r", [JSON.stringify({ location_id: pit })])).rows[0].r;
+      const byNumber = Object.fromEntries(list.rows.map((r) => [r.ticket_number, r]));
+      expect(byNumber["SC-55123"].ticket?.id).toBe(t.ticket_id);
+      expect(byNumber[String(w.pad.first_number + 4)].ticket).toBeNull();
+    });
+  });
+});

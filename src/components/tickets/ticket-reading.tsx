@@ -103,7 +103,7 @@ export function TicketReading({ ticketId, photos, ai, correctHref }: { ticketId:
           {differs > 0 && (
             <p className="text-sm text-ink">
               {differs} value{differs === 1 ? "" : "s"} to check against the photo.{" "}
-              {correctHref && <Link href={correctHref} className="font-semibold text-brand-fg hover:underline">Correct the ticket</Link>}
+              {correctHref && <Link href={withSuggestion(correctHref, view.data.suggestion)} className="font-semibold text-brand-fg hover:underline">Correct the ticket</Link>}
               {correctHref ? " if the entry is wrong; accept it if the photo agrees." : ""}
             </p>
           )}
@@ -115,4 +115,13 @@ export function TicketReading({ ticketId, photos, ai, correctHref }: { ticketId:
       )}
     </section>
   );
+}
+
+/** The correction form, filled with the number read (pad or paper / scale number) for the person to check. */
+function withSuggestion(href: string, suggestion: { pad?: string; scale?: string } | undefined): string {
+  const q = new URLSearchParams();
+  if (suggestion?.pad) q.set("pad", suggestion.pad);
+  else if (suggestion?.scale) q.set("scale", suggestion.scale);
+  const qs = q.toString();
+  return qs ? `${href}${href.includes("?") ? "&" : "?"}${qs}` : href;
 }

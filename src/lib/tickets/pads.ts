@@ -90,6 +90,13 @@ export function timeOfDay(value: string | null | undefined, timeZone: string): s
   return new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(d);
 }
 
+/** The pad ticket number typed on a ticket: "" (none) or digits only (delivery_tickets.pad_number). */
+export function padNumberError(value: string | null | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return null;
+  return /^\d{1,9}$/.test(v) && Number(v) >= 1 ? null : "The pad ticket number is the red number on your printed blank ticket: digits only.";
+}
+
 /** Pages a count prints on. */
 export function pageCount(count: number): number {
   return Math.ceil(Math.max(0, count) / TICKETS_PER_PAGE);

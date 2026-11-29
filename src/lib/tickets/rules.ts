@@ -28,6 +28,8 @@ export const REVIEW_REASON_LABELS: Record<string, string> = {
   missing_external_reference: "No paper / scale ticket number was entered.",
   additional_ticket_for_load: "Another ticket already exists for this load.",
   duplicate_external_reference: "The paper / scale ticket number is already used on another ticket.",
+  pad_number_not_printed: "The pad ticket number is not one of the blank tickets this company printed.",
+  duplicate_pad_number: "The pad ticket number is already used on another ticket.",
 };
 
 /**
@@ -80,6 +82,16 @@ export const REVIEW_REASON_HELP: Record<string, ReasonHelp> = {
   },
   duplicate_external_reference: {
     why: "The same paper ticket number on two tickets usually means the delivery was entered twice.",
+    next: "Open the other ticket with that number. Void the duplicate, or correct the number if it was mistyped.",
+    who: "Office reviewer",
+  },
+  pad_number_not_printed: {
+    why: "Taviron printed and recorded every blank ticket number; a number outside them is usually mistyped or from another company's pad.",
+    next: "Check the red number on the paper ticket. Correct it if it was typed wrong; accept it if the paper really shows this number.",
+    who: "Office reviewer",
+  },
+  duplicate_pad_number: {
+    why: "Each printed blank ticket has its own number, so the same number on two tickets usually means the delivery was entered twice.",
     next: "Open the other ticket with that number. Void the duplicate, or correct the number if it was mistyped.",
     who: "Office reviewer",
   },

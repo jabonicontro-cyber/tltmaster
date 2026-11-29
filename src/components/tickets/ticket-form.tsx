@@ -26,6 +26,8 @@ export interface TicketFormValues {
   quantity: string;
   unitCode: string;
   externalReference: string;
+  /** The company's printed pad number (TKP1); "" for none. */
+  padNumber?: string;
   notes: string;
   truckId: string;
   trailerId: string;
@@ -111,6 +113,7 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
       quantity: v.quantity,
       unitCode: v.unitCode,
       externalReference: v.externalReference,
+      padNumber: v.padNumber ?? "",
       notes: v.notes,
       truckId: v.truckId,
       trailerId: v.trailerId || null,
@@ -212,8 +215,11 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
           <Field label={withoutDispatch ? "Time (optional)" : "Delivery time"} htmlFor="t-time" required={!withoutDispatch} error={fieldErrors.deliveredTime} className="sm:col-span-2">
             <Input id="t-time" type="time" value={v.deliveredTime} onChange={set("deliveredTime")} />
           </Field>
-          <Field label={say("Paper / scale ticket #")} htmlFor="t-ref" error={fieldErrors.externalReference} className="sm:col-span-2" hint="Leave blank only if there is none. It will be flagged.">
+          <Field label={say("Paper / scale ticket #")} htmlFor="t-ref" error={fieldErrors.externalReference} className="sm:col-span-2" hint="The pit's or scale's number. Leave blank only if there is none. It will be flagged.">
             <Input id="t-ref" maxLength={60} value={v.externalReference} onChange={set("externalReference")} autoComplete="off" />
+          </Field>
+          <Field label="Pad ticket #" htmlFor="t-pad" error={fieldErrors.padNumber} className="sm:col-span-2" hint="The red number on your company's printed blank ticket, if one was used.">
+            <Input id="t-pad" inputMode="numeric" maxLength={9} value={v.padNumber ?? ""} onChange={set("padNumber")} autoComplete="off" className="max-w-40 tabular" />
           </Field>
         </CardBody>
       </Card>

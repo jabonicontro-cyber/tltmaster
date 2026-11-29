@@ -24,7 +24,10 @@
 --
 -- Demo companies print the same way; their ranges are marked sample and the page says SAMPLE. Their numbers stay in
 -- the demo company (the counter is per company).
--- Additive (two tables, functions, one trigger). Works with the code before and after it.
+-- (3) The pad ticket number on a delivery ticket (delivery_tickets.pad_number; section 3 below).
+-- Additive (two tables, one nullable column, functions, two triggers; three ticket entry functions renamed to private
+-- and wrapped under their public names with the same arguments and results). Works with the code before it (the
+-- payloads simply carry no pad number) and after it.
 -- Reversible: supabase/rollbacks/20261120026100_printable_tickets.down.sql
 -- =============================================================================
 
@@ -265,3 +268,165 @@ revoke all on function public.ticket_pad_reserve(integer, uuid), public.ticket_p
   public.ticket_print_details(uuid) from public, anon;
 grant execute on function public.ticket_pad_reserve(integer, uuid), public.ticket_pad_set_start(bigint),
   public.ticket_print_details(uuid) to authenticated;
+
+-- =============================================================================
+-- (3) The pad ticket number on a delivery ticket (owner decision 2026-11-28, TKP1 question 1: separate fields).
+--
+-- delivery_tickets.pad_number is the company's own printed pad number ("Pad ticket #"), beside external_reference
+-- ("Paper / scale ticket #"), which stays the pit's scale ticket number: pit matching is unchanged. Entered by the
+-- driver or the office (the AI ticket reader only suggests it to a reviewer). Never blocks a ticket; it is flagged
+-- for office review (status needs_review) when:
+--   * pad_number_not_printed  the number is not in any range the company printed;
+--   * duplicate_pad_number    another live ticket of the company has the same pad number.
+-- How it reaches the row: the four public entry points (submit_delivery_ticket, driver_submit_ticket,
+-- submit_ticket_without_dispatch, correct_delivery_ticket) read "pad_number" from their payload into a
+-- transaction-local setting (tlt.pad_number) around the unchanged original body, and a BEFORE INSERT trigger applies
+-- it. The originals of the last three are kept as private.*_tkp1_base (renamed and moved; their bodies untouched);
+-- submit_delivery_ticket is three lines and is redefined in full. A payload without the key keeps a correction's
+-- previous pad number; an empty value clears it.
+-- =============================================================================
+
+alter table public.delivery_tickets add column if not exists pad_number bigint
+  check (pad_number is null or pad_number between 1 and 999999999);
+create index if not exists delivery_tickets_pad_number on public.delivery_tickets (company_id, pad_number) where pad_number is not null;
+
+create or replace function private.ticket_pad_number_apply()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_in      text := current_setting('tlt.pad_number', true);
+  v_reasons text[] := '{}';
+begin
+  if v_in is null or v_in = '~' then
+    -- Not given: a correction keeps the previous revision's pad number.
+    if new.supersedes_id is not null and new.pad_number is null then
+      select t.pad_number into new.pad_number from public.delivery_tickets t where t.id = new.supersedes_id and t.company_id = new.company_id;
+    end if;
+  elsif v_in = '' then
+    new.pad_number := null;
+  elsif v_in ~ '^[0-9]{1,9}$' and v_in::bigint >= 1 then
+    new.pad_number := v_in::bigint;
+  else
+    raise exception 'The pad ticket number is the number printed in red on your blank ticket: digits only.' using errcode = '22023';
+  end if;
+
+  if new.pad_number is not null and new.status in ('submitted', 'needs_review') then
+    if not exists (select 1 from public.ticket_pad_ranges r
+                    where r.company_id = new.company_id and new.pad_number between r.first_number and r.last_number) then
+      v_reasons := v_reasons || 'pad_number_not_printed'::text;
+    end if;
+    if exists (select 1 from public.delivery_tickets t
+                where t.company_id = new.company_id and t.pad_number = new.pad_number
+                  and t.ticket_number is distinct from new.ticket_number and t.status not in ('voided', 'superseded')) then
+      v_reasons := v_reasons || 'duplicate_pad_number'::text;
+    end if;
+    if cardinality(v_reasons) > 0 then
+      new.review_reasons := coalesce(new.review_reasons, '{}') || array(select x from unnest(v_reasons) x where not x = any (coalesce(new.review_reasons, '{}')));
+      if new.status = 'submitted' then
+        new.status := 'needs_review';
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.ticket_pad_number_apply() from public, anon, authenticated;
+drop trigger if exists c_ticket_pad_number on public.delivery_tickets;
+create trigger c_ticket_pad_number before insert on public.delivery_tickets
+  for each row execute function private.ticket_pad_number_apply();
+
+-- The payload's pad number, for the trigger: '~' = not given, '' = none, otherwise the typed value.
+create or replace function private.ticket_pad_number_set(p_payload jsonb)
+returns void
+language sql
+set search_path = ''
+as $$
+  select set_config('tlt.pad_number',
+    case when p_payload ? 'pad_number' then coalesce(trim(p_payload ->> 'pad_number'), '') else '~' end, true);
+$$;
+revoke all on function private.ticket_pad_number_set(jsonb) from public, anon, authenticated;
+
+-- The originals, unchanged, under a private name (grants removed: only the wrappers below call them).
+alter function public.driver_submit_ticket(jsonb) rename to driver_submit_ticket_tkp1_base;
+alter function public.driver_submit_ticket_tkp1_base(jsonb) set schema private;
+alter function public.submit_ticket_without_dispatch(jsonb) rename to submit_ticket_without_dispatch_tkp1_base;
+alter function public.submit_ticket_without_dispatch_tkp1_base(jsonb) set schema private;
+alter function public.correct_delivery_ticket(uuid, jsonb, text) rename to correct_delivery_ticket_tkp1_base;
+alter function public.correct_delivery_ticket_tkp1_base(uuid, jsonb, text) set schema private;
+revoke all on function private.driver_submit_ticket_tkp1_base(jsonb), private.submit_ticket_without_dispatch_tkp1_base(jsonb),
+  private.correct_delivery_ticket_tkp1_base(uuid, jsonb, text) from public, anon, authenticated;
+
+create or replace function public.submit_delivery_ticket(p_payload jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_company uuid;
+  v_out     jsonb;
+begin
+  perform private.require_permission('tickets.edit');
+  v_company := private.require_company();
+  perform private.ticket_pad_number_set(p_payload);
+  v_out := private.create_ticket(v_company, p_payload, 'office');
+  perform set_config('tlt.pad_number', '~', true);
+  return v_out;
+end;
+$$;
+
+create or replace function public.driver_submit_ticket(p_payload jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_out jsonb;
+begin
+  perform private.ticket_pad_number_set(p_payload);
+  v_out := private.driver_submit_ticket_tkp1_base(p_payload);
+  perform set_config('tlt.pad_number', '~', true);
+  return v_out;
+end;
+$$;
+
+create or replace function public.submit_ticket_without_dispatch(p_payload jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_out jsonb;
+begin
+  perform private.ticket_pad_number_set(p_payload);
+  v_out := private.submit_ticket_without_dispatch_tkp1_base(p_payload);
+  perform set_config('tlt.pad_number', '~', true);
+  return v_out;
+end;
+$$;
+
+create or replace function public.correct_delivery_ticket(p_ticket_id uuid, p_payload jsonb, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_out jsonb;
+begin
+  perform private.ticket_pad_number_set(p_payload);
+  v_out := private.correct_delivery_ticket_tkp1_base(p_ticket_id, p_payload, p_reason);
+  perform set_config('tlt.pad_number', '~', true);
+  return v_out;
+end;
+$$;
+
+revoke all on function public.submit_delivery_ticket(jsonb), public.driver_submit_ticket(jsonb),
+  public.submit_ticket_without_dispatch(jsonb), public.correct_delivery_ticket(uuid, jsonb, text) from public, anon;
+grant execute on function public.submit_delivery_ticket(jsonb), public.driver_submit_ticket(jsonb),
+  public.submit_ticket_without_dispatch(jsonb), public.correct_delivery_ticket(uuid, jsonb, text) to authenticated, service_role;

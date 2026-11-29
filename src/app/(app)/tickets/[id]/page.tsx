@@ -104,7 +104,10 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const sameReference = t.review_reasons.includes("duplicate_external_reference") && t.external_reference
     ? (((await (await createClient()).from("delivery_tickets").select("id, ticket_number").eq("external_reference", t.external_reference).neq("ticket_number", t.ticket_number).not("status", "in", "(voided,superseded)").limit(5)).data ?? []) as Array<{ id: string; ticket_number: string }>)
     : [];
-  const others: Record<string, Array<{ id: string; ticket_number: string }>> = { additional_ticket_for_load: loadTickets, duplicate_external_reference: sameReference };
+  const samePad = t.review_reasons.includes("duplicate_pad_number") && t.pad_number
+    ? (((await (await createClient()).from("delivery_tickets").select("id, ticket_number").eq("pad_number", t.pad_number).neq("ticket_number", t.ticket_number).not("status", "in", "(voided,superseded)").limit(5)).data ?? []) as Array<{ id: string; ticket_number: string }>)
+    : [];
+  const others: Record<string, Array<{ id: string; ticket_number: string }>> = { additional_ticket_for_load: loadTickets, duplicate_external_reference: sameReference, duplicate_pad_number: samePad };
 
   return (
     <>
@@ -142,6 +145,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
           <>
             <Link href={`/orders/${t.order_id}`} className="font-semibold text-ink hover:underline">{s.order_number}</Link>{s.without_dispatch ? "" : ` load ${s.load_number}`} · {s.customer_name}
             {t.external_reference ? <> · {say("Paper / scale ticket #")} <span className="font-semibold text-ink">{t.external_reference}</span></> : null}
+            {t.pad_number ? <> · Pad ticket # <span className="font-semibold text-ink tabular">{String(t.pad_number)}</span></> : null}
           </>
         }
         actions={
@@ -250,6 +254,8 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                   { label: s.time_entered === false ? "Delivered on" : "Delivered at", value: s.time_entered === false ? `${formatDate(s.load_date)} (time not entered)` : formatDateTime(t.delivered_at, timezone) },
                   { label: "Material / line", value: s.line_description + (s.line_unit_code && s.line_unit_code !== t.unit_code ? ` (order line in ${unitLabel(s.line_unit_code)})` : "") },
                   { label: say("Paper / scale ticket #"), value: t.external_reference },
+                  // The company's own printed blank ticket (TKP1), kept apart from the pit's scale number.
+                  { label: "Pad ticket #", value: t.pad_number ? String(t.pad_number) : "" },
                   s.without_dispatch
                     ? { label: "Job", value: `${s.order_number} · entered without dispatch` }
                     : {
