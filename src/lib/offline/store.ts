@@ -12,8 +12,12 @@ import type { Stop } from "@/lib/dispatch/wait-times";
 //
 // Browser storage can be missing or refuse writes (private mode, full disk); every call is wrapped and reports it.
 
-/** mistake: "Mistake on my ticket" (TM1), sent like a problem report, with its one optional photo after it. */
-export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake";
+/**
+ * mistake: "Mistake on my ticket" (TM1), sent like a problem report, with its one optional photo after it.
+ * scan: a ticket photo taken with "Scan ticket" without signal (SCAN1). It is never sent by itself: nothing is saved
+ * until the driver confirms, so My Day shows it as "Ticket photo waiting to be checked" until they do.
+ */
+export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake" | "scan";
 
 export interface OutboxItem {
   /** Also the idempotency key sent with the item. */
@@ -52,6 +56,15 @@ export interface SnapshotLoad {
   lines: Array<{ id: string; description: string; unit_code: string }>;
   /** Pickup and job site, or the order's stops in order (MK2) with a label each. */
   stops: Array<{ stop: Stop; arrivedAt: string | null; departedAt: string | null; label?: string }>;
+  /** The load's planned quantity and unit (SCAN1: the "Is that right?" check); older saved days have none. */
+  planned?: { quantity: number | string | null; unit: string | null };
+  /** Truck-day job (UX11): one ticket per trip, so earlier tickets are trips, not a reason to look elsewhere (SCAN1). */
+  perTrip?: boolean;
+  /**
+   * Numbers known for the load before its ticket is entered, matched against a scanned ticket number (SCAN1): the
+   * stops' references today; TKP1's pad numbers plug in here once they are recorded per load.
+   */
+  refs?: Array<{ number: string; label: string }>;
 }
 
 export interface DaySnapshot {
@@ -267,7 +280,8 @@ export function sentSummary(labels: readonly string[]): string {
  * the first item that fails for lack of a connection; an item Taviron refuses is kept as failed with its message.
  */
 export async function flushOutbox(userId: string, send: (item: OutboxItem) => Promise<SendOutcome>, s?: Store): Promise<{ sent: number; failed: number; network: boolean }> {
-  const waiting = readOutbox(userId, s).filter((i) => i.status === "waiting");
+  // A scanned ticket photo (SCAN1) waits for the driver's own Confirm; it is never sent by itself.
+  const waiting = readOutbox(userId, s).filter((i) => i.status === "waiting" && i.kind !== "scan");
   let sent = 0;
   let failed = 0;
   let network = false;

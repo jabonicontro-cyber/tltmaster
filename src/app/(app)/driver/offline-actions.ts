@@ -17,12 +17,14 @@ export async function loadOfflineDay(): Promise<DaySnapshot | null> {
   if (!home.ok) return null;
   const h = home.data;
   const todays = h.assignments.filter((a) => a.load.date === h.today);
-  const [forms, stops, insp, routeRes] = await Promise.all([
+  const [forms, stops, insp, routeRes, truckDays] = await Promise.all([
     Promise.all(todays.map((a) => (a.can_submit_ticket ? loadAssignmentForm(a.assignment_id) : Promise.resolve(null)))),
     stopTimesForLoads(todays.map((a) => a.load.id)),
     (async () => { const r = await (await createClient()).rpc("inspection_my_trucks"); return r.error ? [] : ((r.data ?? []) as Array<{ id: string; unit: string; pre_trip: boolean; post_trip: boolean; dump?: boolean }>); })(),
     // The order's stops (MK2), so taps at each stop work without signal too; empty before 20261120007800.
-    (async () => { const r = await (await createClient()).rpc("driver_load_stops"); return (r.error ? {} : (r.data ?? {})) as Record<string, Array<{ id?: string; seq: number; name: string }>>; })(),
+    (async () => { const r = await (await createClient()).rpc("driver_load_stops"); return (r.error ? {} : (r.data ?? {})) as Record<string, Array<{ id?: string; seq: number; name: string; reference?: string }>>; })(),
+    // Truck-day jobs (UX11): one ticket per trip (SCAN1 load matching); none before 20261120008600.
+    (async () => { const r = await (await createClient()).rpc("driver_truck_days"); return new Set((r.error ? [] : ((r.data ?? []) as Array<{ load_id: string }>)).map((t) => t.load_id)); })(),
   ]);
   const units = forms.find((f) => f?.ok)?.ok ? (forms.find((f) => f?.ok) as { ok: true; data: { units: DaySnapshot["units"] } }).data.units : [];
   return {
@@ -50,6 +52,9 @@ export async function loadOfflineDay(): Promise<DaySnapshot | null> {
           const s = stops.find((x) => x.loadId === a.load.id && x.stop === stop);
           return { stop, label, arrivedAt: s?.arrivedAt ?? null, departedAt: s?.departedAt ?? null };
         }),
+        planned: { quantity: a.load.planned_quantity, unit: a.load.unit_code },
+        perTrip: truckDays.has(a.load.id),
+        refs: (routeRes[a.load.id] ?? []).filter((r) => r.reference?.trim()).map((r) => ({ number: r.reference!.trim(), label: `the reference of stop ${r.seq} (${r.name})` })),
       };
     }),
     inspectionTrucks: insp
