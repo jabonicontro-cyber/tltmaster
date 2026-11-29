@@ -95,8 +95,7 @@ test("My Day: the tab bar never covers the page, and Report a safety incident is
   await signIn(page, "driver");
   await expect(page).toHaveURL(/\/driver$/);
   const safety = page.getByRole("link", { name: "Report a safety incident" });
-  // My Day reads the whole company's schedule for the driver's own shift (getMyShifts): slow on the shared test company.
-  await expect(safety).toBeVisible({ timeout: 45_000 });
+  await expect(safety).toBeVisible();
   expect((await safety.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const nav = await appTabs(page).boundingBox();

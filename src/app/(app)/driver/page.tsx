@@ -28,7 +28,7 @@ import { isPlatformAdmin } from "@/server/platform";
 import { addDays, formatDate, formatDateTime } from "@/lib/dates";
 import { DRIVER_TICKET_STATUS, REPORT_KIND_LABELS, REPORT_STATUS_LABELS, qualificationReminders, siteAddress } from "@/lib/driver/rules";
 import { trimNumber } from "@/lib/fleet/labels";
-import { nextLoad, nextLoadLine, preTripBanner, preTripProgress, reportEquipmentLabel, restrictedTrucks, todaysTrucks } from "@/lib/driver/my-day";
+import { dayLine, nextLoad, preTripBanner, preTripProgress, reportEquipmentLabel, restrictedTrucks, todaysTrucks } from "@/lib/driver/my-day";
 import { formatTime } from "@/lib/orders/schedule";
 import { reviewReasonLabel } from "@/lib/tickets/rules";
 import { requirePagePermission } from "@/server/auth";
@@ -344,7 +344,16 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   // of them still need their pre-trip ("Truck 103 done · Truck 101 still to inspect").
   const neededUnits = todaysTrucks(h.assignments, h.today);
   const idOfUnit = (unit: string | null | undefined) => inspRows.find((t) => t.unit === unit)?.id ?? null;
-  const next = nextLoad(h.assignments, h.today);
+  // Which loads are done, from what My Day already reads: a ticket, the job site left, or the planned window over
+  // without the driver on it (owner 2026-11-28: "Next: 7:30 AM" in the evening).
+  const nowTime = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: h.timezone }).format(readTime());
+  const stopRows = (loadId: string) => stopTimes.filter((t) => t.loadId === loadId);
+  const progress = {
+    nowTime,
+    delivered: (a: DriverAssignment) => stopRows(a.load.id).some((t) => t.kind === "site" && Boolean(t.departedAt)),
+    started: (a: DriverAssignment) => stopRows(a.load.id).some((t) => Boolean(t.arrivedAt)),
+  };
+  const next = nextLoad(h.assignments, h.today, progress);
   const preTrip = preTripProgress(inspRows, neededUnits);
   const preTripText = preTripBanner(preTrip);
   const preTripDue = preTripText !== null;
@@ -365,7 +374,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const isRestricted = (a: DriverAssignment) => !!a.truck && restricted.has(a.truck);
   // The load a ticket or report belongs to (by order and load number), for its "Tell the office" link and truck label.
   const loadOf = (order: string, load: string | number) => h.assignments.find((a) => a.order.number === order && String(a.load.number) === String(load)) ?? null;
-  const nextLine = next ? nextLoadLine(next, { pickup: routes[next.load.id]?.find((r) => r.kind === "pickup")?.name ?? pickups[next.load.id]?.name, site: siteLabel(next) }) : null;
+  const nextLine = dayLine(h.assignments, h.today, progress, (a) => ({ pickup: routes[a.load.id]?.find((r) => r.kind === "pickup")?.name ?? pickups[a.load.id]?.name, site: siteLabel(a) }))?.text ?? null;
   const shiftToday = shiftLine(shifts?.find((d) => d.date === h.today));
   const shiftTomorrow = shiftLine(shifts?.find((d) => d.date === addDays(h.today, 1)));
   // When this answer was read from Taviron: the phone says so once it may be out of date (docs/COMPANION_APP.md §4).
