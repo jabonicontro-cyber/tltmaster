@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { vocabulary } from "@/lib/industry";
-import { Camera, ClipboardCheck, FilePlus2, FileSpreadsheet } from "lucide-react";
+import { Camera, ClipboardCheck, FilePlus2, FileSpreadsheet, Printer } from "lucide-react";
 import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -79,8 +79,10 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title={words.documents}
         description={words.description}
-        actions={withoutDispatch && can(access, "tickets.edit") || reviewer ? (
+        actions={can(access, "tickets.edit") || reviewer ? (
           <>
+            {/* Blank numbered pads to print (TKP1): the people who enter tickets. */}
+            {can(access, "tickets.edit") && <ButtonLink href="/tickets/pads" variant="secondary" icon={<Printer className="size-4" aria-hidden />}>{say("Print blank tickets")}</ButtonLink>}
             {reviewer && <ButtonLink href="/tickets/pit" variant="secondary" icon={<FileSpreadsheet className="size-4" aria-hidden />}>Pit tickets</ButtonLink>}
             {withoutDispatch && can(access, "tickets.edit") && <ButtonLink href="/tickets/new" icon={<FilePlus2 className="size-4" aria-hidden />}>{words.enter}</ButtonLink>}
           </>

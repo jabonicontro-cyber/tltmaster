@@ -3,7 +3,8 @@ import { getSettings } from "@/server/data/settings";
 import { vocabulary } from "@/lib/industry";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Printer } from "lucide-react";
+import { ButtonLink } from "@/components/ui/button";
 import { TicketActions } from "@/components/tickets/ticket-actions";
 import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -145,6 +146,9 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         }
         actions={
           t.status !== "superseded" ? (
+            <>
+            {/* A printed copy for customers who want paper (TKP1): what this page shows, without prices. */}
+            <ButtonLink href={`/tickets/${t.id}/print`} variant="secondary" icon={<Printer className="size-4" aria-hidden />}>Print</ButtonLink>
             <TicketActions
               ticketId={t.id}
               ticketNumber={t.ticket_number}
@@ -154,6 +158,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
               caution={(reasons.length > 0 || pitDiffs.length > 0) && t.status !== "accepted"}
               queue={queue ? { nextHref: queue.nextId && queue.nextId !== t.id ? queueHref(queue.nextId) : null, doneHref: returnTo ?? "/tickets?view=check" } : null}
             />
+            </>
           ) : undefined
         }
       />
