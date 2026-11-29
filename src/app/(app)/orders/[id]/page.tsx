@@ -55,10 +55,10 @@ import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Order" };
 
-export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ back?: string; base_saved?: string; base_error?: string; pickup_saved?: string; pickup_error?: string }> }) {
+export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ back?: string; base_saved?: string; base_error?: string; pickup_saved?: string; pickup_error?: string; move?: string }> }) {
   const [say, access] = await Promise.all([getSay(), requirePagePermission("orders.view")]);
   const { id } = await params;
-  const { back, base_saved: baseSaved, base_error: baseError, pickup_saved: pickupSaved, pickup_error: pickupError } = await searchParams;
+  const { back, base_saved: baseSaved, base_error: baseError, pickup_saved: pickupSaved, pickup_error: pickupError, move: moveParam } = await searchParams;
   // Everything that needs only the order's id is read together (each reader still applies row-level security and the
   // permission checks below); what depends on the order or its loads follows in one more step.
   const [bases, orderBase, pickup, stops, companySettings, jobType, docs, detail, { timezone, today }, dispatch, readiness, urgency, origin] = await Promise.all([
@@ -192,7 +192,14 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               edit: can(access, "orders.edit"),
               schedule: can(access, "orders.schedule"),
               ownNewOrder: ownOrder,
+              // Move to another day: the dates and the loads together (orders.schedule and dispatch.edit).
+              move: can(access, "orders.schedule") && can(access, "dispatch.edit"),
             }}
+            openMove={moveParam === "1"}
+            // Delivery tickets are already in: the work has started, whatever the status says (owner walkthrough,
+            // ORD-1036). The actions stop offering "Mark dispatched" and lead with the next real step.
+            workStarted={loadTickets.some((t) => t.status !== "voided" && t.status !== "superseded")}
+            today={today}
             completionCheck={completionCheck}
             closedDays={closedDays}
             extra={canRepeat ? (

@@ -172,8 +172,9 @@ export function exceptionTitle(e: ExceptionItem): string {
 }
 
 /**
- * "Closed: Thanksgiving, Thu Nov 26. Loads 1 and 2 and the order's date are on that day. Nothing was moved; move them
- * to an open day, or keep them with a reason." (CD1: nothing is moved, canceled or sent automatically.)
+ * "Closed: Thanksgiving, Thu Nov 26. Loads 1 and 2 and the order's date are still on that day: closing a day never moves
+ * work by itself. Move them to an open day, or keep them with a reason." (CD1: nothing is moved, canceled or sent
+ * automatically; dispatcher walkthrough 2026-11-29: "Nothing was moved" read as an error.)
  */
 export function closedDayWorkText(e: Pick<ExceptionItem, "load_date" | "details">): string {
   const day = e.load_date ? `, ${formatDate(e.load_date)}` : "";
@@ -183,8 +184,9 @@ export function closedDayWorkText(e: Pick<ExceptionItem, "load_date" | "details"
     e.details.order_dates ? "the order's date" : "",
   ].filter(Boolean);
   const joined = parts.join(" and ");
-  const what = parts.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} ${parts.length === 1 && loads.length <= 1 ? "is" : "are"} on that day. ` : "";
-  return `Closed: ${String(e.details.closure ?? "closed day")}${day}. ${what}Nothing was moved; move ${parts.length === 1 && loads.length <= 1 ? "it" : "them"} to an open day, or keep ${parts.length === 1 && loads.length <= 1 ? "it" : "them"} with a reason.`;
+  const one = parts.length === 1 && loads.length <= 1;
+  const what = parts.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} ${one ? "is" : "are"} still on that day: closing a day never moves work by itself. ` : "";
+  return `Closed: ${String(e.details.closure ?? "closed day")}${day}. ${what}Move ${one ? "it" : "them"} to an open day, or keep ${one ? "it" : "them"} with a reason.`;
 }
 
 /** Why it needs attention: the record's own reasons plus key facts. */
@@ -254,7 +256,8 @@ export function exceptionAction(e: ExceptionItem, can: { ticketsEdit: boolean; d
     case "pit_not_ticketed":
       return { label: "Open the pit tickets", href: `/tickets/pit?${new URLSearchParams({ state: "not_ticketed", ...(e.details.location_id ? { pit: String(e.details.location_id) } : {}) })}` };
     case "closed_day_work":
-      return { label: "Open the day on the board", href: `/dispatch?date=${e.load_date ?? ""}` };
+      // The order's "Move to another day" moves its dates and loads together (dispatcher walkthrough 2026-11-29).
+      return can.dispatch ? { label: "Move to another day", href: `/orders/${e.order_id}?move=1` } : { label: "Open the day on the board", href: `/dispatch?date=${e.load_date ?? ""}` };
   }
 }
 

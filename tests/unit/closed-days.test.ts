@@ -90,10 +90,11 @@ describe("closed days: Command Center and Settings words", () => {
     expect(KIND_LABELS.closed_day_work).toBe("Scheduled on a closed day");
     const e = item({ closure: "Thanksgiving", load_numbers: [1, 2], order_dates: true });
     expect(exceptionTitle(e)).toBe("O-2026-0012 (Lakeshore Paving Co.) is scheduled on Thanksgiving");
-    expect(closedDayWorkText(e)).toBe("Closed: Thanksgiving, Nov 26, 2026. Loads 1 and 2 and the order's date are on that day. Nothing was moved; move them to an open day, or keep them with a reason.");
-    expect(closedDayWorkText(item({ closure: "Thanksgiving", load_numbers: [3], order_dates: false }))).toBe("Closed: Thanksgiving, Nov 26, 2026. Load 3 is on that day. Nothing was moved; move it to an open day, or keep it with a reason.");
-    expect(closedDayWorkText(item({ closure: "Thanksgiving", load_numbers: [], order_dates: true }))).toBe("Closed: Thanksgiving, Nov 26, 2026. The order's date is on that day. Nothing was moved; move it to an open day, or keep it with a reason.");
-    expect(exceptionAction(e, { ticketsEdit: false, dispatch: true })).toEqual({ label: "Open the day on the board", href: "/dispatch?date=2026-11-26" });
+    expect(closedDayWorkText(e)).toBe("Closed: Thanksgiving, Nov 26, 2026. Loads 1 and 2 and the order's date are still on that day: closing a day never moves work by itself. Move them to an open day, or keep them with a reason.");
+    expect(closedDayWorkText(item({ closure: "Thanksgiving", load_numbers: [3], order_dates: false }))).toBe("Closed: Thanksgiving, Nov 26, 2026. Load 3 is still on that day: closing a day never moves work by itself. Move it to an open day, or keep it with a reason.");
+    expect(closedDayWorkText(item({ closure: "Thanksgiving", load_numbers: [], order_dates: true }))).toBe("Closed: Thanksgiving, Nov 26, 2026. The order's date is still on that day: closing a day never moves work by itself. Move it to an open day, or keep it with a reason.");
+    expect(exceptionAction(e, { ticketsEdit: false, dispatch: true })).toEqual({ label: "Move to another day", href: `/orders/${e.order_id}?move=1` });
+    expect(exceptionAction(e, { ticketsEdit: false, dispatch: false })).toEqual({ label: "Open the day on the board", href: "/dispatch?date=2026-11-26" });
     expect(KIND_MODULE.closed_day_work).toBe("dispatch");
     expect(kindShown("closed_day_work", ["dispatch"])).toBe(false);
   });

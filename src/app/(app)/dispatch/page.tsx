@@ -1,3 +1,5 @@
+import { TickChecklistStep } from "@/components/getting-started/getting-started-card";
+import { checklistStorageKey } from "@/lib/getting-started";
 import { missingPreTrips } from "@/server/data/inspections";
 import Link from "next/link";
 import { DispatchBoard, type CrewSuggestion } from "@/components/dispatch/dispatch-board";
@@ -66,15 +68,24 @@ function ViewTabs({ view, date }: { view: View; date: string }) {
   );
 }
 
-/** Each urgent order's active assignments, as "Truck 101 · Daniel Ruiz (load 1, Nov 15, 8:00 AM)". */
-async function loadUrgentCrews(orderIds: string[]): Promise<Record<string, string[]>> {
+/**
+ * Each urgent order's active assignments, as "Truck 101 · Daniel Ruiz (load 1, Nov 15, 8:00 AM)", and how many of its
+ * planned loads still have no truck (so the card can say when every load is covered).
+ */
+async function loadUrgentCrews(orderIds: string[]): Promise<{ crews: Record<string, string[]>; open: Record<string, number> }> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("dispatch_assignments")
-    .select("order_id, truck_id, driver_id, order_loads(load_number, load_date, start_time)")
-    .eq("status", "active")
-    .in("order_id", orderIds);
-  if (error || !data?.length) return {};
+  const [{ data, error }, planned] = await Promise.all([
+    supabase
+      .from("dispatch_assignments")
+      .select("order_id, load_id, truck_id, driver_id, order_loads(load_number, load_date, start_time)")
+      .eq("status", "active")
+      .in("order_id", orderIds),
+    supabase.from("order_loads").select("id, order_id").eq("status", "planned").in("order_id", orderIds),
+  ]);
+  if (error || !data?.length) return { crews: {}, open: {} };
+  const covered = new Set((data as Array<{ load_id: string }>).map((a) => a.load_id));
+  const open: Record<string, number> = {};
+  if (!planned.error) for (const l of (planned.data ?? []) as Array<{ id: string; order_id: string }>) open[l.order_id] = (open[l.order_id] ?? 0) + (covered.has(l.id) ? 0 : 1);
   type Row = { order_id: string; truck_id: string; driver_id: string; order_loads: { load_number: number; load_date: string; start_time: string } | null };
   const rows = data as unknown as Row[];
   const [trucks, drivers] = await Promise.all([
@@ -89,7 +100,7 @@ async function loadUrgentCrews(orderIds: string[]): Promise<Record<string, strin
     const when = l ? ` (load ${l.load_number}, ${formatDate(l.load_date)}, ${formatTime(l.start_time)})` : "";
     (out[r.order_id] ??= []).push(`Truck ${truck.get(r.truck_id) ?? "?"} · ${driver.get(r.driver_id) ?? "driver"}${when}`);
   }
-  return out;
+  return { crews: out, open };
 }
 
 export default async function DispatchPage({ searchParams }: { searchParams: Promise<{ date?: string; load?: string; back?: string; horizon?: string; base?: string; view?: string; truck?: string; route?: string }> }) {
@@ -138,12 +149,14 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   const horizon = [1, 3, 7].includes(Number(h)) ? Number(h) : 1;
   const smartOpen = h !== undefined && [1, 3, 7].includes(Number(h));
   const base = bases.length > 1 ? parseBaseFilter(baseParam) : null;
+  // Smart Dispatch follows the day the board shows (dispatcher walkthrough 2026-11-29); a past day shows from today.
+  const smartFrom = date > today ? date : today;
   const [day, urgent, unscheduled, smart, health, weather, restrictions, noPreTrip, backFromShop, closedDays] = await Promise.all([
     getDispatchDay(date, base),
     listOpenUrgencies(),
     view === "board" ? listUnscheduledOrders() : Promise.resolve([]),
     // Three days at least, as before, so the board keeps its suggested crews on the next days; the panel shows `horizon`.
-    view !== "board" ? Promise.resolve({ error: "" }) : getSmartDispatchPlan(today, Math.max(horizon, 3)).catch((e: unknown) => {
+    view !== "board" ? Promise.resolve({ error: "" }) : getSmartDispatchPlan(smartFrom, Math.max(horizon, 3)).catch((e: unknown) => {
       // Details go to the server log; the board shows a plain message (no table or query names).
       console.error("Smart Dispatch failed", e);
       return { error: "Smart Dispatch suggestions are unavailable right now. The board below still works; try again in a moment." };
@@ -182,11 +195,11 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     creditHolds([...new Set(dayOrders.map((o) => o.customer_id).filter((c): c is string => Boolean(c)))]),
     // The urgent orders' trucks and drivers already on the board (walkthrough D7), so the card says it and offers
     // "Mark truck assigned" without leaving the board. Read with the person's session; empty when it cannot be read.
-    urgent?.length ? loadUrgentCrews(urgent.map((u) => u.order_id)).catch(() => ({})) : Promise.resolve({}),
+    urgent?.length ? loadUrgentCrews(urgent.map((u) => u.order_id)).catch(() => ({ crews: {}, open: {} })) : Promise.resolve({ crews: {}, open: {} }),
   ]);
   const creditHoldByOrder = Object.fromEntries(dayOrders.flatMap((o) => { const h = o.customer_id ? holds.get(o.customer_id) : undefined; return h ? [[o.id, creditHoldSentence(`${h.name} is ${holdSummary(h)}`)]] : []; }));
   // Smart Dispatch's panel covers today through the chosen period (the plans above may reach further for the board).
-  const smartTo = addDays(today, horizon - 1);
+  const smartTo = addDays(smartFrom, horizon - 1);
   const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
   const description = `${weekday}, ${formatDateLong(date)}${date === today ? ", today" : ""}. Plan loads for scheduled orders and assign a truck, trailer and driver to each.`;
 
@@ -196,7 +209,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     return (
       <>
         {header(description)}
-        {urgent !== null && <UrgentOrders items={urgent} canAcknowledge={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?view=timeline&date=${date}`} now={new Date().toISOString()} assignments={urgentCrews} />}
+        {urgent !== null && <UrgentOrders items={urgent} canAcknowledge={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?view=timeline&date=${date}`} now={new Date().toISOString()} assignments={urgentCrews.crews} openLoads={urgentCrews.open} />}
         <DispatchTimeline day={day} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} nowMinutes={nowMinutes} />
       </>
     );
@@ -205,17 +218,19 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
   return (
     <>
       {header(description)}
+      {/* Getting started: "Open tomorrow's plan" also ticks when the board is opened on tomorrow. */}
+      {date === addDays(today, 1) && access.companyId && <TickChecklistStep storageKey={checklistStorageKey(access.companyId, access.userId)} step="plan" />}
       {urgent === null ? (
         <p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">Urgent orders could not be loaded. Check the Command Center before planning.</p>
       ) : (
-        <UrgentOrders items={urgent} canAcknowledge={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?date=${date}`} now={new Date().toISOString()} assignments={urgentCrews} />
+        <UrgentOrders items={urgent} canAcknowledge={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?date=${date}`} now={new Date().toISOString()} assignments={urgentCrews.crews} openLoads={urgentCrews.open} />
       )}
       {/* The day's loads come right after urgent orders (walkthrough D6): Smart Dispatch is one line until opened, and the
           orders waiting for a date are listed under the board, with a one-line pointer here. */}
       {"error" in smart ? (
         <p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">{smart.error}</p>
       ) : (
-        <SmartDispatch plans={smart.plans.filter((p) => p.load.load_date <= smartTo)} from={smart.from} to={smartTo} horizon={horizon} canEdit={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?date=${date}`} faces={faces}
+        <SmartDispatch plans={smart.plans.filter((p) => p.load.load_date <= smartTo)} from={smart.from} to={smartTo} horizon={horizon} today={today} canEdit={can(access, "dispatch.edit")} timezone={timezone} back={`/dispatch?date=${date}`} faces={faces}
           hoursLink={can(access, "fleet.view")} approvers={can(access, "dispatch.edit") ? undefined : rolesPhrase(await rolesWith("dispatch.edit"))} defaultOpen={smartOpen} />
       )}
       {unscheduled !== null && unscheduled.length > 0 && (
@@ -246,7 +261,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
             <span className="font-semibold">No pre-trip inspection yet:</span> {noPreTrip.map((t) => `Truck ${t.unit}`).join(", ")}. They can still run; remind the driver. <Link href="/fleet/inspections" className="font-semibold underline">Inspections</Link>
           </p>
         )}
-        <DispatchBoard enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} closedDays={closedDays} />
+        <DispatchBoard enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} closedDays={closedDays} now={new Date().toISOString()} />
       </div>
       <div className="mt-5">
         {unscheduled === null ? (

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { ReturnLink } from "@/components/ui/return-link";
 import { CalendarRange, ClipboardList, Truck, Wrench } from "lucide-react";
 import { ReportActions } from "@/components/field-reports/report-actions";
+import { NotifyFleetPeople } from "@/components/field-reports/notify-fleet";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -9,7 +10,10 @@ import { DescriptionList } from "@/components/ui/description-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { REPORT_KIND_LABELS } from "@/lib/driver/rules";
-import { can } from "@/lib/permissions";
+import { can, ROLE_LABELS, type AppRole } from "@/lib/permissions";
+import { isSafetyReport } from "@/lib/fleet/readiness";
+import { loadDirectory } from "@/server/data/communications";
+import { rolesWith } from "@/server/permission-holders";
 import { requirePagePermission } from "@/server/auth";
 import { fieldReportPhotos, getFieldReport } from "@/server/data/field-reports";
 import { trailerWorkOrdersAvailable, workOrdersForReport } from "@/server/data/maintenance";
@@ -36,6 +40,15 @@ export default async function FieldReportPage({ params, searchParams }: { params
   const offerWorkOrder = linked.length === 0;
   const who = (u: string | null) => people[u ?? ""] ?? "Someone";
   const unit = r.equipment === "truck" ? r.snapshot.truck_unit : r.equipment === "trailer" ? r.snapshot.trailer_unit : null;
+  // A breakdown or inspection report keeps the unit from being assigned until it is resolved, but it does not take the
+  // unit out of service. Someone who may not change service status (fleet.service) is told who can, with a way to
+  // message them (owner 2026-11-09: the next step where it is needed).
+  const unsafeUnit = r.status !== "resolved" && isSafetyReport(r) && (r.equipment === "truck" || r.equipment === "trailer") ? `${r.equipment} ${unit ?? ""}`.trim() : null;
+  const askOthers = Boolean(unsafeUnit) && !can(access, "fleet.service");
+  const [serviceRoles, directory] = askOthers ? await Promise.all([rolesWith("fleet.service"), loadDirectory().catch(() => null)]) : [null, null];
+  const servicePeople = (directory ?? [])
+    .filter((p) => p.user_id !== access.userId && (serviceRoles ?? []).includes(p.role as AppRole))
+    .map((p) => ({ id: p.user_id, name: p.name, role: ROLE_LABELS[p.role as AppRole] ?? p.role }));
   return (
     <>
       <ReturnLink back={back} />
@@ -73,6 +86,26 @@ export default async function FieldReportPage({ params, searchParams }: { params
             ]} />
           </CardBody>
         </Card>
+        <div className="space-y-5">
+        {unsafeUnit && (
+          <Card>
+            <CardHeader title="Not safe to drive" description={`It cannot be assigned until this report is resolved. Taking ${unsafeUnit} out of service is a separate step.`} />
+            <CardBody className="space-y-3">
+              {can(access, "fleet.service") ? (
+                <p className="text-sm">You can take it out of service on the {r.equipment} record (Out of service).</p>
+              ) : (
+                <>
+                  <p className="text-sm">Your role cannot take it out of service. These people can (fleet service status):</p>
+                  {directory === null || serviceRoles === null ? (
+                    <p className="text-sm text-muted">The list of people could not be read. Ask the owner or the shop to take it out of service.</p>
+                  ) : (
+                    <NotifyFleetPeople people={servicePeople} unit={unsafeUnit!} reportId={r.id} canMessage={can(access, "comms.message")} />
+                  )}
+                </>
+              )}
+            </CardBody>
+          </Card>
+        )}
         <Card>
           <CardHeader title="Act on it" description="The report does not change anything by itself." />
           <CardBody className="flex flex-col gap-2">
@@ -89,6 +122,7 @@ export default async function FieldReportPage({ params, searchParams }: { params
             {can(access, "fleet.view") && r.trailer_id && r.equipment !== "truck" && <ButtonLink href={`/fleet/trailers/${r.trailer_id}`} variant="secondary" icon={<Truck className="size-4" />}>Trailer record and service status</ButtonLink>}
           </CardBody>
         </Card>
+        </div>
       </div>
     </>
   );

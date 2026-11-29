@@ -24,6 +24,7 @@ const RETURN_TARGETS: Array<{ prefix: string; label: string }> = [
   { prefix: "/billing", label: "Back to billing" },
   { prefix: "/order-to-cash", label: "Back to order to cash" },
   { prefix: "/dispatch", label: "Back to the dispatch board" },
+  { prefix: "/close-out", label: "Back to close-out" },
   { prefix: "/orders", label: "Back to orders" },
 ];
 

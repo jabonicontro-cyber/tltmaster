@@ -97,10 +97,10 @@ test("close the day: open items listed with fixes, carried over with a note, clo
   await expect(page.getByText("Fix or carry over the 2 open items, then close the day.")).toBeVisible();
   const close = page.getByRole("button", { name: /^Close \w+, \w+ \d+$/ });
   await expect(close).toBeDisabled();
-  const delivered = page.getByRole("listitem", { name: `${d.order.order_number}, load ${d.ran.load_number}: delivered, no ticket yet` });
-  await expect(delivered.getByRole("link", { name: "Enter the ticket" })).toHaveAttribute("href", `/tickets/new?load=${d.ran.load_id}`);
+  const delivered = page.getByRole("listitem", { name: `${d.order.order_number}, load ${d.ran.load_number}: planned to have ended, no ticket yet` });
+  await expect(delivered.getByRole("link", { name: "Enter the ticket" })).toHaveAttribute("href", new RegExp(`^/tickets/new\\?load=${d.ran.load_id}&back=%2Fclose-out`));
   const noTruck = page.getByRole("listitem", { name: `${d.order.order_number} tomorrow: 1 load with no truck` });
-  await expect(noTruck.getByRole("link", { name: "Assign a truck" })).toHaveAttribute("href", `/dispatch?date=${d.today}&load=${d.open.load_id}`);
+  await expect(noTruck.getByRole("link", { name: "Assign a truck" })).toHaveAttribute("href", new RegExp(`^/dispatch\\?date=${d.today}&load=${d.open.load_id}&back=%2Fclose-out`));
   await expect(page.getByText(/Nothing open: tickets waiting for review, trucks not released, open breakdowns\./)).toBeVisible();
   await shot(page, "close-out-open", true);
 
@@ -113,7 +113,7 @@ test("close the day: open items listed with fixes, carried over with a note, clo
   await line.getByRole("button", { name: "Carry over" }).click();
   await expect(line.getByText("Add a short note: why it waits, and who picks it up.")).toBeVisible();
   await line.getByRole("button", { name: "Cancel" }).click();
-  await carry(page, /delivered, no ticket yet$/, "Driver brings the paper ticket at 7 AM");
+  await carry(page, /planned to have ended, no ticket yet$/, "Driver brings the paper ticket at 7 AM");
   await carry(page, /tomorrow: 1 load with no truck$/, "Office calls a hired truck first thing");
   await shot(page, "close-out-carried", true);
   await expect(page.getByText("Everything left is carried over. Close the day to finish.")).toBeVisible();

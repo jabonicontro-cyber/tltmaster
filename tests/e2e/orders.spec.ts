@@ -74,7 +74,7 @@ test("create a direct order, confirm it, schedule it and take it through deliver
   await expect(page.getByText("Completed", { exact: true }).first()).toBeVisible();
   // Final: no more actions or edits.
   await expect(page.getByRole("link", { name: "Edit details" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Change schedule" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Change delivery date" })).toHaveCount(0);
 
   const history = page.getByRole("list", { name: "Order history" });
   await expect(history.getByText("Draft → Confirmed")).toBeVisible();

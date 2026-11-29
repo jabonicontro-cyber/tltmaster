@@ -13,6 +13,7 @@ import {
   type CloseOutItem, type CloseOutState,
 } from "@/lib/close-out";
 import { carryOver, closeDay } from "@/app/(app)/close-out/actions";
+import { withReturn } from "@/lib/safe-redirect";
 
 type Can = { ticketsEdit: boolean; dispatch: boolean; reports: boolean };
 
@@ -111,7 +112,10 @@ function Line({ item, state, can }: { item: CloseOutItem; state: CloseOutState; 
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fix = fixAction(item, can);
+  // Each fix opens its own screen with a way back to this day's close-out (dispatcher walkthrough 2026-11-29).
+  const action = fixAction(item, can);
+  const here = `/close-out?${new URLSearchParams({ day: state.day, ...(state.bases.length > 1 ? { base: state.base.id } : {}) })}`;
+  const fix = action ? { ...action, href: withReturn(action.href, here) } : null;
   const detail = itemDetail(item);
   const noteId = `note-${item.key.replace(/[^a-zA-Z0-9]/g, "-")}`;
 

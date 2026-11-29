@@ -47,7 +47,7 @@ export default async function TruckPage({ params, searchParams }: { params: Prom
     // What the fuel cost only with billing.view (owner 2026-11-12, SEC5); everyone else sees the gallons.
     loadFuel(fuelSince, today, t.id, { amounts: can(access, "billing.view") }).then((f) => ({ installed: f.installed, summary: truckFuelSummary(f.purchases), since: fuelSince }), () => null),
   ]);
-  const availability = vehicleAvailability(t, ctx.maintenance.openByTruck.get(t.id) ?? [], today);
+  const availability = vehicleAvailability(t, ctx.maintenance.openByTruck.get(t.id) ?? [], today, today, ctx.unsafeReports.get(t.id) ?? []);
   const restricted = availability.state === "restricted" || availability.state === "awaiting_clearance";
   const unit = new Map(trucks.map((x) => [x.id, x.unit_number]));
   const drivers = ((driverRows.data ?? []) as Array<{ id: string; name: string; primary_truck_id: string | null }>).map((d) => ({ id: d.id, name: d.name, truck: d.primary_truck_id ? unit.get(d.primary_truck_id) ?? null : null }));

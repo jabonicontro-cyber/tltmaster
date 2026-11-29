@@ -19,7 +19,8 @@ import {
 } from "@/lib/schemas/order";
 import { ORDER_STATUS_LABELS, orderReasonMissing, orderTransitionPermissions } from "@/lib/orders/status";
 import { NOTE_REQUIRED, URGENCY_LABELS, URGENCY_STATES } from "@/lib/orders/urgency";
-import { zonedTimeToUtc } from "@/lib/dates";
+import { OPERATIONAL_DATE_MESSAGE, formatDate, isOperationalDate, zonedTimeToUtc } from "@/lib/dates";
+import { pushSoon } from "@/server/push";
 import { priceConfirmedMessage } from "@/lib/orders/price-check";
 import { businessToday } from "@/server/data/settings";
 import { can, canSeeSalesTotals } from "@/lib/permissions";
@@ -34,6 +35,7 @@ import { createClient } from "@/server/supabase/server";
 import { creditGate, creditHolds, holdSummary, recordCreditOverride } from "@/server/credit";
 import { creditHoldSentence } from "@/lib/dispatch/board";
 import { deliveryLocationMessage, orderHasDeliveryLocation } from "@/server/orders/delivery-location";
+import { scheduleStandingOrder, type StandingScheduleResult } from "@/server/orders/standing-schedule";
 import type { EffectivePrice, OrderStatus } from "@/server/data/types";
 
 function revalidateOrder(id: string) {
@@ -193,12 +195,30 @@ export async function updateOrderDetails(input: OrderDetailsInput): Promise<Acti
   });
 }
 
+/**
+ * Planned loads that would fall outside the order's new dates (dispatcher walkthrough 2026-11-29: changing the order's
+ * date left its loads on the old, closed day). Refused with the loads named and where to move them; null when none.
+ */
+async function loadsOutsideNewDates(supabase: Awaited<ReturnType<typeof createClient>>, orderId: string, start: string, end: string) {
+  if (!start) return null;
+  const last = end || start;
+  const { data, error } = await supabase.from("order_loads").select("load_number, load_date").eq("order_id", orderId).eq("status", "planned").or(`load_date.lt.${start},load_date.gt.${last}`).order("load_date").order("load_number");
+  const rows = (data ?? []) as Array<{ load_number: number; load_date: string }>;
+  if (error || !rows.length) return null;
+  const names = rows.length === 1 ? `Load ${rows[0].load_number} is` : `Loads ${rows.slice(0, -1).map((r) => r.load_number).join(", ")} and ${rows[rows.length - 1].load_number} are`;
+  const days = [...new Set(rows.map((r) => formatDate(r.load_date)))].join(", ");
+  const message = `${names} on ${days}, outside the new dates. Use Move to another day to move the order with its loads, or move or cancel ${rows.length === 1 ? "that load" : "those loads"} on the board first. Nothing was saved.`;
+  return fail(message, { loadsOutside: `/dispatch?date=${rows[0].load_date}`, scheduledStart: "Outside the dates of planned loads." });
+}
+
 export async function updateOrderSchedule(input: OrderScheduleInput): Promise<ActionResult<{ editSeq: number }>> {
   return guard(async () => {
     const access = await assertPermission("orders.schedule");
     const parsed = orderScheduleInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const supabase = await createClient();
+    const outside = await loadsOutsideNewDates(supabase, parsed.data.orderId, parsed.data.scheduledStart, parsed.data.scheduledEnd);
+    if (outside) return outside;
     // A closed day (CD1): refused by the database; with a reason (Schedule on closed days) the day is kept and saved.
     const { data, error } = await withClosedDayKeep(supabase, parsed.data.orderId, parsed.data.closedDayReason, () => supabase.rpc("update_order_schedule", {
       p_order_id: parsed.data.orderId,
@@ -230,6 +250,8 @@ export async function scheduleOrderThenStatus(input: OrderScheduleInput & { from
     await assertAnyPermission(...orderTransitionPermissions(input.from, to));
     if (!parsed.data.scheduledStart) return fail("Choose a date.", { scheduledStart: "Choose a date." });
     const supabase = await createClient();
+    const outside = await loadsOutsideNewDates(supabase, parsed.data.orderId, parsed.data.scheduledStart, parsed.data.scheduledEnd);
+    if (outside) return outside;
     if (to === "scheduled") {
       const where = await orderHasDeliveryLocation(supabase, parsed.data.orderId);
       if (where && !where.has) return fail(deliveryLocationMessage(where.orderNumber));
@@ -256,7 +278,7 @@ export async function scheduleOrderThenStatus(input: OrderScheduleInput & { from
  * database re-checks the transition, the permission and the requirements
  * against the current row.
  */
-export async function setOrderStatus(input: OrderStatusInput & { from: OrderStatus }): Promise<ActionResult<{ status: OrderStatus; editSeq: number }>> {
+export async function setOrderStatus(input: OrderStatusInput & { from: OrderStatus }): Promise<ActionResult<{ status: OrderStatus; editSeq: number; standing?: StandingScheduleResult }>> {
   return guard(async () => {
     const parsed = orderStatusInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
@@ -283,7 +305,70 @@ export async function setOrderStatus(input: OrderStatusInput & { from: OrderStat
     if (error) return fail(dbErrorMessage(error));
     const r = data as { status: OrderStatus; edit_seq: number };
     revalidateOrder(parsed.data.orderId);
+    // A standing-job draft, once confirmed, is scheduled on its day with its loads (dispatcher walkthrough 2026-11-29),
+    // through the normal scheduling and load paths; what could not be done is said plainly.
+    if (input.from === "draft" && r.status === "confirmed") {
+      const standing = await scheduleStandingOrder(supabase, access, parsed.data.orderId);
+      if (standing) {
+        revalidatePath("/dispatch");
+        const now = (await supabase.from("orders").select("status, edit_seq").eq("id", parsed.data.orderId).maybeSingle()).data as { status: OrderStatus; edit_seq: number } | null;
+        return ok({ status: now?.status ?? r.status, editSeq: now?.edit_seq ?? r.edit_seq, standing }, standing.done ? standing.message : `${standing.message} Still to do: ${standing.left}`);
+      }
+    }
     return ok({ status: r.status, editSeq: r.edit_seq }, `Order marked ${ORDER_STATUS_LABELS[r.status].toLowerCase()}.`);
+  });
+}
+
+const moveInput = z.object({
+  orderId: z.uuid("Invalid order."),
+  expectedEditSeq: z.number().int().nonnegative(),
+  date: z.string().refine(isOperationalDate, OPERATIONAL_DATE_MESSAGE),
+  /** Why the work goes ahead on a closed day (CD1); only after the closed day was shown. */
+  closedDayReason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * "Move to another day" (dispatcher walkthrough 2026-11-29): the order's dates and its planned loads move together, by
+ * the same number of days, in one database step (public.move_order_to_day: orders.schedule and dispatch.edit, closed
+ * days, assignments re-checked at the new time; a load with a delivery ticket is never moved).
+ */
+export async function moveOrderToDay(input: z.input<typeof moveInput>): Promise<ActionResult<{ moved: number; editSeq: number }>> {
+  return guard(async () => {
+    await assertPermission("orders.schedule");
+    const access = await assertPermission("dispatch.edit");
+    const parsed = moveInput.safeParse(input);
+    if (!parsed.success) return validationFailure(parsed.error);
+    const { orderId, expectedEditSeq, date, closedDayReason } = parsed.data;
+    const supabase = await createClient();
+    const { data, error } = await withClosedDayKeep(supabase, orderId, closedDayReason, () => supabase.rpc("move_order_to_day", { p_order_id: orderId, p_date: date, p_expected_edit_seq: expectedEditSeq }));
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
+    if (error) return fail(error.code === "PGRST202" || error.code === "42883" ? "Moving an order needs a database update that is not installed yet. Change the dates and move each load on the board for now." : dbErrorMessage(error));
+    const r = data as { moved: number; changed: boolean; edit_seq: number };
+    pushSoon(); // a changed day tells the drivers already assigned
+    revalidateOrder(orderId);
+    revalidatePath("/dispatch");
+    if (!r.changed) return ok({ moved: 0, editSeq: r.edit_seq }, "It is already on that day.");
+    return ok({ moved: r.moved, editSeq: r.edit_seq }, `Moved to ${formatDate(date)}${r.moved ? ` with ${r.moved} ${r.moved === 1 ? "load" : "loads"}` : ""}.`);
+  });
+}
+
+/**
+ * Finish a confirmed standing-job order that could not be scheduled when it was confirmed (a closed day: with a reason
+ * from someone who may schedule on closed days). The same path as on confirming.
+ */
+export async function scheduleStandingAfterConfirm(input: { orderId: string; closedDayReason?: string }): Promise<ActionResult<StandingScheduleResult>> {
+  return guard(async () => {
+    const access = await assertAnyPermission("orders.schedule", "dispatch.edit");
+    if (!uuid.safeParse(input.orderId).success) return fail("Order not found.");
+    const reason = typeof input.closedDayReason === "string" ? input.closedDayReason.trim().slice(0, 500) : undefined;
+    const supabase = await createClient();
+    const r = await scheduleStandingOrder(supabase, access, input.orderId, reason);
+    revalidateOrder(input.orderId);
+    revalidatePath("/dispatch");
+    revalidatePath("/orders/standing/confirm");
+    if (!r) return fail("This order is not waiting to be scheduled from a standing job.");
+    if (!r.done) return fail(`${r.message} ${r.left ?? ""}`.trim(), r.closedDay ? { closedDay: r.closedDay.message, ...(r.closedDay.canKeep ? { closedDayKeep: "yes" } : {}) } : undefined);
+    return ok(r, r.message);
   });
 }
 

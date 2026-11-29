@@ -62,6 +62,8 @@ export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingH
         {closed.state && <ClosedDayPrompt id="repeat-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-semibold text-ink">Delivery {dates.length > 1 ? "days" : "day"}</legend>
+          {/* What the day does (dispatcher walkthrough 2026-11-29). */}
+          <p className="text-sm text-muted">One new draft for each day, with that day as the customer&apos;s requested delivery date. After you confirm a draft, schedule it for that day (Mark scheduled) so dispatch can plan its loads.</p>
           {dates.map((d, i) => (
             <div key={i} className="flex items-center gap-2">
               <label className="sr-only" htmlFor={`repeat-date-${i}`}>Delivery day {i + 1}</label>

@@ -68,8 +68,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         badges={<Badge tone={STATE_LABEL[state].tone}>{STATE_LABEL[state].label}</Badge>}
         actions={
           <>
-            <ButtonLink href={`/billing/invoices/${inv.id}/pdf`} variant="secondary" icon={<FileText className="size-4" />} target="_blank">View PDF</ButtonLink>
-            <ButtonLink href={`/billing/invoices/${inv.id}/pdf?download=1`} variant="ghost" icon={<Download className="size-4" />}>Download</ButtonLink>
+            <ButtonLink href={`/billing/invoices/${inv.id}/pdf`} prefetch={false} variant="secondary" icon={<FileText className="size-4" />} target="_blank">View PDF</ButtonLink>
+            <ButtonLink href={`/billing/invoices/${inv.id}/pdf?download=1`} prefetch={false} variant="ghost" icon={<Download className="size-4" />}>Download</ButtonLink>
           </>
         }
       />

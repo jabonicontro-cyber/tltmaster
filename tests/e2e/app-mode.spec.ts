@@ -118,11 +118,11 @@ test("quick actions: mark a driver report seen and acknowledge an urgent order, 
   await figure(page, "reports").click();
   const report = page.getByRole("list", { name: "Driver reports" }).getByRole("listitem").filter({ hasText: tag });
   await expect(report).toContainText("Not seen yet");
-  await report.getByRole("button", { name: "Mark as seen" }).click();
-  await expect(report.getByRole("status")).toContainText("Marked as seen. The driver sees that the office has it.");
+  await report.getByRole("button", { name: "Acknowledge" }).click();
+  await expect(report.getByRole("status")).toContainText("Acknowledged. The driver sees that the office has it.");
   await page.reload();
   await expect(page.getByRole("list", { name: "Driver reports" }).getByRole("listitem").filter({ hasText: tag })).toContainText("Seen");
-  await expect(page.getByRole("list", { name: "Driver reports" }).getByRole("listitem").filter({ hasText: tag }).getByRole("button", { name: "Mark as seen" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Driver reports" }).getByRole("listitem").filter({ hasText: tag }).getByRole("button", { name: "Acknowledge" })).toHaveCount(0);
 
   await page.goto("/today/urgent");
   const urgent = page.getByRole("list", { name: "Urgent items" }).getByRole("listitem", { name: new RegExp(`${f.orderNumber} is urgent`) });

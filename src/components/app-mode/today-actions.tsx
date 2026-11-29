@@ -64,15 +64,18 @@ export function AcknowledgeUrgentOrder({ urgencyId, orderId }: { urgencyId: stri
   );
 }
 
-/** A driver report nobody has seen: Mark as seen, which tells the driver the office has it (field_reports.manage). */
+/**
+ * A driver report nobody has seen: Acknowledge (the word the website uses), which tells the driver the office has it
+ * (field_reports.manage).
+ */
 export function MarkReportSeen({ reportId }: { reportId: string }) {
   return (
     <OneTap
-      label="Mark as seen"
+      label="Acknowledge"
       icon={<Eye className="size-5" />}
       testId="mark-report-seen"
       run={() => reviewFieldReport({ reportId, action: "acknowledge", note: "" })}
-      done="Marked as seen. The driver sees that the office has it. It stays open until it is resolved."
+      done="Acknowledged. The driver sees that the office has it. It stays open until it is resolved."
     />
   );
 }

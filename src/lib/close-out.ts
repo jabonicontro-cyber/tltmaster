@@ -70,7 +70,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function itemTitle(i: CloseOutItem): string {
   switch (i.kind) {
     case "no_ticket":
-      return `${loadRef(i)}: delivered, no ticket yet`;
+      // "Delivered" only when the driver tapped Left at the site; otherwise only the planned end has passed
+      // (dispatcher walkthrough 2026-11-29: the load may not have run at all).
+      return i.details.left_site ? `${loadRef(i)}: delivered, no ticket yet` : `${loadRef(i)}: planned to have ended, no ticket yet`;
     case "ticket_review":
       return `Ticket ${i.ticket_number ?? ""} (${loadRef(i)}) is waiting for review`;
     case "not_released":

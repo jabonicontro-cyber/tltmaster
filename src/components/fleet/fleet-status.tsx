@@ -8,6 +8,7 @@ const AVAILABILITY_TONE = {
   awaiting_clearance: "critical-soft",
   restricted: "critical",
   out_of_service: "red",
+  reported_unsafe: "critical",
   in_shop: "amber",
   available: "green",
 } as const;
