@@ -233,7 +233,8 @@ export default async function YardFuelPage() {
           </div>
 
           {fuelTypes && (
-            <Card className="mb-5">
+            <div id="fuel-by-truck" className="mb-5 scroll-mt-24">
+            <Card>
               <CardHeader title="Fuel by truck" description="Diesel or gasoline. Each fuel has its own price for profit: receipts count for their truck's fuel, yard fills for their tank's fuel." />
               <ul className="grid gap-x-6 gap-y-2 border-t border-line px-5 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3" aria-label="Fuel by truck">
                 {trucks.filter((t) => t.active).map((t) => {
@@ -247,6 +248,7 @@ export default async function YardFuelPage() {
                 })}
               </ul>
             </Card>
+            </div>
           )}
 
           <Card>

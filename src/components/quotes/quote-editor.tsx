@@ -28,7 +28,7 @@ import { quickCreateCustomer } from "@/app/(app)/customers/actions";
 import { loadOrderCustomerContext, saveOrderDraft } from "@/app/(app)/orders/actions";
 import { loadCustomerContext, saveQuoteDraft } from "@/app/(app)/quotes/actions";
 import { priceMaterialLines } from "@/app/(app)/quotes/pricing-actions";
-import { lineWarning, noPriceReason, percentLabel } from "@/lib/costs/calc";
+import { costPlaceLabel, lineWarning, noPriceReason, percentLabel } from "@/lib/costs/calc";
 import type { LinePricing } from "@/lib/costs/calc";
 import { haulsAggregate, vocabulary } from "@/lib/industry";
 import { defaultLineUnit } from "@/lib/line-defaults";
@@ -934,7 +934,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
                       )}
                       {calcShown && (
                         <span className="text-muted" data-testid="calculated-price">
-                          Calculated price{seesCosts && pr?.detail?.costCents !== null && pr?.detail?.costCents !== undefined ? `: cost ${formatCents(pr.detail.costCents)} + ${percentLabel(pr.detail.markupBp)} markup` : " (cost + markup)"}
+                          Calculated price{seesCosts && pr?.detail?.costCents !== null && pr?.detail?.costCents !== undefined ? `: cost ${formatCents(pr.detail.costCents)}${costPlaceLabel(pr.detail) ? ` ${costPlaceLabel(pr.detail)}` : ""} + ${percentLabel(pr.detail.markupBp)} markup` : " (cost + markup)"}
                         </span>
                       )}
                       {!cat && !calcShown && (l.materialId || l.chargeItemId || l.isCustom) && (typedPriceChecked

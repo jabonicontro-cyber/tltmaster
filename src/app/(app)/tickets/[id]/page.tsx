@@ -36,6 +36,7 @@ import { cn } from "@/lib/cn";
 import { ReturnLink } from "@/components/ui/return-link";
 import { returnTarget, withReturn } from "@/lib/safe-redirect";
 import { getSay } from "@/server/industry";
+import { formatUnitQuantity } from "@/lib/units";
 
 export async function generateMetadata() {
   return { title: (await getSay())("Delivery ticket") };
@@ -389,7 +390,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                           <Link href={`/tickets/${r.id}`} className="font-semibold hover:underline">{r.revision}</Link>
                           {r.id === t.id && <span className="ml-1 text-xs text-muted">(viewing)</span>}
                         </Td>
-                        <Td className="tabular">{trimNumber(r.quantity)} {r.unit_code}</Td>
+                        <Td className="tabular">{formatUnitQuantity(r.quantity, r.unit_code)}</Td>
                         <Td className="hidden sm:table-cell">{formatDateTime(r.delivered_at, timezone)}</Td>
                         <Td className="hidden md:table-cell">{r.external_reference || "–"}</Td>
                         <Td><TicketStatusBadge status={r.status} /></Td>

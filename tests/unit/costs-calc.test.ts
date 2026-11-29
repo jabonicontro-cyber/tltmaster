@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   calcPriceCents, fuelCostCents, fuelPriceLabel, groupProfit, lineWarning, marginBp, milesLabel, missingLabel, noPriceReason,
-  parseFuelPriceToMills, parseMpg, percentLabel, profitTotals, sortLoadsByMargin, weekStart, type ProfitLoad,
+  parseFuelPriceToMills, parseMpg, percentLabel, profitTotals, sortLoadsByMargin, toProfitLoad, weekStart, type ProfitLoad,
 } from "@/lib/costs/calc";
 import { costIncreaseRow, COST_INCREASE_HREF } from "@/lib/costs/command-center";
 import { EXPORT_SHEETS, readme, sheetsFor } from "@/lib/data-export";
@@ -90,7 +90,7 @@ describe("editor warnings", () => {
 
 const load = (o: Partial<ProfitLoad>): ProfitLoad => ({
   key: Math.random().toString(36), deliveredOn: "2026-11-24", orderId: "o", orderNumber: "ORD-1", customerName: "A", truckId: "t101", truckUnit: "101", hired: false,
-  driverName: "D", materials: "Stone", revenueCents: 10000, materialCostCents: 4000, hours: 1, timeCostCents: 3000, fixedCents: 500, miles: 20,
+  driverName: "D", materials: "Stone", loadCount: 1, tickets: 1, revenueCents: 10000, materialCostCents: 4000, hours: 1, timeCostCents: 3000, fixedCents: 500, miles: 20,
   milesSource: "straight", milesNote: "back_to_yard", fuelPriceMills: 4000, fuelPriceSource: "entered", mpg: 6, mpgSource: "typed", fuelCents: 1333,
   profitCents: 1167, marginBp: 1167, complete: true, missing: [], ...o,
 });
@@ -110,6 +110,17 @@ describe("profit per load", () => {
     expect(byWeek.map((g) => g.label)).toEqual(["Week of 2026-11-16", "Week of 2026-11-23"]);
     const sorted = sortLoadsByMargin(loads);
     expect(sorted.map((l) => l.customerName)).toEqual(["B", "A", "A", "C"]);
+  });
+  it("counts a ticket written in loads as that many loads (a 12-load ticket is 12 loads, not one)", () => {
+    const loads = [
+      load({ customerName: "A", loadCount: 12, revenueCents: 768000, profitCents: 300000, marginBp: 3906 }),
+      load({ customerName: "A", revenueCents: 58000, profitCents: 25000, marginBp: 4310 }),
+      load({ customerName: "B", loadCount: 3, complete: false, profitCents: null, marginBp: null, missing: ["miles"] }),
+    ];
+    expect(profitTotals(loads)).toMatchObject({ loads: 16, complete: 13 });
+    expect(groupProfit(loads, "customer").map((g) => [g.label, g.loads, g.incomplete])).toEqual([["A", 13, 0], ["B", 0, 3]]);
+    expect(toProfitLoad({ key: "k", delivered_on: "2026-11-24", load_count: "12", missing: [] }).loadCount).toBe(12);
+    expect(toProfitLoad({ key: "k", delivered_on: "2026-11-24", missing: [] }).loadCount).toBe(1);
   });
   it("labels miles and missing figures in plain words", () => {
     expect(milesLabel({ milesSource: "gps", milesNote: "gps" })).toBe("GPS miles");

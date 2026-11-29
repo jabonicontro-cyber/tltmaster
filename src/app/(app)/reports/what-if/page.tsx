@@ -1,3 +1,4 @@
+import { plural } from "@/lib/plural";
 import { redirect } from "next/navigation";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -83,7 +84,7 @@ export default async function WhatIfPage({ searchParams }: { searchParams: Promi
                     <dt className="text-muted">Per month, if they order the same</dt>
                     <dd className="text-2xl font-semibold tabular">{rate === null ? "–" : signed(rate)}</dd>
                   </dl>
-                  <p className="text-xs text-muted">From {formatCents(chosen.revenue_cents)} of delivered work for {chosen.name} on {chosen.loads} loads in the last 90 days. A price change can also change how much they order.</p>
+                  <p className="text-xs text-muted">From {formatCents(chosen.revenue_cents)} of delivered work for {chosen.name} on {plural(chosen.loads, "load")} in the last 90 days. A price change can also change how much they order.</p>
                 </>
               ) : <Notice title="No priced deliveries yet">Customer revenue appears once delivered loads have accepted, priced tickets.</Notice>}
             </CardBody>

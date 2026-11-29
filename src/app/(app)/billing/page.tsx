@@ -25,7 +25,6 @@ import {
 import { QBO_SUPPORT_SEND_MESSAGE } from "@/lib/accounting/qbo";
 import { cn } from "@/lib/cn";
 import { formatDate, formatDateTime, isIsoDate } from "@/lib/dates";
-import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
 import { formatTime } from "@/lib/orders/schedule";
 import { can } from "@/lib/permissions";
@@ -39,6 +38,7 @@ import { hrefShown } from "@/lib/modules";
 import { getModulesOff } from "@/server/modules";
 import { createInvoice } from "./invoices/actions";
 import { getSay } from "@/server/industry";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Billing" };
 
@@ -282,7 +282,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                         <div className="text-sm text-muted">{t.snapshot.customer_name}</div>
                       </Td>
                       <Td>
-                        <div className="font-semibold tabular">{trimNumber(t.quantity)} {t.unit_code}</div>
+                        <div className="font-semibold tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</div>
                         <div className="text-sm text-muted">{formatDateTime(t.delivered_at, board.timezone)}</div>
                       </Td>
                       <Td>

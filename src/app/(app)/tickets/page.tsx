@@ -26,6 +26,7 @@ import { businessToday, getSettings } from "@/server/data/settings";
 import { CHECK_FILTERS, listLoadsAwaitingTickets, listTickets, photoCounts, resourceNames, ticketCounts, ticketViewFromParams, TICKET_VIEWS, type CheckFilter, type TicketView } from "@/server/data/tickets";
 import { getSay } from "@/server/industry";
 import { moduleIsOn } from "@/server/modules";
+import { formatUnitQuantity } from "@/lib/units";
 
 export async function generateMetadata() {
   const s = await getSettings().catch(() => null);
@@ -236,7 +237,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
                         <div className="text-sm text-muted">{t.snapshot.customer_name}</div>
                       </Td>
                       <Td>
-                        <div className="font-semibold tabular">{trimNumber(t.quantity)} {t.unit_code}</div>
+                        <div className="font-semibold tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</div>
                         <div className="text-sm text-muted">{formatDateTime(t.delivered_at, timezone)}</div>
                       </Td>
                       <Td className="hidden md:table-cell">{t.snapshot.truck_unit ? `${t.snapshot.truck_unit}${t.snapshot.trailer_unit ? ` + ${t.snapshot.trailer_unit}` : ""}` : "No truck"} · {(t.driver_id ? names.drivers.get(t.driver_id) : null) ?? t.snapshot.driver_name ?? "no driver"}</Td>

@@ -91,7 +91,7 @@ export default async function CloseOutPage({ searchParams }: { searchParams: Pro
       </Card>
       <p className="mt-3 text-xs text-muted">
         {`Owners get one reminder if a base with work is not closed by ${formatTime(s.remind_at)}${can(access, "settings.manage") ? "" : " (set by an owner)"}.`}
-        {can(access, "settings.manage") && <> <Link href="/settings?tab=company#close-out" className="font-semibold text-brand-fg hover:underline">Change the time</Link></>}
+        {can(access, "settings.manage") && <> <Link href="/settings?tab=end-of-day" className="font-semibold text-brand-fg hover:underline">Change the time</Link></>}
       </p>
     </>
   );

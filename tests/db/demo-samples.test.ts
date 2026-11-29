@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { CASH_DONT_REMIND_NOTE, CASH_SAMPLE_NOTE, closeOutSample, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
+import { CASH_DONT_REMIND_NOTE, CASH_SAMPLE_NOTE, closeOutSample, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, SAMPLE_MATERIAL, SAMPLE_MATERIAL_NOTE, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -717,6 +717,39 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect((await as(dispatcher).rpc("cash_coming_in")).error?.code).toBe("42501");
     expect((await as(dispatcher).rpc("payment_reminder_drafts")).error?.code).toBe("42501");
     expect((await as(dispatcher).from("payment_reminders").select("id")).data).toEqual([]);
+  }, 180_000);
+  it("a hauling demo gets sample materials with costs at its pits, a markup, a cost increase and profit by material, once", async () => {
+    const db = as(w.owner);
+    const mats = await q<{ id: string; name: string; is_sample: boolean }>("select id, name, is_sample from public.materials where company_id = $1 and name like '%(sample)' order by name", [w.company]);
+    expect(mats.rows.map((m) => m.name)).toEqual(expect.arrayContaining([SAMPLE_MATERIAL, "Washed concrete sand (sample)", "Pea gravel 3/8 in (sample)"]));
+    expect(mats.rows.every((m) => m.is_sample)).toBe(true);
+    const lime = mats.rows.find((m) => m.name === SAMPLE_MATERIAL)!.id;
+    // Costs at the demo's own quarries and plants (one went up two days ago), and a markup on the limestone.
+    const costs = await q<{ location_id: string | null; kind: string | null; note: string }>(
+      "select c.location_id, l.kind, c.note from public.material_costs c left join public.company_locations l on l.id = c.location_id where c.company_id = $1 and c.material_id = $2", [w.company, lime]);
+    expect(costs.rows.length).toBeGreaterThanOrEqual(2);
+    expect(costs.rows.every((c) => c.kind === null || ["quarry", "plant"].includes(c.kind))).toBe(true);
+    expect(costs.rows.some((c) => c.note === "Sample cost increase (fictional)")).toBe(true);
+    expect((await q("select 1 from public.markup_entries where company_id = $1 and material_id = $2", [w.company, lime])).rowCount).toBe(1);
+    // An open order priced before the increase is on the list; the delivered one shows on Profit by material.
+    const below = (await db.rpc("orders_below_markup", { p_limit: 50 })).data as { items: Array<{ description: string }> };
+    expect(below.items.some((i) => i.description === SAMPLE_MATERIAL)).toBe(true);
+    const today = todayIn(TZ);
+    const loads = ((await db.rpc("profit_loads", { p_from: addDays(today, -30), p_to: today })).data ?? []) as Array<{ materials: string | null; material_cost_cents: number | null }>;
+    expect(loads.some((l) => l.materials === SAMPLE_MATERIAL && Number(l.material_cost_cents) > 0)).toBe(true);
+    // Once: a Refresh adds no material, cost, markup or order twice.
+    const sizes = async () => (await q<{ m: string; c: string; k: string; o: string }>(
+      "select (select count(*) from public.materials where company_id = $1) m, (select count(*) from public.material_costs where company_id = $1) c, (select count(*) from public.markup_entries where company_id = $1) k, (select count(*) from public.orders where company_id = $1 and job_instructions = $2) o",
+      [w.company, SAMPLE_MATERIAL_NOTE])).rows[0];
+    const before = await sizes();
+    expect(Number(before.o)).toBe(2);
+    expect((await db.rpc("demo_material_samples")).data).toBe(0);
+    await ensureFeatureSamples(db, today);
+    expect(await sizes()).toEqual(before);
+    // A real company is refused and left untouched.
+    const real = await q<{ n: string }>("select count(*) n from public.materials where company_id = $1", [TOP_LINE]);
+    expect((await as(w.realOwner).rpc("demo_material_samples")).error?.code).toBe("42501");
+    expect((await q<{ n: string }>("select count(*) n from public.materials where company_id = $1", [TOP_LINE])).rows[0].n).toBe(real.rows[0].n);
   }, 180_000);
   it("a demo day has open close-out items (a load delivered without a ticket, a ticket waiting, a truck not released) for the owner, dispatcher and office; a repeat adds none", async () => {
     const db = as(w.owner);

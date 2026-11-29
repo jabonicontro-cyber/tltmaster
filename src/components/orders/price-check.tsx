@@ -35,12 +35,12 @@ export function PriceCheckNotice({ check, canConfirm, canCorrect }: { check: Pri
     <Notice tone="warning" title="Price to be checked">
       <p>
         {check.copiedFrom
-          ? <>This order keeps the rates of {check.copiedFrom}, and today&apos;s price list is different (marked by {check.typedBy} on {check.typedAt}).</>
+          ? <>Taviron marked this on {check.typedAt} because the order keeps the rates of {check.copiedFrom}, and they differ from today&apos;s price list.</>
           : <>{check.typedBy} typed {check.lines.length === 1 ? "a price" : "prices"} without a price-list rate on {check.typedAt}.</>} The order can be
         dispatched and delivered; it is not billed until {canConfirm ? "you confirm" : "someone who sets prices or manages billing confirms"} the price.
       </p>
       {check.lines.length > 0 && (
-        <ul className="mt-1 list-disc pl-5" aria-label="Typed prices">
+        <ul className="mt-1 list-disc pl-5" aria-label={check.copiedFrom ? "Kept rates and today's price list" : "Typed prices"}>
           {check.lines.map((l) => <li key={l}>{l}</li>)}
         </ul>
       )}

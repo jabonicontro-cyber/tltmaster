@@ -305,7 +305,7 @@ function DraftRow({ d, canSend, preview }: { d: ReminderDraft; canSend: boolean;
           ) : d.to_emails.length === 0 ? (
             <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
               <Badge tone="critical-soft">No billing email</Badge>
-              <Link href={`/customers/${d.customer_id}`} className="font-semibold text-brand-fg underline-offset-2 hover:underline">Add a billing contact with an email</Link>
+              <Link href={`/customers/${d.customer_id}#contacts`} className="font-semibold text-brand-fg underline-offset-2 hover:underline">Add a billing contact with an email</Link>
             </p>
           ) : (
             <p className="mt-1 text-sm break-words">To {d.to_emails.join(", ")}</p>
