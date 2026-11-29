@@ -17,7 +17,7 @@ export async function loadDayRestrictions(date: string): Promise<DayRestrictions
   const [shop, reports, documents, timeOff, shifts, onLeave] = await Promise.all([
     settle(supabase.rpc("dispatch_shop_schedule", { p_from: date, p_to: date }), (d) => (d ?? []) as DayRestrictions["shop"], []),
     settle(
-      supabase.from("field_reports").select("equipment, truck_id, trailer_id, kind").in("status", ["open", "acknowledged"]),
+      supabase.from("field_reports").select("id, equipment, truck_id, trailer_id, kind").in("status", ["open", "acknowledged"]),
       (d) => (d ?? []) as DayRestrictions["reports"],
       [],
     ),

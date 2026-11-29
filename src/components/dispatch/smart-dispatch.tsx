@@ -15,7 +15,7 @@ import { HOS_CONFIRMATION } from "@/lib/hos";
 import { approveRecommendation, reconsiderRecommendations, rejectRecommendation } from "@/app/(app)/dispatch/actions";
 import type { BoardPlan, Candidate, ExclusionGroup } from "@/lib/dispatch/smart";
 import { HOS_NOTE } from "@/lib/dispatch/smart";
-import { formatDate } from "@/lib/dates";
+import { addDays, formatDate } from "@/lib/dates";
 import { withReturn } from "@/lib/safe-redirect";
 import { HoursLink } from "./hours-link";
 
@@ -234,7 +234,7 @@ function PlanCard({ plan, canEdit, timezone, back, faces, hoursLink, approvers }
  */
 const FOLD_KEY = "taviron.smart-dispatch";
 
-export function SmartDispatch({ plans, from, to, horizon, canEdit, timezone, back, faces = {}, hoursLink = false, approvers = "the Dispatcher role", defaultOpen = true }: { plans: BoardPlan[]; from: string; to: string; horizon: number; canEdit: boolean; timezone: string; back: string; /** Driver pictures by driver id. */ faces?: Record<string, Face>; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; /** Who may approve, for viewers who cannot ("the Owner / Administrator and Dispatcher roles"). */ approvers?: string; /** Folded to its one-line summary unless asked for (walkthrough D6: today's loads first); a remembered choice wins. */ defaultOpen?: boolean }) {
+export function SmartDispatch({ plans, from, to, horizon, canEdit, timezone, back, faces = {}, hoursLink = false, approvers = "the Dispatcher role", defaultOpen = true, today = from }: { /** The company's business date: the period choices offer Today and Tomorrow. */ today?: string; plans: BoardPlan[]; from: string; to: string; horizon: number; canEdit: boolean; timezone: string; back: string; /** Driver pictures by driver id. */ faces?: Record<string, Face>; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; /** Who may approve, for viewers who cannot ("the Owner / Administrator and Dispatcher roles"). */ approvers?: string; /** Folded to its one-line summary unless asked for (walkthrough D6: today's loads first); a remembered choice wins. */ defaultOpen?: boolean }) {
   const feasible = plans.filter((p) => p.proposal).length;
   // Loads left to the dispatcher (credit hold, offered to a hired truck): listed with their reason, never proposed.
   const held = plans.filter((p) => p.load.hold).length;
@@ -264,10 +264,18 @@ export function SmartDispatch({ plans, from, to, horizon, canEdit, timezone, bac
       </summary>
       {/* Outside the summary: links inside it would also toggle the section (nested interactive controls). */}
       <nav aria-label="Smart Dispatch period" className="flex justify-end border-b border-line/70 px-5 py-2 sm:px-6"><span className="flex gap-0.5 rounded-full bg-ink/[0.05] p-0.5 text-xs font-semibold">
-        {[1, 3, 7].map((d) => (
-          <Link key={d} href={`/dispatch?horizon=${d}`} aria-current={d === horizon ? "page" : undefined}
-            className={`inline-flex items-center rounded-full px-3 py-1 pointer-coarse:min-h-10 transition-colors ${d === horizon ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"}`}>
-            {d === 1 ? "Today" : `${d} days`}
+        {/* The period starts on the day the board shows (dispatcher walkthrough 2026-11-29), with Today and Tomorrow one
+            tap away; "3 days" and "7 days" run from the shown day. */}
+        {[
+          { key: "today", label: "Today", href: `/dispatch?date=${today}&horizon=1`, current: from === today && horizon === 1 },
+          { key: "tomorrow", label: "Tomorrow", href: `/dispatch?date=${addDays(today, 1)}&horizon=1`, current: from === addDays(today, 1) && horizon === 1 },
+          ...(from > addDays(today, 1) ? [{ key: "day", label: formatDate(from), href: `/dispatch?date=${from}&horizon=1`, current: horizon === 1 }] : []),
+          { key: "3", label: "3 days", href: `/dispatch?date=${from}&horizon=3`, current: horizon === 3 },
+          { key: "7", label: "7 days", href: `/dispatch?date=${from}&horizon=7`, current: horizon === 7 },
+        ].map((c) => (
+          <Link key={c.key} href={c.href} aria-current={c.current ? "page" : undefined}
+            className={`inline-flex items-center rounded-full px-3 py-1 pointer-coarse:min-h-10 transition-colors ${c.current ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"}`}>
+            {c.label}
           </Link>
         ))}
       </span></nav>

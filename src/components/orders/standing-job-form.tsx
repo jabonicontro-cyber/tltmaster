@@ -80,7 +80,7 @@ export function StandingJobForm({ initial, orders, fixedOrder, prepareDay, today
             <p className="mt-0.5 text-sm text-muted">{fixedOrder.label}</p>
           </div>
         ) : (
-          <Field label="Order copied each week" htmlFor="sj-order" required error={errors.sourceOrderId} hint="Its customer, job site, contact, instructions, materials, quantities and rates are copied. The PO is left empty.">
+          <Field label="Order copied each week" htmlFor="sj-order" required error={errors.sourceOrderId} hint="Its customer, job site, contact, instructions, materials and rates are copied. The PO is left empty. Quantities follow the loads a day (below).">
             <Select id="sj-order" value={v.sourceOrderId} onChange={(e) => set("sourceOrderId", e.target.value)}>
               <option value="">Choose an order…</option>
               {orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -116,7 +116,7 @@ export function StandingJobForm({ initial, orders, fixedOrder, prepareDay, today
         </div>
         {v.jobType === "loads" ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Loads a day" htmlFor="sj-loads" required error={errors.loadsPerDay}>
+            <Field label="Loads a day" htmlFor="sj-loads" required error={errors.loadsPerDay} hint="Each day's order gets this many loads. Lines priced per load get this quantity; lines in tons or yards get loads a day times the tons or yards each load of the copied order carries (when all its loads carry the same). Otherwise the copied quantity stays, to check before confirming.">
               <Input id="sj-loads" type="number" inputMode="numeric" min={1} max={200} value={v.loadsPerDay ?? ""} onChange={(e) => set("loadsPerDay", e.target.value === "" ? null : Number(e.target.value))} />
             </Field>
             <Field label="First load at" htmlFor="sj-first" hint="Optional">
@@ -142,7 +142,7 @@ export function StandingJobForm({ initial, orders, fixedOrder, prepareDay, today
             {errors.startTimes && <p className="text-sm text-red-700" role="alert">{errors.startTimes}</p>}
           </div>
         )}
-        <p className="text-sm text-muted">Each day&apos;s draft says: {planLabel({ job_type: v.jobType, loads_per_day: v.loadsPerDay, start_times: starts }) || "nothing yet"}.</p>
+        <p className="text-sm text-muted">Each day&apos;s draft says: {planLabel({ job_type: v.jobType, loads_per_day: v.loadsPerDay, start_times: starts }) || "nothing yet"}. When someone confirms it, the order is scheduled on its day with these {v.jobType === "truck_day" ? "trucks" : "loads"}, ready to assign.</p>
       </fieldset>
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">

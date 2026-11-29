@@ -127,8 +127,57 @@ export function standingConfirmRow(drafts: Array<{ order_number: string; custome
     label: "Standing jobs to confirm",
     count: drafts.length,
     urgent: 0,
-    owner: "Office: confirm next week's orders before dispatch plans them",
+    // Dispatchers and the office both confirm them (orders.create or orders.edit), so the row names no single role
+    // (dispatcher walkthrough 2026-11-29).
+    owner: "Dispatch or office: confirm next week's orders; each is then scheduled on its day with its loads",
     example: `${first.order_number}${first.customer_name ? `, ${first.customer_name}` : ""}`,
     href: "/orders/standing/confirm",
   };
+}
+
+const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const toHhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/**
+ * The per-load quantity of the order a standing job copies: the planned quantity every planned load shares, in one unit.
+ * Null when its loads differ, have none, or use different units (nothing is guessed). The same rule as
+ * private.standing_line_quantity (20261120027100), which sets the draft's line quantities from it.
+ */
+export function perLoadQuantity(loads: ReadonlyArray<{ planned_quantity: number | string | null; unit_code: string | null }>): { quantity: string; unit: string } | null {
+  if (!loads.length) return null;
+  const first = loads[0];
+  if (first.planned_quantity === null || first.planned_quantity === "" || !first.unit_code) return null;
+  const q = Number(first.planned_quantity);
+  if (!Number.isFinite(q) || q <= 0) return null;
+  const same = loads.every((l) => l.unit_code === first.unit_code && l.planned_quantity !== null && l.planned_quantity !== "" && Number(l.planned_quantity) === q);
+  return same ? { quantity: String(q), unit: first.unit_code } : null;
+}
+
+export type StandingDayPlan =
+  | { kind: "loads"; loads: Array<{ start: string; end: string; quantity: string | null; unit: string | null }> }
+  | { kind: "truck_day"; starts: string[]; end: string };
+
+/**
+ * The work a confirmed standing-job order gets on its day (dispatcher walkthrough 2026-11-29: confirmed drafts were left
+ * with no loads). Loads a day: that many loads, each at the first-load time (or the order's delivery window, or 7:00 AM)
+ * for one hour (the board's default for a new load), with the per-load quantity when it is known. Trucks for the day:
+ * one truck per start time, until the order's window end or 5:00 PM (the "Add trucks" default), or an hour after the
+ * last start when that is later. Dispatch adjusts the times and assigns trucks on the board, as for any order.
+ */
+export function standingDayPlan(
+  p: Pick<StandingPattern, "job_type" | "loads_per_day" | "start_times">,
+  order: { window_start: string | null; window_end: string | null },
+  perLoad: { quantity: string; unit: string } | null,
+): StandingDayPlan {
+  if (p.job_type === "truck_day") {
+    const starts = p.start_times.length ? p.start_times.map((t) => t.slice(0, 5)).sort() : ["06:30"];
+    const last = toMinutes(starts[starts.length - 1]);
+    const wanted = order.window_end ? order.window_end.slice(0, 5) : "17:00";
+    const end = toMinutes(wanted) > last ? wanted : toHhmm(Math.min(last + 60, 23 * 60 + 59));
+    return { kind: "truck_day", starts, end };
+  }
+  const start = p.start_times[0]?.slice(0, 5) || order.window_start?.slice(0, 5) || "07:00";
+  const end = toHhmm(Math.min(toMinutes(start) + 60, 23 * 60 + 59));
+  const n = Math.max(1, p.loads_per_day ?? 1);
+  return { kind: "loads", loads: Array.from({ length: n }, () => ({ start, end, quantity: perLoad?.quantity ?? null, unit: perLoad?.unit ?? null })) };
 }

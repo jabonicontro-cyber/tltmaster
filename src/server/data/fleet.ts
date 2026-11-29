@@ -1,7 +1,7 @@
 import "server-only";
 import { addDays } from "@/lib/dates";
 import { documentAttention, vehicleAvailability, type DocumentKind, type OpenWorkOrder } from "@/lib/fleet/availability";
-import { driverNotReadyText, driverReadyOn, notReadyText, summarizeDriversReady, vehicleReadyOn, type DriverDayReadiness, type ReadinessTimeOff, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
+import { driverNotReadyText, driverReadyOn, notReadyText, safetyReportsOf, summarizeDriversReady, vehicleReadyOn, type DriverDayReadiness, type ReadinessReport, type ReadinessTimeOff, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
 import type { EquipmentRowExtra } from "@/components/fleet/equipment-views";
 import { driverReadiness, EXPIRY_WARNING_DAYS } from "@/lib/fleet/eligibility";
 import { TRAILER_TYPES, TRUCK_TYPES } from "@/lib/fleet/labels";
@@ -243,11 +243,18 @@ export async function fleetOverview(opts: { shop?: "maintenance" | "dispatch" | 
     }
     return null;
   };
-  const [trucks, trailers, drivers, shop] = await Promise.all([
+  // Unresolved breakdown and inspection reports (a driver said the unit is not safe to drive): the unit cannot run until
+  // the report is resolved, as in the assign window. Read with the person's session (field_reports.view); empty without.
+  const reportsRead = async (): Promise<ReadinessReport[]> => {
+    const r = await supabase.from("field_reports").select("equipment, truck_id, trailer_id, kind").in("status", ["open", "acknowledged"]).in("kind", ["breakdown", "inspection_issue"]);
+    return r.error ? [] : ((r.data ?? []) as ReadinessReport[]);
+  };
+  const [trucks, trailers, drivers, shop, reports] = await Promise.all([
     supabase.from("trucks").select("id, unit_number, active, service_status, out_of_service_reason, out_of_service_since, expected_return_date, weight_capacity, volume_capacity, capacity_verified_at"),
     supabase.from("trailers").select("id, unit_number, active, service_status, out_of_service_reason, out_of_service_since, expected_return_date, weight_capacity, volume_capacity, capacity_verified_at"),
     listDrivers({}),
     shopRead(),
+    reportsRead(),
   ]);
   if (trucks.error || trailers.error) throw new Error("Could not load the fleet.");
   type Eq = Pick<TruckRow, "id" | "unit_number" | "active" | "service_status" | "out_of_service_reason" | "out_of_service_since" | "expected_return_date" | "weight_capacity" | "volume_capacity" | "capacity_verified_at">;
@@ -258,7 +265,7 @@ export async function fleetOverview(opts: { shop?: "maintenance" | "dispatch" | 
       const id = kind === "truck" ? w.truck_id : w.trailer_id;
       if (id) byUnit.set(id, [...(byUnit.get(id) ?? []), w]);
     }
-    const day = active.map((r) => ({ unit: r, r: vehicleReadyOn(r, byUnit.get(r.id) ?? [], today, today) }));
+    const day = active.map((r) => ({ unit: r, r: vehicleReadyOn(r, byUnit.get(r.id) ?? [], today, today, safetyReportsOf(kind, r.id, reports)) }));
     return {
       active: active.length,
       inService: active.filter((r) => r.service_status === "in_service").length,
@@ -269,7 +276,7 @@ export async function fleetOverview(opts: { shop?: "maintenance" | "dispatch" | 
        * units out of service are known; `readyToday` is then null and the list says so.
        */
       notReadyToday: day
-        .filter((d) => (shop === null ? d.unit.service_status === "out_of_service" : !d.r.ready))
+        .filter((d) => (shop === null ? d.unit.service_status === "out_of_service" || d.r.reason === "safety_report" : !d.r.ready))
         .map((d) => ({ id: d.unit.id, unit_number: d.unit.unit_number, reason: notReadyText(kind, d.r) ?? `${kind === "truck" ? "Truck" : "Trailer"} is out of service.` })),
       outOfService: active.filter((r) => r.service_status === "out_of_service"),
       capacityUnknown: active.filter((r) => r.weight_capacity === null && r.volume_capacity === null).length,
@@ -371,11 +378,24 @@ export interface FleetContext {
   driverByTruck: Map<string, { id: string; name: string }>;
   maintenance: { available: boolean; openByTruck: Map<string, OpenWorkOrder[]>; pmByTruck: Map<string, { overdue: number; dueSoon: number; unknown: number }> };
   documents: { available: boolean; byVehicle: Map<string, VehicleDocumentRow[]> };
+  /**
+   * Unresolved breakdown and inspection reports (a driver said it is not safe to drive) by truck or trailer id: the
+   * unit cannot run until resolved. Readable with field_reports.view; empty without it (assign_load still refuses it).
+   */
+  unsafeReports: Map<string, Array<{ id: string; kind: string }>>;
+}
+
+/** One truck's or trailer's unresolved breakdown and inspection reports (empty when they cannot be read). */
+export async function unsafeReportsOf(kind: "truck" | "trailer", id: string): Promise<Array<{ id: string; kind: string }>> {
+  const supabase = await createClient();
+  const r = await supabase.from("field_reports").select("id, kind").eq("equipment", kind).eq(kind === "truck" ? "truck_id" : "trailer_id", id)
+    .in("status", ["open", "acknowledged"]).in("kind", ["breakdown", "inspection_issue"]);
+  return r.error ? [] : ((r.data ?? []) as Array<{ id: string; kind: string }>);
 }
 
 export async function fleetContext(opts: { maintenance: boolean }): Promise<FleetContext> {
   const supabase = await createClient();
-  const [{ today }, drivers, open, pm, docs] = await Promise.all([
+  const [{ today }, drivers, open, pm, docs, reports] = await Promise.all([
     businessToday(),
     optionalRows<{ id: string; name: string; primary_truck_id: string | null }>(() =>
       supabase.from("drivers").select("id, name, primary_truck_id").eq("active", true).not("primary_truck_id", "is", null)),
@@ -388,6 +408,8 @@ export async function fleetContext(opts: { maintenance: boolean }): Promise<Flee
       ? optionalRows<{ truck_id: string; state: string; readings_stale: boolean }>(() => supabase.rpc("maintenance_pm_status"))
       : Promise.resolve({ available: false, rows: [] }),
     optionalRows<VehicleDocumentRow>(() => allRows(() => supabase.from("vehicle_documents").select("*").is("archived_at", null).order("expires_on", { ascending: true, nullsFirst: false }).order("id"))),
+    optionalRows<{ id: string; kind: string; truck_id: string | null; trailer_id: string | null; equipment: string }>(() =>
+      supabase.from("field_reports").select("id, kind, equipment, truck_id, trailer_id").in("status", ["open", "acknowledged"]).in("kind", ["breakdown", "inspection_issue"])),
   ]);
   // Parts still on order (20261120012300), for the "Part on order: …, expected …" note; none when it cannot be read.
   const waiting = opts.maintenance && open.rows.some((w) => w.status === "awaiting_parts")
@@ -414,11 +436,17 @@ export async function fleetContext(opts: { maintenance: boolean }): Promise<Flee
     const key = (d.truck_id ?? d.trailer_id)!;
     byVehicle.set(key, [...(byVehicle.get(key) ?? []), d]);
   }
+  const unsafeReports = new Map<string, Array<{ id: string; kind: string }>>();
+  for (const r of reports.rows) {
+    const key = r.equipment === "trailer" ? r.trailer_id : r.truck_id;
+    if (key) unsafeReports.set(key, [...(unsafeReports.get(key) ?? []), { id: r.id, kind: r.kind }]);
+  }
   return {
     today,
     driverByTruck,
     maintenance: { available: open.available && pm.available, openByTruck, pmByTruck },
     documents: { available: docs.available, byVehicle },
+    unsafeReports,
   };
 }
 
@@ -506,7 +534,7 @@ export function buildDirectory<T extends TruckRow | TrailerRow>(
   for (const e of rows) {
     const open = kind === "truck" ? ctx.maintenance.openByTruck.get(e.id) ?? [] : [];
     const pm = kind === "truck" ? ctx.maintenance.pmByTruck.get(e.id) : undefined;
-    const availability = vehicleAvailability(e, open, ctx.today);
+    const availability = vehicleAvailability(e, open, ctx.today, ctx.today, ctx.unsafeReports.get(e.id) ?? []);
     const docs = ctx.documents.byVehicle.get(e.id) ?? [];
     const att = documentAttention(docs, ctx.today);
     const driver = kind === "truck" ? ctx.driverByTruck.get(e.id)?.name ?? null : null;
@@ -523,7 +551,7 @@ export function buildDirectory<T extends TruckRow | TrailerRow>(
       maintenance: maintenanceText,
       documents: ctx.documents.available ? { expired: att.expired.length, expiring: att.expiring.length, notRecorded: att.notRecorded.map(att.label) } : null,
     };
-    const rank = { restricted: 0, awaiting_clearance: 0, out_of_service: 1, in_shop: 2, available: 3, inactive: 4 }[availability.state];
+    const rank = { restricted: 0, awaiting_clearance: 0, out_of_service: 1, reported_unsafe: 1, in_shop: 2, available: 3, inactive: 4 }[availability.state];
     facts.set(e.id, { restricted, open: open.length, overdue: pm?.overdue ?? 0, dueSoon: pm?.dueSoon ?? 0, expired: att.expired.length, expiring: att.expiring.length, missing: att.notRecorded.length, driver: Boolean(driver), rank });
   }
   let out = rows.filter((e) => {

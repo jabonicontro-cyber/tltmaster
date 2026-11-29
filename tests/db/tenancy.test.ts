@@ -580,6 +580,10 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.closed_days_add", "public.closed_day_remove", "public.closed_day_affected", "public.closed_day_suggestions",
   "public.keep_closed_day", "public.repeat_order_closed_day", "public.demo_closed_day_sample",
   "private.closed_day_load_check", "private.closed_day_order_check", "private.closed_day_assignment_check", "private.closed_day_booking_check",
+  // Move to another day (20261120027100; tests/db/dispatch-walk-fixes.test.ts): move_order_to_day needs orders.schedule
+  // and dispatch.edit, takes the company from require_company(), finds the order in that company under the base rule
+  // (order_base_ok), and moves it through update_order_schedule and save_order_load (their own checks run again).
+  "public.move_order_to_day",
   // Yard fuel tanks (FUEL3, 20261120026500; tests/db/yard-fuel.test.ts): every public function takes the company from
   // private.require_company() (require_costs_manage / require_costs_view for deliveries, prices, the threshold, Fuel to
   // check and decisions; never during a support visit for changes). Tanks, fills (office), corrections and voids need

@@ -2,7 +2,7 @@
 // exclusion constraints); these helpers explain the state before a request.
 import { driverChecks, evaluateAssignment, type EligibilityQualification, type EligibilityResult, type EligibilityTrailer, type EligibilityTruck } from "@/lib/fleet/eligibility";
 import { ON_LEAVE_TEXT, shiftProblem, type SmartShift } from "@/lib/dispatch/smart";
-import { isPartOnOrderNote, notReadyText, partOnOrderNotes, shopHolds, vehicleReadyOn, type NotReadyReason, type ReadinessWorkOrder, type ShopHold } from "@/lib/fleet/readiness";
+import { isPartOnOrderNote, notReadyText, partOnOrderNotes, safetyReportsOf, shopHolds, vehicleReadyOn, type NotReadyReason, type ReadinessWorkOrder, type ShopHold } from "@/lib/fleet/readiness";
 
 export interface Interval {
   starts_at: string;
@@ -46,7 +46,7 @@ export function bookingsFor(assignments: ActiveAssignment[], kind: ResourceKind,
 export interface DayRestrictions {
   /** Open work orders (dispatch_shop_schedule); work_started_at and parts since 20261120015000 (absent before it). */
   shop: Array<{ truck_id: string | null; trailer_id: string | null; number: string; status: string; scheduled_for: string | null; safety_critical: boolean; work_started_at?: string | null; parts?: ReadinessWorkOrder["parts"] }>;
-  reports: Array<{ equipment: "truck" | "trailer"; truck_id: string | null; trailer_id: string | null; kind: string }>;
+  reports: Array<{ id?: string; equipment: "truck" | "trailer"; truck_id: string | null; trailer_id: string | null; kind: string }>;
   documents: Array<{ truck_id: string | null; trailer_id: string | null; blocks: boolean }>;
   timeOff: Array<{ driver_id: string; status: "approved" | "pending"; full_day: boolean; start_date: string; end_date: string }>;
   shifts: SmartShift[];
@@ -87,7 +87,7 @@ export function vehicleDayChecks(kind: "truck" | "trailer", id: string, on: stri
   if (!r) return out;
   const mine = <T extends { truck_id: string | null; trailer_id: string | null }>(x: T) => (kind === "truck" ? x.truck_id : x.trailer_id) === id;
   const reports = r.reports.filter((x) => x.equipment === kind && mine(x));
-  if (reports.some((x) => x.kind === "breakdown" || x.kind === "inspection_issue")) out.blockers.push(`${kind}_safety_report_open`);
+  if (safetyReportsOf(kind, id, r.reports).length) out.blockers.push(`${kind}_safety_report_open`);
   else if (reports.some((x) => x.kind === "equipment_issue")) out.warnings.push(`${kind}_equipment_report_open`);
   // Shop work: a safety-critical order, a visit that day, or work that has started (in progress, or waiting for parts
   // after it started) all block (WK1). A part on order for a job not started yet is a note: the unit can run (MD1).
@@ -117,6 +117,14 @@ function partNotesFirst(warnings: string[]): string[] {
  */
 export function shopWorkOn(kind: "truck" | "trailer", id: string, on: string, r: DayRestrictions | null | undefined): ShopRow | null {
   return holdsOf(kind, id, on, r)[0]?.workOrder ?? null;
+}
+
+/**
+ * True when a driver reported the truck or trailer not safe to drive (an unresolved breakdown or inspection report):
+ * it cannot run until the report is resolved (the same rule as the assign window and assign_load).
+ */
+export function reportedUnsafe(kind: "truck" | "trailer", id: string, r: DayRestrictions | null | undefined): DayRestrictions["reports"][number] | null {
+  return safetyReportsOf(kind, id, r?.reports)[0] ?? null;
 }
 
 /** True when the truck or trailer is in the shop on the date. */
@@ -156,11 +164,11 @@ export function assignmentProblem(
     const unit = (kind === "truck" ? units.trucks : units.trailers).get(id) ?? null;
     const shop = r ? r.shop.filter((w) => (kind === "truck" ? w.truck_id : w.trailer_id) === id) : [];
     const ready = unit
-      ? vehicleReadyOn({ active: unit.active, service_status: unit.service_status, expected_return_date: unit.expected_return_date ?? null }, shop, on, today)
+      ? vehicleReadyOn({ active: unit.active, service_status: unit.service_status, expected_return_date: unit.expected_return_date ?? null }, shop, on, today, safetyReportsOf(kind, id, r?.reports))
       : { ready: false, reason: "inactive" as const, workOrder: null, expectedBack: null };
     if (ready.ready || !ready.reason) return null;
     const Unit = kind === "truck" ? "Truck" : "Trailer";
-    const where = ready.reason === "shop_scheduled" || ready.reason === "in_shop" ? "in the shop" : ready.reason === "inactive" ? "deactivated" : "out of service";
+    const where = ready.reason === "shop_scheduled" || ready.reason === "in_shop" ? "in the shop" : ready.reason === "inactive" ? "deactivated" : ready.reason === "safety_report" ? "reported not safe to drive" : "out of service";
     const sentence = notReadyText(kind, ready) ?? `${Unit} cannot run on this date.`;
     return {
       kind,

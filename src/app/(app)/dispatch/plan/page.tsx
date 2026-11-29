@@ -1,3 +1,5 @@
+import { TickChecklistStep } from "@/components/getting-started/getting-started-card";
+import { checklistStorageKey } from "@/lib/getting-started";
 import { Sparkles } from "lucide-react";
 import { OptimizationPlanner } from "@/components/dispatch/optimization-planner";
 import { DateInput } from "@/components/ui/date-input";
@@ -43,6 +45,8 @@ export default async function PlanTheDayPage({ searchParams }: { searchParams: P
 
   return (
     <>
+      {/* Getting started: "Open tomorrow's plan" ticks when tomorrow's plan is opened, however it was reached. */}
+      {date === addDays(today, 1) && access.companyId && <TickChecklistStep storageKey={checklistStorageKey(access.companyId, access.userId)} step="plan" />}
       <ReturnLink back={params.back ?? "/dispatch"} />
       <PageHeader
         title="Plan the day"

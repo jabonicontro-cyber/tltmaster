@@ -17,7 +17,7 @@ import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form"
 import { EmptyState } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { assignmentProblem, bookingsFor, checkFirst, combinationCheck, defaultLoadTimes, driverDayChecks, driverState, partNotesOf, proposePreviousCrews, shopWorkOn, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions, type EquipmentProblem, type Interval, type ResourceState } from "@/lib/dispatch/board";
+import { assignmentProblem, bookingsFor, checkFirst, combinationCheck, defaultLoadTimes, driverDayChecks, driverState, partNotesOf, proposePreviousCrews, reportedUnsafe, shopWorkOn, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions, type EquipmentProblem, type Interval, type ResourceState } from "@/lib/dispatch/board";
 import { shiftProblem } from "@/lib/dispatch/smart";
 import { BulkAssignDialog, CopyCrewsDialog, ShortcutsDialog } from "./fast-dispatch";
 import { OrderRoutePanel } from "./order-route-panel";
@@ -61,7 +61,7 @@ function describeBooking(a: ActiveAssignment, lk: Lookup) {
   return load ? `${timeRange(load)} · ${order?.order_number ?? "order"} load ${load.load_number}` : "another load";
 }
 
-export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false, closedDays = [] }: { /** The company's closed days (CD1): the date fields say so; the database refuses work on them. */ closedDays?: ClosedDay[]; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
+export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false, closedDays = [], now = null }: { /** When the page was read (ISO): loads that have ended are not counted as needing a truck, as on the Command Center. */ now?: string | null; /** The company's closed days (CD1): the date fields say so; the database refuses work on them. */ closedDays?: ClosedDay[]; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
   const router = useRouter();
   // Opened from the command center: bring the affected load into view.
   useEffect(() => {
@@ -104,7 +104,7 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
   const active = day.assignments.filter((a) => a.status === "active");
   const activeByLoad = new Map(active.map((a) => [a.load_id, a]));
   const plannedLoads = day.loads.filter((l) => l.status === "planned");
-  const unassigned = plannedLoads.filter((l) => !activeByLoad.has(l.id)).length;
+  const assignedCount = plannedLoads.filter((l) => activeByLoad.has(l.id)).length;
   // Loads with a live delivery ticket keep their truck and driver (RL1, owner 2026-11-12): the database refuses to
   // change them, so the board offers no reassigning, drop or batch for them and says why on the load.
   const ticketed = new Set(day.tickets.map((t) => t.load_id));
@@ -148,6 +148,12 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
   };
   const proposals = useMemo(() => proposePreviousCrews(openLoads, day.pastCrews ?? []), [openLoads, day.pastCrews]);
   const selectedLoads = openLoads.filter((l) => selected.has(l.id));
+  // "Need a truck" counts what the Command Center's "Loads today without a truck" counts (dispatcher walkthrough
+  // 2026-11-29: the board said 1 while the Command Center said 0): open loads still to run. A load that has already
+  // ended without a truck is said apart (the Command Center lists it in the queue).
+  const nowMs = now ? Date.parse(now) : null;
+  const endedWithoutTruck = nowMs === null ? 0 : openLoads.filter((l) => Date.parse(l.ends_at) <= nowMs).length;
+  const unassigned = openLoads.length - endedWithoutTruck;
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   // Dropping a driver or truck on a load opens the assign dialog with that crew filled in (the driver's usual truck,
@@ -224,7 +230,7 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
         {[
           { label: "Orders", value: day.orders.length },
           { label: "Loads", value: plannedLoads.length },
-          { label: "Assigned", value: plannedLoads.length - unassigned },
+          { label: "Assigned", value: assignedCount },
           { label: "Need a truck", value: unassigned, warn: unassigned > 0 },
         ].map((f) => (
           <div key={f.label} className="rounded-panel bg-card px-4 py-3.5 shadow-card ring-1 ring-line/60">
@@ -232,8 +238,11 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
             <dd className={cn("mt-1 text-[1.75rem] leading-none font-semibold tracking-[-0.03em] tabular", f.warn ? "text-amber-700" : "text-ink")}>{f.value}</dd>
             {f.label === "Assigned" && plannedLoads.length > 0 && (
               <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-ink/[0.07]" aria-hidden>
-                <div className="h-full rounded-full bg-brand" style={{ width: `${Math.round(((plannedLoads.length - unassigned) / plannedLoads.length) * 100)}%` }} />
+                <div className="h-full rounded-full bg-brand" style={{ width: `${Math.round((assignedCount / plannedLoads.length) * 100)}%` }} />
               </div>
+            )}
+            {f.label === "Need a truck" && endedWithoutTruck > 0 && (
+              <dd className="mt-1.5 text-xs font-semibold text-amber-800">{endedWithoutTruck} already ended without a truck: assign or cancel {endedWithoutTruck === 1 ? "it" : "them"}</dd>
             )}
             {f.label === "Assigned" && problems.size > 0 && (
               <dd className="mt-1.5 text-xs font-semibold text-critical">{problems.size} on a truck or trailer that cannot run</dd>
@@ -810,17 +819,23 @@ function ResourcePanel({ day, active, lk, canEdit, health, problems, ticketed, o
               // In the shop on this date (a safety-critical work order, a visit that day, or work in progress or waiting for
               // parts: the shared readiness rule), from the same data as the assign window.
               const shop = shopWorkOn("truck", t.id, day.date, lk.restrictions);
+              // A driver reported it not safe to drive (an unresolved breakdown or inspection report): it cannot run until
+              // the report is resolved, the same rule as the assign window and assign_load.
+              const unsafe = t.service_status === "out_of_service" ? null : reportedUnsafe("truck", t.id, lk.restrictions);
+              const canRun = t.service_status !== "out_of_service" && !unsafe;
               // A part on order for a job that has not started: the truck can run; the note says what is coming (MD1).
               const partNotes = shop ? [] : partNotesOf("truck", t.id, lk.restrictions);
               // Its loads still to run while it cannot run that day: moved one at a time in the assign window.
               const stuck = bookings.filter((b) => problems.get(b.load_id)?.kind === "truck" && !ticketed.has(b.load_id)).map((b) => b.load_id);
               return (
-                <li key={t.id} className={cn("group/drag relative px-5 py-2 sm:px-6", canEdit && t.service_status !== "out_of_service" && "cursor-grab active:cursor-grabbing")} {...(t.service_status !== "out_of_service" ? drag("truck", t.id) : {})}>
+                <li key={t.id} className={cn("group/drag relative px-5 py-2 sm:px-6", canEdit && canRun && "cursor-grab active:cursor-grabbing")} {...(canRun ? drag("truck", t.id) : {})}>
                   <div className="flex items-center justify-between gap-2">
-                    {canEdit && t.service_status !== "out_of_service" && <GripVertical className="absolute top-3 left-1.5 size-3.5 text-muted/60 opacity-0 transition-opacity group-hover/drag:opacity-100" aria-hidden />}
+                    {canEdit && canRun && <GripVertical className="absolute top-3 left-1.5 size-3.5 text-muted/60 opacity-0 transition-opacity group-hover/drag:opacity-100" aria-hidden />}
                     <Link href={`/fleet/trucks/${t.id}`} draggable={false} className="min-w-0 font-semibold break-words hover:underline">{t.unit_number}</Link>
                     {t.service_status === "out_of_service" ? (
                       <Badge tone="red">Out of service</Badge>
+                    ) : unsafe ? (
+                      <Badge tone="critical">Reported unsafe</Badge>
                     ) : shop ? (
                       <Badge tone="amber">In the shop</Badge>
                     ) : bookings.length ? (
@@ -830,6 +845,12 @@ function ResourcePanel({ day, active, lk, canEdit, health, problems, ticketed, o
                     )}
                   </div>
                   <p className="text-xs text-muted">{TRUCK_TYPE_LABELS[t.truck_type]}{t.service_status === "out_of_service" && t.out_of_service_reason ? ` · ${t.out_of_service_reason}` : ""}{t.service_status !== "out_of_service" && shop ? ` · Work order ${shop.number}${shop.safety_critical ? " (safety-critical)" : ""}` : ""}</p>
+                  {unsafe && (
+                    <p className="text-xs font-semibold text-critical" data-testid="truck-reported-unsafe">
+                      A driver reported it not safe to drive. It cannot be assigned until the report is resolved.{" "}
+                      {unsafe.id ? <Link href={`/field-reports/${unsafe.id}`} className="underline">Open the report</Link> : <Link href="/field-reports" className="underline">Driver reports</Link>}
+                    </p>
+                  )}
                   {partNotes.length > 0 && t.service_status !== "out_of_service" && (
                     <p className="text-xs text-amber-800" data-testid="part-on-order-note">{partNotes.join(" ")} It can run until the shop starts the job.</p>
                   )}
@@ -1041,6 +1062,11 @@ function AssignDialog({
   const check = truck || trailer || driver ? combinationCheck({ truck, trailer, driver }, interval, active, on, except, ctx) : null;
   const unchanged = current && current.truck_id === truckId && (current.trailer_id ?? "") === trailerId && current.driver_id === driverId;
   const complete = Boolean(truck && driver);
+  // The driver is off shift then (the board knows it, or the server said so): one required reason field, asked before
+  // Assign instead of after a refusal, and it is also the assignment's note (dispatcher walkthrough 2026-11-29: Reassign
+  // had two reason fields, and the off-shift one was not marked required).
+  const shiftQuestion = offShift ?? (complete && check?.needsReason ? `${driver?.display_name ?? "The driver"}: ${check.needsReason}.` : null);
+  const reasonNote = creditHold ? creditReason : shiftQuestion ? offShiftReason : null;
 
   // Group options: available, already assigned at this time, unavailable.
   function grouped<T extends { id: string }>(items: T[], state: (item: T) => ResourceState, label: (item: T) => string) {
@@ -1071,7 +1097,7 @@ function AssignDialog({
     setPending(true);
     setError(null);
     // One reason field (walkthrough 2026-11-11): with a credit hold, the reason for going ahead is also the assignment's note.
-    const r = await assignLoad({ loadId: load.id, orderId: load.order_id, truckId, trailerId: trailerId || null, driverId, note: creditHold && !note.trim() ? creditReason : note, replaceAssignmentId: current?.id ?? null, offShiftReason: offShift ? offShiftReason : undefined, creditReason: creditHold ? creditReason : undefined, closedDayReason: closed.sendReason });
+    const r = await assignLoad({ loadId: load.id, orderId: load.order_id, truckId, trailerId: trailerId || null, driverId, note: reasonNote !== null ? reasonNote : note, replaceAssignmentId: current?.id ?? null, offShiftReason: shiftQuestion ? offShiftReason : undefined, creditReason: creditHold ? creditReason : undefined, closedDayReason: closed.sendReason });
     setPending(false);
     if (!r.ok) {
       if (closed.fromResult(r)) return;
@@ -1101,8 +1127,8 @@ function AssignDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-          <Button onClick={submit} loading={pending} disabled={!truckId || !driverId || Boolean(unchanged) || (check ? !check.eligible : true) || (Boolean(offShift) && offShiftReason.trim().length < 3) || (Boolean(creditHold) && creditReason.trim().length < 3) || closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>
-            {offShift || creditHold || closed.state?.canKeep ? "Assign anyway" : current ? "Reassign" : "Assign"}
+          <Button onClick={submit} loading={pending} disabled={!truckId || !driverId || Boolean(unchanged) || (check ? !check.eligible : true) || (Boolean(shiftQuestion) && offShiftReason.trim().length < 3) || (Boolean(creditHold) && creditReason.trim().length < 3) || closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>
+            {shiftQuestion || creditHold || closed.state?.canKeep ? (current ? "Reassign anyway" : "Assign anyway") : current ? "Reassign" : "Assign"}
           </Button>
         </>
       }
@@ -1120,9 +1146,9 @@ function AssignDialog({
             </Field>
           </div>
         )}
-        {offShift && (
+        {shiftQuestion && (
           <div role="alert" className="space-y-2 rounded-xl border border-line bg-surface p-3">
-            <p className="text-sm font-semibold text-ink">{offShift}</p>
+            <p className="text-sm font-semibold text-ink">{shiftQuestion}</p>
             <p className="text-sm text-muted">The driver is scheduled off then. To assign anyway, say why; the reason is recorded with the assignment.</p>
             <Field label="Reason for working outside the shift" htmlFor="assign-off-shift" required>
               <Input id="assign-off-shift" value={offShiftReason} maxLength={500} onChange={(e) => setOffShiftReason(e.target.value)} placeholder="e.g. Plant opens early for this pour" />
@@ -1149,9 +1175,9 @@ function AssignDialog({
             </Select>
           </Field>
         </div>
-        {/* With a credit hold the reason above is the one note; no second reason box. */}
-        {!creditHold && (
-          <Field label="Note (optional)" htmlFor="assign-note" hint={current ? "Recorded as the reason for the reassignment." : undefined}>
+        {/* With a credit hold or an off-shift driver the reason above is the one note; no second reason box. */}
+        {!creditHold && !shiftQuestion && (
+          <Field label={current ? "Reason for the reassignment (optional)" : "Note (optional)"} htmlFor="assign-note" hint={current ? "Recorded in the order history." : undefined}>
             <Input id="assign-note" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
         )}

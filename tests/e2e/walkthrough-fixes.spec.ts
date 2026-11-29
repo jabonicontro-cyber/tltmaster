@@ -163,12 +163,12 @@ test("a dispatcher's order: tax lock says why, rates per load, cancel from the d
     await expectToast(page, "Flagged urgent.");
     await expect(page.getByText(/^You flagged this; it is on the board for dispatch\./)).toBeVisible();
 
-    // Confirmed without a date: one main action opens the schedule form; no "Set schedule" beside it.
+    // Confirmed without a date: one main action opens the schedule form; no "Set delivery date" beside it.
     await page.getByRole("button", { name: "Confirm order" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirm order" }).click();
     await expectToast(page, "Order marked confirmed.");
     await expect(page.getByRole("button", { name: "Mark scheduled" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Set schedule" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Set delivery date" })).toHaveCount(0);
   } finally {
     if (orderId) await asUser(USERS.office.email, (q) => q("select public.set_order_status($1, 'canceled', 'e2e cleanup')", [orderId]));
   }

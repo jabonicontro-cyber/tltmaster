@@ -16,6 +16,7 @@ import { createClient } from "@/server/supabase/server";
 import { closedDayFailure } from "@/server/closed-days";
 import { isClosedDayError } from "@/lib/closed-days";
 import { setOrderStatus } from "./actions";
+import type { StandingScheduleResult } from "@/server/orders/standing-schedule";
 
 // Repeat an order and standing jobs (RO1, owner decisions 2026-11-28; migration 20261120025100). Each action checks
 // orders.create or orders.edit and that Orders is switched on here; the database checks both again and saves every draft
@@ -156,23 +157,37 @@ export async function prepareStandingJobs(): Promise<ActionResult<{ prepared: nu
 const draftsInput = z.array(z.object({ orderId: z.uuid(), editSeq: z.number().int() })).min(1).max(200);
 
 /** Confirm prepared drafts through the normal confirm path, one after another; says which ones could not be. */
-export async function confirmStandingDrafts(drafts: Array<{ orderId: string; editSeq: number }>): Promise<ActionResult<{ confirmed: string[]; failed: Array<{ orderId: string; error: string }> }>> {
+export async function confirmStandingDrafts(drafts: Array<{ orderId: string; editSeq: number }>): Promise<ActionResult<{ confirmed: string[]; failed: Array<{ orderId: string; error: string }>; left: StandingScheduleResult[] }>> {
   return guard(async () => {
     await assertAnyPermission("orders.create", "orders.edit");
     const parsed = draftsInput.safeParse(drafts);
     if (!parsed.success) return fail("Choose the orders to confirm.");
     const confirmed: string[] = [];
     const failed: Array<{ orderId: string; error: string }> = [];
+    // Confirmed orders that could not be scheduled with their loads (the reason, and the closed-day prompt).
+    const left: StandingScheduleResult[] = [];
+    let lastMessage = "";
     for (const d of parsed.data) {
       const r = await setOrderStatus({ orderId: d.orderId, from: "draft", status: "confirmed", note: "", expectedEditSeq: d.editSeq });
-      if (r.ok) confirmed.push(d.orderId);
-      else failed.push({ orderId: d.orderId, error: r.error });
+      if (r.ok) {
+        confirmed.push(d.orderId);
+        lastMessage = r.message ?? "";
+        if (r.data.standing && !r.data.standing.done) left.push(r.data.standing);
+      } else failed.push({ orderId: d.orderId, error: r.error });
     }
     revalidateStanding();
+    revalidatePath("/dispatch");
     if (!confirmed.length) return fail(failed.length === 1 ? failed[0].error : `None confirmed. ${failed[0]?.error ?? ""}`.trim());
-    return ok({ confirmed, failed }, failed.length
-      ? `${confirmed.length} confirmed; ${failed.length} not confirmed (see each order).`
-      : confirmed.length === 1 ? "Order confirmed. Dispatch can plan it now." : `${confirmed.length} orders confirmed. Dispatch can plan them now.`);
+    const ready = confirmed.length - left.length;
+    const message = confirmed.length === 1 && !failed.length
+      ? lastMessage || "Order confirmed."
+      : [
+          `${confirmed.length} confirmed`,
+          ready ? `${ready} scheduled on ${ready === 1 ? "its day" : "their days"} with ${ready === 1 ? "its" : "their"} loads` : "",
+          left.length ? `${left.length} still to schedule or plan (see each order below)` : "",
+          failed.length ? `${failed.length} not confirmed (see each order)` : "",
+        ].filter(Boolean).join("; ") + ".";
+    return ok({ confirmed, failed, left }, message);
   });
 }
 

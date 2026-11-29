@@ -43,7 +43,7 @@ export interface DriverResource {
 export async function getDispatchResources(date: string) {
   const supabase = await createClient();
   const { today, timezone } = await businessToday();
-  const [trucks, drivers, driverRows, quals, loads, shop] = await Promise.all([
+  const [trucks, drivers, driverRows, quals, loads, shop, reports] = await Promise.all([
     supabase.from("trucks").select("id, unit_number, truck_type, active, service_status, out_of_service_reason, expected_return_date").eq("active", true).order("unit_number"),
     supabase.from("driver_list").select("id, display_name, active").eq("active", true).order("display_name"),
     supabase.from("drivers").select("id, primary_truck_id").eq("active", true),
@@ -51,7 +51,11 @@ export async function getDispatchResources(date: string) {
     allRows<{ driver_id: string; kind: string; cdl_class: string | null; expires_on: string | null; verified_at: string | null }>(() => supabase.from("driver_qualifications").select("id, driver_id, kind, cdl_class, expires_on, verified_at").order("id")),
     supabase.from("order_loads").select("id, order_id, load_number, starts_at, ends_at, orders(order_number)").eq("load_date", date).eq("status", "planned"),
     supabase.rpc("dispatch_shop_schedule", { p_from: date, p_to: date }),
+    // Unresolved breakdown and inspection reports: the truck cannot run until resolved (as in the assign window).
+    supabase.from("field_reports").select("id, kind, truck_id").eq("equipment", "truck").in("status", ["open", "acknowledged"]).in("kind", ["breakdown", "inspection_issue"]),
   ]);
+  const unsafe = new Map<string, Array<{ id: string; kind: string }>>();
+  for (const r of (reports.error ? [] : reports.data ?? []) as Array<{ id: string; kind: string; truck_id: string | null }>) if (r.truck_id) unsafe.set(r.truck_id, [...(unsafe.get(r.truck_id) ?? []), r]);
   const hired = await hiredIds();
   const leave = await supabase.rpc("dispatch_time_off", { p_from: date, p_to: date });
   const leaveMissing = Boolean(leave.error && (leave.error.code === "PGRST202" || leave.error.code === "42883"));
@@ -93,7 +97,7 @@ export async function getDispatchResources(date: string) {
       id: t.id,
       unit_number: t.unit_number,
       truck_type: t.truck_type,
-      availability: vehicleAvailability(t, wos, date, today),
+      availability: vehicleAvailability(t, wos, date, today, unsafe.get(t.id) ?? []),
       shopToday: wos.find((w) => w.scheduled_for === date && w.status !== "awaiting_inspection") ?? null,
       bookings: bookings.filter((b) => b.truck_id === t.id),
       driver: holderId ? { id: holderId, name: names.get(holderId) ?? "Driver" } : null,

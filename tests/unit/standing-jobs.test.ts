@@ -65,7 +65,7 @@ describe("plain words", () => {
     expect(standingConfirmRow([
       { order_number: "ORD-2", customer_name: "B", standing_job_date: "2026-12-08" },
       { order_number: "ORD-1", customer_name: "A", standing_job_date: "2026-12-07" },
-    ])).toEqual({ kind: "standing_jobs", label: "Standing jobs to confirm", count: 2, urgent: 0, owner: "Office: confirm next week's orders before dispatch plans them", example: "ORD-1, A", href: "/orders/standing/confirm" });
+    ])).toEqual({ kind: "standing_jobs", label: "Standing jobs to confirm", count: 2, urgent: 0, owner: "Dispatch or office: confirm next week's orders; each is then scheduled on its day with its loads", example: "ORD-1, A", href: "/orders/standing/confirm" });
   });
   it("a copied rate that differs from the price list says what the list has now", () => {
     expect(typedPriceLines([

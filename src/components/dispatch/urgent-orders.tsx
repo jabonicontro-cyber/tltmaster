@@ -18,13 +18,28 @@ import type { OpenUrgency } from "@/server/data/urgency";
  * truck and driver the order already has (walkthrough D7) and offers the next step in place: Acknowledge, then
  * "Mark truck assigned" once a truck is on the board. Resolving (which needs a note) stays on the order.
  */
-export function UrgentOrders({ items, canAcknowledge, timezone, back, now, assignments = {} }: {
+export function UrgentOrders({ items: shown, canAcknowledge, timezone, back, now, assignments = {}, openLoads = {} }: {
   items: OpenUrgency[]; canAcknowledge: boolean; timezone: string; back: string; now: string;
   /** Order id -> its active assignments in words ("Truck 101 · Daniel Ruiz (load 1, Nov 15, 8:00 AM)"). */
   assignments?: Record<string, string[]>;
+  /** Order id -> planned loads still without a truck (0 = every load is covered). */
+  openLoads?: Record<string, number>;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
+  // The new state shows at once after a step succeeds (dispatcher walkthrough 2026-11-29: the card kept the old state
+  // until the page reloaded); the refreshed page replaces it.
+  const [moved, setMoved] = useState<Record<string, OpenUrgency["state"]>>({});
+  const items = shown.map((u) => (moved[u.id] && moved[u.id] !== u.state ? { ...u, state: moved[u.id] } : u));
+  const step = async (u: OpenUrgency, state: "acknowledged" | "assigned", done: string) => {
+    setBusy(u.id);
+    const r = await updateOrderUrgency({ urgencyId: u.id, orderId: u.order_id, state, note: "" });
+    setBusy(null);
+    if (!r.ok) return void toast.error(r.error);
+    setMoved((m) => ({ ...m, [u.id]: state }));
+    toast.success(done);
+    router.refresh();
+  };
   if (items.length === 0) return null;
   return (
     <section aria-label="Urgent orders" className="urgent-edge mb-4 rounded-panel border bg-card">
@@ -34,6 +49,7 @@ export function UrgentOrders({ items, canAcknowledge, timezone, back, now, assig
       <ul className="divide-y divide-line">
         {items.map((u) => {
           const late = u.needed_by && new Date(u.needed_by).getTime() < new Date(now).getTime();
+          const covered = Boolean(assignments[u.order_id]?.length) && openLoads[u.order_id] === 0;
           return (
             <li key={u.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 sm:px-6">
               <div className="min-w-0 space-y-1">
@@ -54,37 +70,28 @@ export function UrgentOrders({ items, canAcknowledge, timezone, back, now, assig
                   {u.orders?.scheduled_start ? ` · scheduled from ${formatDate(u.orders.scheduled_start)}` : " · not scheduled yet"}
                 </p>
               </div>
-              {canAcknowledge && u.state === "awaiting_acknowledgement" && (
-                <Button
-                  size="sm"
-                  loading={busy === u.id}
-                  onClick={async () => {
-                    setBusy(u.id);
-                    const r = await updateOrderUrgency({ urgencyId: u.id, orderId: u.order_id, state: "acknowledged", note: "" });
-                    setBusy(null);
-                    if (!r.ok) toast.error(r.error);
-                    else { toast.success(`${u.orders?.order_number ?? "Order"} acknowledged. You are shown as handling it; mark the truck assigned or resolve it from the order.`); router.refresh(); }
-                  }}
-                >
+              {/* Every load of the order has a truck: say so and offer the step, whatever the state (walkthrough
+                  2026-11-29: the card stayed urgent after both loads were assigned). */}
+              {canAcknowledge && u.state !== "assigned" && covered && (
+                <div className="flex flex-col items-end gap-1.5">
+                  <p className="text-sm font-semibold text-ink">Every load has a truck now.</p>
+                  <Button size="sm" loading={busy === u.id} onClick={() => step(u, "assigned", `${u.orders?.order_number ?? "Order"}: truck assigned. Resolve it once the delivery is done or confirmed.`)}>
+                    Mark truck assigned
+                  </Button>
+                  <Link href={withReturn(`/orders/${u.order_id}`, back)} className="text-sm font-semibold text-brand-fg underline">Other steps on the order</Link>
+                </div>
+              )}
+              {canAcknowledge && u.state === "awaiting_acknowledgement" && !covered && (
+                <Button size="sm" loading={busy === u.id} onClick={() => step(u, "acknowledged", `${u.orders?.order_number ?? "Order"} acknowledged. You are shown as handling it; mark the truck assigned or resolve it from the order.`)}>
                   Acknowledge
                 </Button>
               )}
               {/* After acknowledging: "Mark truck assigned" here once the order has a truck on the board (D7); resolving
                   needs a note, so it stays on the order's urgency panel, offered as a plain link. */}
-              {canAcknowledge && u.state !== "awaiting_acknowledgement" && (
+              {canAcknowledge && u.state !== "awaiting_acknowledgement" && !(u.state !== "assigned" && covered) && (
                 <div className="flex flex-col items-end gap-1.5">
                   {u.state !== "assigned" && assignments[u.order_id]?.length ? (
-                    <Button
-                      size="sm"
-                      loading={busy === u.id}
-                      onClick={async () => {
-                        setBusy(u.id);
-                        const r = await updateOrderUrgency({ urgencyId: u.id, orderId: u.order_id, state: "assigned", note: "" });
-                        setBusy(null);
-                        if (!r.ok) toast.error(r.error);
-                        else { toast.success(`${u.orders?.order_number ?? "Order"}: truck assigned. Resolve it once the delivery is done or confirmed.`); router.refresh(); }
-                      }}
-                    >
+                    <Button size="sm" loading={busy === u.id} onClick={() => step(u, "assigned", `${u.orders?.order_number ?? "Order"}: truck assigned. Resolve it once the delivery is done or confirmed.`)}>
                       Mark truck assigned
                     </Button>
                   ) : null}

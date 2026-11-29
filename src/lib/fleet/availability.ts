@@ -1,5 +1,5 @@
 import { addDays, formatDate } from "@/lib/dates";
-import { holdsUnit, vehicleReadyOn, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
+import { holdsUnit, isSafetyReport, vehicleReadyOn, type ReadinessWorkOrder } from "@/lib/fleet/readiness";
 
 // One view of a vehicle's mechanical availability, derived from the records
 // that already decide it: the service status (set only through
@@ -47,7 +47,7 @@ export interface OpenWorkOrder {
   parts?: ReadinessWorkOrder["parts"];
 }
 
-export type AvailabilityState = "inactive" | "awaiting_clearance" | "restricted" | "out_of_service" | "in_shop" | "available";
+export type AvailabilityState = "inactive" | "awaiting_clearance" | "restricted" | "out_of_service" | "reported_unsafe" | "in_shop" | "available";
 
 export interface Availability {
   state: AvailabilityState;
@@ -60,6 +60,8 @@ export interface Availability {
   upcoming: Array<{ date: string; number: string; title: string }>;
   /** "Part on order: …" notes: jobs waiting for a part that have not started (the vehicle can still run). */
   notes?: string[];
+  /** The driver report behind "Reported unsafe" (an unresolved breakdown or inspection report), to open it. */
+  reportId?: string;
 }
 
 const WORK_WORDS: Record<string, string> = { in_progress: "in progress", awaiting_parts: "waiting for parts" };
@@ -76,6 +78,8 @@ export function vehicleAvailability(
   openWorkOrders: OpenWorkOrder[],
   day: string,
   today: string = day,
+  /** The vehicle's unresolved driver reports (open or acknowledged); a breakdown or inspection report blocks it. */
+  reports: ReadonlyArray<{ id?: string; kind: string }> = [],
 ): Availability {
   const upcoming = openWorkOrders
     .filter((w) => w.scheduled_for && w.scheduled_for > day && !holdsUnit(w) && w.status !== "awaiting_inspection")
@@ -91,10 +95,14 @@ export function vehicleAvailability(
   if (safety.length) {
     return { state: "restricted", label: "Safety restricted", detail: `Safety-critical defect on ${safety.map((w) => w.number).join(", ")}. Cleared only through Maintenance.`, ready: false, upcoming };
   }
-  const r = vehicleReadyOn(v, openWorkOrders, day, today);
+  const r = vehicleReadyOn(v, openWorkOrders, day, today, reports);
   if (r.reason === "out_of_service") {
     const back = v.expected_return_date ? ` Expected back ${formatDate(v.expected_return_date)}.` : "";
     return { state: "out_of_service", label: "Out of service", detail: `${v.out_of_service_reason || "No reason recorded."}${back}`, ready: false, upcoming };
+  }
+  if (r.reason === "safety_report") {
+    const report = reports.find(isSafetyReport);
+    return { state: "reported_unsafe", label: "Reported unsafe", detail: "A driver reported a breakdown or inspection problem: not safe to drive. It cannot be assigned until the report is resolved.", ready: false, upcoming, ...(report?.id ? { reportId: report.id } : {}) };
   }
   if (r.reason === "shop_scheduled" && r.workOrder) {
     return { state: "in_shop", label: "In the shop", detail: `In the shop on this date (${r.workOrder.number}). It cannot be assigned that day.`, ready: false, upcoming };

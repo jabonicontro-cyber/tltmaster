@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/dates";
-import { summarizeDriversReady, vehicleReadyOn, type ReadinessDriver } from "@/lib/fleet/readiness";
+import { safetyReportsOf, summarizeDriversReady, vehicleReadyOn, type ReadinessDriver, type ReadinessReport } from "@/lib/fleet/readiness";
 
 /**
  * Taviron Live — the operation's next days, computed from recorded data only (no prediction, no guessed values).
@@ -61,13 +61,15 @@ export interface OutlookInput {
   /** Active drivers with their qualifications; hired-truck drivers flagged `hired` (counted apart). */
   drivers: ReadinessDriver[];
   timeOff: OutlookTimeOff[];
+  /** Unresolved driver reports: a breakdown or inspection report keeps the truck or trailer from running (readiness). */
+  reports?: ReadinessReport[];
   /** The company's business date (defaults to the first day shown). */
   today?: string;
   /** Now, to leave out loads that have already ended (defaults to the current time). */
   now?: Date;
 }
 
-export type TruckDownReason = "out_of_service" | "shop" | "safety_restricted";
+export type TruckDownReason = "out_of_service" | "shop" | "safety_restricted" | "safety_report";
 
 /**
  * Each load's place in the day's figures (the Today screen's list): still needs a truck (counted in `unassigned`), on a
@@ -106,10 +108,10 @@ export interface OutlookDay {
 }
 
 /** Why a truck cannot run on `day`, or null when it can (the shared readiness rule, src/lib/fleet/readiness.ts). */
-export function truckDownReason(t: OutlookTruck, day: string, shopByTruck: Map<string, OutlookShopVisit[]>, today: string = day): TruckDownReason | null {
-  const r = vehicleReadyOn(t, shopByTruck.get(t.id) ?? [], day, today);
+export function truckDownReason(t: OutlookTruck, day: string, shopByTruck: Map<string, OutlookShopVisit[]>, today: string = day, reports: readonly ReadinessReport[] = []): TruckDownReason | null {
+  const r = vehicleReadyOn(t, shopByTruck.get(t.id) ?? [], day, today, safetyReportsOf("truck", t.id, reports));
   if (r.ready) return null;
-  return r.reason === "safety_restricted" ? "safety_restricted" : r.reason === "out_of_service" || r.reason === "inactive" ? "out_of_service" : "shop";
+  return r.reason === "safety_restricted" || r.reason === "safety_report" ? r.reason : r.reason === "out_of_service" || r.reason === "inactive" ? "out_of_service" : "shop";
 }
 
 export function buildOutlook(input: OutlookInput): OutlookDay[] {
@@ -127,11 +129,11 @@ export function buildOutlook(input: OutlookInput): OutlookDay[] {
     const loads = input.loads.filter((l) => l.load_date === date);
     const down = new Map<string, TruckDownReason>();
     for (const t of input.trucks) {
-      const r = truckDownReason(t, date, shopByTruck, today);
+      const r = truckDownReason(t, date, shopByTruck, today, input.reports);
       if (r) down.set(t.id, r);
     }
-    const trailersDown = new Set((input.trailers ?? []).filter((t) => !vehicleReadyOn(t, shopByTrailer.get(t.id) ?? [], date, today).ready).map((t) => t.id));
-    const downReasons: Record<TruckDownReason, number> = { out_of_service: 0, shop: 0, safety_restricted: 0 };
+    const trailersDown = new Set((input.trailers ?? []).filter((t) => !vehicleReadyOn(t, shopByTrailer.get(t.id) ?? [], date, today, safetyReportsOf("trailer", t.id, input.reports)).ready).map((t) => t.id));
+    const downReasons: Record<TruckDownReason, number> = { out_of_service: 0, shop: 0, safety_restricted: 0, safety_report: 0 };
     for (const r of down.values()) downReasons[r]++;
     const drivers = summarizeDriversReady(input.drivers, timeOff, date);
     const unassigned = loads.filter((l) => !l.truck_id && open(l));

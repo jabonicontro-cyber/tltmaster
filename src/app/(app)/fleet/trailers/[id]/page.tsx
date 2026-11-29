@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { TRAILER_TYPE_LABELS } from "@/lib/fleet/labels";
 import { can } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
-import { documentRules, getTrailer, unitsBackFromShop, vehicleRecords } from "@/server/data/fleet";
+import { documentRules, getTrailer, unitsBackFromShop, unsafeReportsOf, vehicleRecords } from "@/server/data/fleet";
 import { BackFromShopPrompt } from "@/components/fleet/shop-decisions";
 import { downtimeDays, vehicleAvailability } from "@/lib/fleet/availability";
 import { AvailabilityCard, DocumentsCard, MaintenanceCard, OwnershipCard } from "@/components/fleet/vehicle-sections";
@@ -29,13 +29,14 @@ export default async function TrailerPage({ params, searchParams }: { params: Pr
   const { trailer: t, events, audit, defaultTruck, names } = detail;
   const { timezone, today } = await businessToday();
   const seeMaintenance = can(access, "maintenance.view");
-  const [records, rules, backFromShop] = await Promise.all([
+  const [records, rules, backFromShop, unsafe] = await Promise.all([
     vehicleRecords("trailer", t.id, { maintenance: seeMaintenance, costs: false }),
     documentRules(),
     // "All shop work is done. Put it back in service?" (MD1): only for this trailer, only when it applies.
     t.service_status === "out_of_service" ? unitsBackFromShop() : Promise.resolve([]),
+    unsafeReportsOf("trailer", t.id),
   ]);
-  const availability = vehicleAvailability(t, records.workOrders.rows.filter((w) => (OPEN_STATUSES as string[]).includes(w.status)), today);
+  const availability = vehicleAvailability(t, records.workOrders.rows.filter((w) => (OPEN_STATUSES as string[]).includes(w.status)), today, today, unsafe);
   const who = (uid: string | null) => (uid ? names[uid] ?? "Former user" : "System");
 
   return (

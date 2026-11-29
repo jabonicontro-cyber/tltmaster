@@ -264,9 +264,21 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
                       );
                     })}
                   </ul>
-                  <p className="border-t border-line/70 px-5 py-3 text-sm sm:px-6"><Link href={href({ mine: true })} className="font-semibold text-brand-fg underline-offset-2 hover:underline">{myItems.total > 1 ? `All ${myItems.total} assigned to you` : "Open it with assign and hide"}</Link></p>
+                  <p className="border-t border-line/70 px-5 py-3 text-sm sm:px-6"><Link href={href({ mine: true })} className="font-semibold text-brand-fg underline-offset-2 hover:underline">{myItems.total > 1 ? `All ${myItems.total} assigned to you` : "Open it in the queue"}</Link></p>
                 </>
               )}
+            </Card>
+          )}
+          {/* Someone who may drive (Dispatcher who also drives) but has no driver record here: say so plainly and how to
+              add one, instead of an empty or missing card (dispatcher walkthrough 2026-11-29). */}
+          {driver && !driver.ok && driver.notLinked && (access.preview === "multi" || access.role !== "owner") && (
+            <Card>
+              <CardHeader title="Your loads today" />
+              <div className="space-y-2 px-5 py-4 text-sm sm:px-6" data-testid="no-driver-record">
+                <p className="font-semibold text-ink">You have no driver record in {access.companyName ?? "this company"}, so no loads can be assigned to you or shown here.</p>
+                <p className="text-muted">To drive here, someone who can edit the fleet adds you in Fleet, Drivers (Add a driver) and chooses your sign-in as the driver&apos;s linked user account. Then your loads appear here and in My Day.</p>
+                {has("fleet.edit") && <ButtonLink href="/fleet/drivers/new" size="sm" variant="secondary">Add a driver</ButtonLink>}
+              </div>
             </Card>
           )}
           {linkedDriver && (

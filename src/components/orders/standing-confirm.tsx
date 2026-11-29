@@ -8,10 +8,12 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { FormError } from "@/components/ui/form";
+import { Field, FormError, Input } from "@/components/ui/form";
 import { formatDate } from "@/lib/dates";
 import { isoWeekday, weekdayName } from "@/lib/orders/standing-jobs";
 import { confirmStandingDrafts, skipStandingDraft } from "@/app/(app)/orders/standing-actions";
+import { scheduleStandingAfterConfirm } from "@/app/(app)/orders/actions";
+import type { StandingScheduleResult } from "@/server/orders/standing-schedule";
 import { RepeatCostCheckList } from "@/components/orders/repeat-cost-check";
 import type { RepeatCostCheck } from "@/lib/orders/repeat-costs";
 
@@ -42,6 +44,9 @@ export function StandingConfirm({ rows, decider }: { rows: ConfirmRow[]; decider
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [allOpen, setAllOpen] = useState(false);
   const [skipping, setSkipping] = useState<ConfirmRow | null>(null);
+  // Confirmed orders not yet scheduled with their loads: they leave the list (no longer drafts), so what is left to do
+  // stays here, with the closed-day prompt when that is the reason.
+  const [left, setLeft] = useState<Array<StandingScheduleResult & { orderNumber: string }>>([]);
   const mine = rows.filter((r) => r.canConfirm);
   const days = [...new Set(rows.map((r) => r.date))].sort();
 
@@ -53,13 +58,24 @@ export function StandingConfirm({ rows, decider }: { rows: ConfirmRow[]; decider
       return r.error;
     }
     if (r.data.failed.length) setErrors(Object.fromEntries(r.data.failed.map((f) => [f.orderId, f.error])));
-    toast.success(r.message ?? "Confirmed.");
+    const numbers = new Map(rows.map((x) => [x.id, x.orderNumber]));
+    setLeft((prev) => [...prev.filter((p) => !r.data.left.some((l) => l.orderId === p.orderId)), ...r.data.left.map((l) => ({ ...l, orderNumber: numbers.get(l.orderId) ?? "Order" }))]);
+    if (r.data.left.length) toast.warning(r.message ?? "Confirmed. Some orders still need scheduling.");
+    else toast.success(r.message ?? "Confirmed.");
     router.refresh();
     return null;
   }
 
   return (
     <div className="space-y-5">
+      {left.length > 0 && (
+        <section aria-label="Confirmed, still to schedule" className="space-y-3 rounded-panel border border-amber-300 bg-card px-5 py-4 shadow-card sm:px-6">
+          <h2 className="text-sm font-semibold text-ink">Confirmed, still to schedule</h2>
+          <ul className="space-y-3">
+            {left.map((l) => <LeftItem key={l.orderId} item={l} onDone={() => { setLeft((prev) => prev.filter((p) => p.orderId !== l.orderId)); router.refresh(); }} />)}
+          </ul>
+        </section>
+      )}
       {mine.length > 1 && (
         <div className="flex flex-wrap items-center gap-3">
           <Button icon={<CheckCircle2 className="size-4" />} onClick={() => setAllOpen(true)}>Confirm all {mine.length}</Button>
@@ -125,3 +141,34 @@ export function StandingConfirm({ rows, decider }: { rows: ConfirmRow[]; decider
   );
 }
 
+
+/** One confirmed order still to schedule: what is left, a link to it, and on a closed day the reason to go ahead. */
+function LeftItem({ item, onDone }: { item: StandingScheduleResult & { orderNumber: string }; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <li className="space-y-2 text-sm">
+      <p className="text-ink">{item.message}</p>
+      {item.left && <p className="text-muted">Still to do: {item.left}</p>}
+      <p><Link href={`/orders/${item.orderId}?back=/orders/standing/confirm`} className="font-semibold underline">Open {item.orderNumber}</Link></p>
+      {item.closedDay?.canKeep && (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Reason to work on the closed day" htmlFor={`keep-${item.orderId}`} required className="min-w-64 flex-1">
+            <Input id={`keep-${item.orderId}`} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="For example: customer pour, crew agreed" />
+          </Field>
+          <Button size="sm" loading={busy} onClick={async () => {
+            if (reason.trim().length < 3) return setError("Give a reason (at least 3 characters).");
+            setBusy(true);
+            const r = await scheduleStandingAfterConfirm({ orderId: item.orderId, closedDayReason: reason });
+            setBusy(false);
+            if (!r.ok) return setError(r.error);
+            toast.success(r.message ?? "Scheduled.");
+            onDone();
+          }}>Schedule on the closed day</Button>
+        </div>
+      )}
+      <FormError message={error} />
+    </li>
+  );
+}

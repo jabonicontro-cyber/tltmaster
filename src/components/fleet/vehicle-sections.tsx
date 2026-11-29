@@ -29,7 +29,10 @@ export function AvailabilityCard({ a }: { a: Availability; /** Kept for callers;
           <AvailabilityBadge a={a} />
           <span className="text-sm">{a.ready ? "Can be dispatched now." : "Not dispatch-ready."}</span>
         </div>
-        <p className="text-sm text-muted">{a.detail}</p>
+        <p className={a.state === "reported_unsafe" ? "text-sm font-semibold text-critical" : "text-sm text-muted"}>
+          {a.detail}
+          {a.reportId && <> <Link href={`/field-reports/${a.reportId}`} className="underline">Open the report</Link></>}
+        </p>
         {a.upcoming.length > 0 && (
           <div>
             <p className="text-sm font-semibold">Upcoming shop visits</p>

@@ -665,7 +665,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "**Progress** across dispatch, delivery tickets and billing readiness, with the next step for each.",
       "**Customer and job**, **Delivery and schedule**, **Materials and charges** and **Loads and assignments**.",
       "Status buttons that match the current status, such as **Confirm order**, **Mark scheduled**, **Mark dispatched**, **Start work**, **Mark completed**, **Put on hold**, **Release hold** and **Cancel order**.",
-      "**Set schedule** (or **Change schedule**), **Edit details** and **Flag as urgent**.",
+      "**Set delivery date** (or **Change delivery date**), **Move to another day** (the order and its loads together), **Edit details** and **Flag as urgent**.",
       "**Dispatch base** when the company has more than one base.",
       "**History** of status changes and edits, newest first.",
     ],
@@ -673,7 +673,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         title: "Schedule an order",
         steps: [
-          "Select **Set schedule**.",
+          "Select **Set delivery date**.",
           "Enter the **Delivery date**, **Through (multi-day)** if needed, the time window and **Scheduling notes**.",
           "Select **Save schedule**, then **Mark scheduled**.",
         ],
@@ -744,7 +744,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     prerequisites: ["Needs the permission to edit dispatch. The order must be scheduled (or further along) with scheduled dates from today on."],
     troubleshooting: [
-      { problem: "“The order has no scheduled dates from today on. Schedule the order first.”", fix: "Open the order, select **Set schedule** or **Change schedule**, and come back." },
+      { problem: "“The order has no scheduled dates from today on. Schedule the order first.”", fix: "Open the order, select **Set delivery date** or **Change delivery date**, and come back." },
       { problem: "“Nothing left to plan: the planned loads already cover the ordered quantity.”", fix: "All the quantity is already planned. Use the dispatch board to change existing loads." },
       { problem: "“No active, in-service truck without an open safety report.”", fix: "Return a truck to service or resolve its open report in Maintenance or Driver Reports." },
       {

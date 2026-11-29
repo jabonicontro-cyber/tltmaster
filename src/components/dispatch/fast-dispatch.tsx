@@ -153,7 +153,7 @@ export function BulkAssignDialog({ loads: loadsNow, initial, active, lk, onClose
                 setRunning(null);
               }}
             >
-              {running !== null ? `Assigning ${running} of ${items.length - blocked}…` : `Assign ${items.length ? items.length - blocked : loads.length} loads`}
+              {running !== null ? `Assigning ${running} of ${items.length - blocked}…` : (items.length ? items.length - blocked : loads.length) > 0 ? `Assign ${items.length ? items.length - blocked : loads.length} ${(items.length ? items.length - blocked : loads.length) === 1 ? "load" : "loads"}` : "Assign loads"}
             </Button>
           </div>
         </div>
@@ -201,6 +201,14 @@ export function CopyCrewsDialog({ proposals: proposalsNow, loads: loadsNow, acti
               </li>
             ))}
           </ul>
+          {/* Nothing chosen: say why instead of offering "Assign 0 loads" (dispatcher walkthrough 2026-11-29). */}
+          {chosen.size === 0 && (
+            <p role="status" className="text-sm text-muted" data-testid="copy-crew-none">
+              {items.length && checks.every((c) => c.length > 0)
+                ? "None of these crews can take the loads now (the reason is under each one). Assign the loads one at a time on the board."
+                : "Tick at least one load to copy its crew."}
+            </p>
+          )}
           <div className="flex items-center justify-end gap-2">
             <Button variant="secondary" onClick={onClose} disabled={running !== null}>Cancel</Button>
             <Button
@@ -212,7 +220,7 @@ export function CopyCrewsDialog({ proposals: proposalsNow, loads: loadsNow, acti
                 setRunning(null);
               }}
             >
-              {running !== null ? `Assigning ${running} of ${chosen.size}…` : `Assign ${chosen.size} ${chosen.size === 1 ? "load" : "loads"}`}
+              {running !== null ? `Assigning ${running} of ${chosen.size}…` : chosen.size ? `Assign ${chosen.size} ${chosen.size === 1 ? "load" : "loads"}` : "Assign loads"}
             </Button>
           </div>
         </div>

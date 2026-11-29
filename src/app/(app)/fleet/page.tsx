@@ -49,7 +49,7 @@ function ReadyRing({ kind, s }: { kind: "truck" | "trailer"; s: { active: number
   const units = kind === "truck" ? "Trucks" : "Trailers";
   const part = s.readyToday ?? s.inService;
   const caption = s.readyToday !== null && s.inService > s.readyToday
-    ? `${s.inService - s.readyToday} in service but in the shop`
+    ? `${s.inService - s.readyToday} in service but cannot run (shop or driver report)`
     : s.capacityUnknown ? `${s.capacityUnknown} with unknown capacity` : `Active ${units.toLowerCase()}`;
   return <Ring part={part} whole={s.active} label={s.readyToday === null ? `${units} in service` : `${units} ready today`} caption={caption} tone={part < s.active ? "amber" : "brand"} />;
 }

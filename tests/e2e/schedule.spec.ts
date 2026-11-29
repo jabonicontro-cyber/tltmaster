@@ -88,8 +88,9 @@ test("a dispatcher schedules a driver, gives a day off, and assigning on that da
   dialog = page.getByRole("dialog");
   await choose(dialog.getByLabel("Truck"), truck);
   await choose(dialog.getByLabel("Driver"), name);
-  await dialog.getByRole("button", { name: "Assign", exact: true }).click();
-  await expect(dialog.getByRole("alert").filter({ hasText: /^Day off on Mon/ })).toBeVisible();
+  // The board knows the driver is off: the one required reason is asked before Assign (walkthrough 2026-11-29).
+  await expect(dialog.getByRole("alert").filter({ hasText: /Day off on Mon/ })).toBeVisible();
+  await expect(dialog.getByLabel("Note (optional)")).toHaveCount(0);
   const anyway = dialog.getByRole("button", { name: "Assign anyway" });
   await expect(anyway).toBeDisabled();
   await dialog.getByLabel("Reason for working outside the shift").fill("Covering a rush pour (e2e)");

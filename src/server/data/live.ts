@@ -2,6 +2,7 @@ import "server-only";
 import { addDays } from "@/lib/dates";
 import { buildOutlook, type OutlookDay, type OutlookLoad, type OutlookShopVisit, type OutlookTimeOff, type OutlookTruck } from "@/lib/live/outlook";
 import type { EligibilityQualification } from "@/lib/fleet/eligibility";
+import type { ReadinessReport } from "@/lib/fleet/readiness";
 import { estimateLoadRevenueCents, type RateLine } from "@/lib/orders/load-revenue";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
@@ -28,7 +29,7 @@ export interface Outlook {
 export async function loadOutlook(today: string, withValue: boolean, dayCount: number = OUTLOOK_DAYS): Promise<Outlook> {
   const supabase = await createClient();
   const to = addDays(today, dayCount - 1);
-  const [loads, trucks, trailers, drivers, quals, hired, shop, leave] = await Promise.all([
+  const [loads, trucks, trailers, drivers, quals, hired, shop, leave, reports] = await Promise.all([
     allRows(() => supabase
       .from("order_loads")
       .select("id, order_id, load_date, ends_at, planned_quantity, unit_code, orders!inner(status), dispatch_assignments(truck_id, trailer_id, status)")
@@ -44,6 +45,9 @@ export async function loadOutlook(today: string, withValue: boolean, dayCount: n
     hiredIds(),
     supabase.rpc("dispatch_shop_schedule", { p_from: today, p_to: to }),
     supabase.rpc("dispatch_time_off", { p_from: today, p_to: to }),
+    // Unresolved breakdown and inspection reports (not safe to drive): the unit cannot run until resolved. Readable with
+    // field_reports.view; empty without it (assign_load still refuses the unit).
+    supabase.from("field_reports").select("equipment, truck_id, trailer_id, kind").in("status", ["open", "acknowledged"]).in("kind", ["breakdown", "inspection_issue"]),
   ]);
   if (loads.error || trucks.error || trailers.error || drivers.error || quals.error) throw new Error("The outlook could not be read.");
   const missing = (e: { code?: string } | null) => Boolean(e && (e.code === "PGRST202" || e.code === "42883"));
@@ -86,6 +90,7 @@ export async function loadOutlook(today: string, withValue: boolean, dayCount: n
       shop: missing(shop.error) ? [] : ((shop.data ?? []) as OutlookShopVisit[]),
       drivers: driverRows,
       timeOff,
+      reports: reports.error ? [] : ((reports.data ?? []) as ReadinessReport[]),
       today,
     }),
     shopChecked: !missing(shop.error),

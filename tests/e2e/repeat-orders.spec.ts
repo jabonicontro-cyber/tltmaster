@@ -93,7 +93,8 @@ test("standing job: set up from an order, next week's drafts prepared, confirmed
   await expect(first).toContainText(`Weekly stone ${tag}`);
   await expect(first.getByText("Price to be checked")).toBeVisible();
   await first.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expectToast(page, "Order confirmed. Dispatch can plan it now.");
+  // Confirming schedules it on its day with the pattern's loads (dispatcher walkthrough 2026-11-29).
+  await expectToast(page, new RegExp(`${drafts[0].order_number} confirmed and scheduled for .+ with 2 loads\\. Assign trucks on the board\\.`));
   await expect(draftOf(drafts[0].order_number, page)).toHaveCount(0);
   if (drafts.length > 1) {
     await draftOf(drafts[1].order_number, page).getByRole("button", { name: "Skip this day" }).click();
@@ -102,7 +103,10 @@ test("standing job: set up from an order, next week's drafts prepared, confirmed
   }
   const after = await asUser(USERS.office.email, async (q) =>
     (await q("select o.status::text from public.orders o where o.id = any($1::uuid[]) order by o.standing_job_date", [drafts.slice(0, 2).map((d) => d.id)])).rows.map((r) => r.status));
-  expect(after).toEqual(drafts.length > 1 ? ["confirmed", "canceled"] : ["confirmed"]);
+  expect(after).toEqual(drafts.length > 1 ? ["scheduled", "canceled"] : ["scheduled"]);
+  const loads = await asUser(USERS.office.email, async (q) =>
+    (await q("select l.start_time::text st from public.order_loads l join public.orders o on o.id = l.order_id where o.id = $1 and l.status = 'planned' and l.load_date = o.standing_job_date", [drafts[0].id])).rows.map((r) => r.st));
+  expect(loads).toEqual(["07:00:00", "07:00:00"]);
 
   // Leave the shared test company as it was: the confirmed order is canceled (it would wait in Needs scheduling for
   // other specs) and the pattern is paused, so later runs prepare nothing from it.

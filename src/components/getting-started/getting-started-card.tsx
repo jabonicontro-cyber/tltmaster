@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CheckCircle2, ChevronRight, Circle, X } from "lucide-react";
 import { dismissGettingStarted } from "@/app/(app)/getting-started-actions";
@@ -38,6 +38,20 @@ function writeStored(key: string, v: Stored) {
     // Private windows and blocked storage: the account (or nothing) remembers it instead.
   }
   listeners.forEach((fn) => fn());
+}
+
+/**
+ * Ticks a "Getting started" step that nothing records when its page is opened by any way in, not only from the card
+ * (dispatcher walkthrough 2026-11-29: "Open tomorrow's plan" never ticked when the board was opened on tomorrow).
+ * Renders nothing.
+ */
+export function TickChecklistStep({ storageKey, step }: { storageKey: string; step: string }) {
+  useEffect(() => {
+    const current = parseStored(rawStored(storageKey));
+    if (current.opened?.includes(step)) return;
+    writeStored(storageKey, { ...current, opened: [...new Set([...(current.opened ?? []), step])] });
+  }, [storageKey, step]);
+  return null;
 }
 
 /**

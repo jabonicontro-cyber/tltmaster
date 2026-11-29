@@ -95,7 +95,31 @@ export interface ReadinessVehicle {
 }
 
 /** Why a unit cannot run, in the order of consequence. */
-export type NotReadyReason = "inactive" | "safety_restricted" | "out_of_service" | "shop_scheduled" | "in_shop";
+export type NotReadyReason = "inactive" | "safety_restricted" | "out_of_service" | "safety_report" | "shop_scheduled" | "in_shop";
+
+/**
+ * An unresolved driver report (field_reports, status open or acknowledged). A breakdown or an inspection problem means
+ * the driver said the unit is not safe to drive: it cannot run until the report is resolved, the same rule as
+ * private.assignment_eligibility (code *_safety_report_open) and the assign window (vehicleDayChecks).
+ */
+export interface ReadinessReport {
+  kind: string;
+  equipment?: string | null;
+  truck_id?: string | null;
+  trailer_id?: string | null;
+}
+
+/** Report kinds that mean "not safe to drive" (an equipment issue is only a check-first warning). */
+export const SAFETY_REPORT_KINDS: readonly string[] = ["breakdown", "inspection_issue"];
+
+export function isSafetyReport(r: Pick<ReadinessReport, "kind">): boolean {
+  return SAFETY_REPORT_KINDS.includes(r.kind);
+}
+
+/** The unresolved breakdown and inspection reports about one truck or trailer. */
+export function safetyReportsOf<R extends ReadinessReport>(kind: "truck" | "trailer", id: string, reports: readonly R[] | null | undefined): R[] {
+  return (reports ?? []).filter((r) => isSafetyReport(r) && (r.equipment ?? kind) === kind && (kind === "truck" ? r.truck_id : r.trailer_id) === id);
+}
 
 export type ShopReason = Extract<NotReadyReason, "safety_restricted" | "shop_scheduled" | "in_shop">;
 
@@ -137,8 +161,12 @@ export function backInServiceBy(v: ReadinessVehicle, day: string, today: string)
   return v.service_status === "out_of_service" && day > today && v.expected_return_date !== null && v.expected_return_date <= day;
 }
 
-/** The shared rule: can this truck or trailer run on `day` (today is the company's business date)? */
-export function vehicleReadyOn<W extends ReadinessWorkOrder>(v: ReadinessVehicle, workOrders: readonly W[], day: string, today: string): DayReadiness<W> {
+/**
+ * The shared rule: can this truck or trailer run on `day` (today is the company's business date)? `reports` are the
+ * unit's unresolved driver reports (safetyReportsOf): an open breakdown or inspection report makes it not ready on
+ * every day until the report is resolved.
+ */
+export function vehicleReadyOn<W extends ReadinessWorkOrder>(v: ReadinessVehicle, workOrders: readonly W[], day: string, today: string, reports: readonly Pick<ReadinessReport, "kind">[] = []): DayReadiness<W> {
   const notes = partOnOrderNotes(workOrders);
   const no = (reason: NotReadyReason, workOrder: W | null = null): DayReadiness<W> => ({ ready: false, reason, workOrder, expectedBack: null, notes });
   if (v.active === false) return no("inactive");
@@ -147,6 +175,7 @@ export function vehicleReadyOn<W extends ReadinessWorkOrder>(v: ReadinessVehicle
   if (safety) return no("safety_restricted", safety.workOrder);
   const projected = backInServiceBy(v, day, today);
   if (v.service_status === "out_of_service" && !projected) return no("out_of_service");
+  if (reports.some(isSafetyReport)) return no("safety_report");
   const shop = holds[0];
   if (shop) return no(shop.reason, shop.workOrder);
   return { ready: true, reason: null, workOrder: null, expectedBack: projected ? v.expected_return_date : null, notes };
@@ -160,6 +189,7 @@ export function notReadyText(kind: "truck" | "trailer", r: Pick<DayReadiness, "r
     case "inactive": return `${unit} is deactivated.`;
     case "safety_restricted": return `${unit} has an open safety-critical work order${wo}. It returns only through clearance in Maintenance.`;
     case "out_of_service": return `${unit} is out of service.`;
+    case "safety_report": return `${unit} has an open breakdown or inspection report: a driver said it is not safe to drive. It cannot be assigned until the report is resolved.`;
     case "shop_scheduled": return `${unit} is in the shop on this date${wo}.`;
     case "in_shop": return `${unit} is in the shop${wo}: work is in progress or waiting for parts. It cannot be assigned until the work is done.`;
     default: return null;

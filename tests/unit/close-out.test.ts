@@ -24,7 +24,8 @@ describe("close-out checklist words", () => {
   });
 
   it("names the record in plain words", () => {
-    expect(itemTitle(item({}))).toBe("ORD-1001, load 2: delivered, no ticket yet");
+    expect(itemTitle(item({}))).toBe("ORD-1001, load 2: planned to have ended, no ticket yet");
+    expect(itemTitle(item({ details: { left_site: true } }))).toBe("ORD-1001, load 2: delivered, no ticket yet");
     expect(itemDetail(item({ details: { left_site: true } }))).toBe("Prairie View (sample). Truck T-12. The driver tapped Left at the site.");
     expect(itemTitle(item({ kind: "ticket_review", ticket_number: "T-2026-00012" }))).toBe("Ticket T-2026-00012 (ORD-1001, load 2) is waiting for review");
     expect(itemTitle(item({ kind: "not_released" }))).toBe("Truck T-12 on ORD-1001 has not been released");
