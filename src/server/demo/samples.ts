@@ -5,6 +5,7 @@ import { addDays } from "@/lib/dates";
 import { DEFAULT_PREPARE_WEEKDAY, standingWeekStart } from "@/lib/orders/standing-jobs";
 import { calculatePeriod, loadActiveRules } from "@/server/payroll/calculate";
 import { triageRules } from "@/lib/maintenance-triage";
+import { deliveredWindows, nextWindows, TOMORROW_WINDOWS, underWayWindows, type Window as DayWindow } from "@/lib/demo/driver-day";
 import { demoAssign, demoConfirmOffer } from "./assign";
 import { SAMPLE_TICKET_PHOTOS } from "./ticket-photo-images";
 
@@ -193,10 +194,6 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Cash coming in (CASH1, 20261120026700), after the invoice samples: customers with different paying habits (paid
   // history), open invoices that reach reminder days, and one customer on "Don't remind". Nothing is ever sent.
   note("cash coming in", await cashSamples(db, today));
-  // Ticket photos for demo customers (UX13, 20261120020900): one fictional photo stamped SAMPLE on each demo customer's
-  // latest confirmed ticket (at most 8), stored the way a driver's phone stores one, so the portal shows them. After the
-  // cash samples, which can deliver for a customer that had no accepted ticket yet.
-  note("sample ticket photos", await ticketPhotoSamples(db, result.notes));
   // GPS and hours (B101): hand-entered sample positions (one stale) and drivers' hours (one nearly out of drive time).
   note("GPS and hours", await rpcCount(db, "demo_telematics_samples"));
   // Wait times (B111): finished pickup and site stops on recent delivered loads, one site clearly slow, 45 free minutes.
@@ -234,6 +231,10 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // Its delivered order was assigned and accepted just now, after the speed history above: the same realistic times
   // (a second run moves nothing), so Command Center "Speed" is not skewed.
   note("speed history", await speedHistory(db));
+  // Ticket photos for demo customers (UX13, 20261120020900): one fictional photo stamped SAMPLE on each demo customer's
+  // latest confirmed ticket (at most 8), stored the way a driver's phone stores one, so the portal shows them. After the
+  // cash and material samples, which can deliver for a customer that had no accepted ticket yet.
+  note("sample ticket photos", await ticketPhotoSamples(db, result.notes));
   // Yard fuel tanks (FUEL3, 20261120026500), after the cost samples: a sample diesel and gas tank with priced deliveries,
   // drivers' fills over the last 19 days (topped up at each Refresh, once per day), weekly tank checks with one gap on
   // Fuel to check, and the fuel price back to receipts and yard tank after FIN1's sample price (only while that sample
@@ -1763,7 +1764,6 @@ function minutesNow(timeZone: string, at = new Date()): number {
   return (n("hour") % 24) * 60 + n("minute");
 }
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const round5 = (m: number) => Math.round(m / 5) * 5;
 
 /**
  * Every driver who signs in to a demo (the presenter's relief driver, a prospect owner's relief driver; the Driver and
@@ -1794,12 +1794,29 @@ async function signedInDriverDay(db: Db, today: string): Promise<number> {
   const sources = [...new Set(todays.map((t) => t.order_id))].sort((a, b) => Number(withStops.has(a)) - Number(withStops.has(b)));
   if (!sources.length) return 0;
 
-  /** A load at these minutes on `day`, assigned to the driver; null (and nothing left behind) when no crew fits. */
-  const addLoad = async (driverId: string, day: string, start: number, end: number, note: string): Promise<{ id: string; starts: number; ends: number } | null> => {
-    for (const orderId of sources.slice(0, 1)) {
-      const made = await db.rpc("save_order_load", { p_payload: { order_id: orderId, load_date: day, start_time: hhmm(start), end_time: hhmm(end), planned_quantity: "", unit_code: "", notes: note } });
-      if (made.error) continue;
-      const loadId = (made.data as { load_id: string }).load_id;
+  const NOT_ASSIGNED = "Demo sample could not be assigned.";
+  /**
+   * A load on `day` at the first of these windows (minutes) that a crew can take, assigned to the driver; null when none
+   * can. One load is made and moved from window to window (save_order_load edits it), so trying several leaves at most
+   * one row behind; when none fits it is canceled (a refused sample is never left unassigned), and the same windows are
+   * not tried again within one Refresh interval. Tractors need a trailer and every demo trailer can be out at one time of day:
+   * a single window often found no crew and was tried again at every run, a new canceled row each time (demo-samples,
+   * 2026-11-29: a second Refresh added 2 loads).
+   */
+  const addLoad = async (driverId: string, day: string, windows: DayWindow[], note: string): Promise<{ id: string; starts: number; ends: number } | null> => {
+    if (!windows.length) return null;
+    const since = new Date(now - 110 * 60_000).toISOString();
+    // (The canceled load keeps the last window tried: the same windows again, within the interval, are not retried.)
+    const [lastStart, lastEnd] = windows[windows.length - 1];
+    const tried = await db.from("order_loads").select("id").eq("load_date", day).eq("notes", note).eq("status", "canceled").eq("cancel_reason", NOT_ASSIGNED)
+      .eq("start_time", `${hhmm(lastStart)}:00`).eq("end_time", `${hhmm(lastEnd)}:00`).gte("created_at", since).limit(1);
+    if (!tried.error && (tried.data ?? []).length) return null;
+    let loadId: string | null = null;
+    for (const [start, end] of windows) {
+      const payload = { order_id: sources[0], load_date: day, start_time: hhmm(start), end_time: hhmm(end), planned_quantity: "", unit_code: "", notes: note };
+      const saved: { data: unknown; error: unknown } = await db.rpc("save_order_load", { p_payload: loadId ? { ...payload, load_id: loadId } : payload });
+      if (saved.error) continue;
+      loadId = (saved.data as { load_id: string }).load_id;
       for (const t of trucks) {
         for (const tr of trailers) {
           const a = await demoAssign(db, { p_load_id: loadId, p_truck_id: t.id, p_trailer_id: tr, p_driver_id: driverId, p_note: "" });
@@ -1809,52 +1826,60 @@ async function signedInDriverDay(db: Db, today: string): Promise<number> {
           }
         }
       }
-      await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: "Demo sample could not be assigned." });
     }
+    if (loadId) await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: NOT_ASSIGNED });
     return null;
   };
   const stop = (load: string, s: "pickup" | "site", event: "arrive" | "depart", at: number) =>
     db.rpc("load_stop_mark_at", { p_load: load, p_stop: s, p_event: event, p_at: new Date(Math.min(at, now)).toISOString() });
-
+  /** Arrived at the pickup and left it, as the office records a driver's taps, within the time the load has run so far. */
+  const leftPickup = async (load: string, starts: number) => {
+    const ran = Math.max(0, now - starts);
+    await stop(load, "pickup", "arrive", starts + Math.min(5 * 60_000, ran / 3));
+    await stop(load, "pickup", "depart", starts + Math.min(20 * 60_000, (2 * ran) / 3));
+  };
   let n = 0;
   for (const d of drivers) {
-    const mine = ((await db.from("dispatch_assignments").select("load_id, order_loads!inner(load_date, starts_at, ends_at, status)").eq("status", "active").eq("driver_id", d.id).eq("order_loads.load_date", today)).data ?? []) as unknown as Array<{ load_id: string; order_loads: { starts_at: string; ends_at: string; status: string } }>;
-    const live = mine.filter((m) => m.order_loads.status !== "canceled");
-    const ticketed = new Set((((await db.from("delivery_tickets").select("load_id").in("load_id", live.map((m) => m.load_id).concat(["00000000-0000-0000-0000-000000000000"]))).data ?? []) as Array<{ load_id: string }>).map((t) => t.load_id));
-    const startsOf = (m: (typeof live)[number]) => Date.parse(m.order_loads.starts_at);
-    const endsOf = (m: (typeof live)[number]) => Date.parse(m.order_loads.ends_at);
+    // Today's and tomorrow's loads: late at night the load still to come is tomorrow morning's (made once, not at every run).
+    const mine = ((await db.from("dispatch_assignments").select("load_id, order_loads!inner(load_date, starts_at, ends_at, status)").eq("status", "active").eq("driver_id", d.id).in("order_loads.load_date", [today, addDays(today, 1)])).data ?? []) as unknown as Array<{ load_id: string; order_loads: { load_date: string; starts_at: string; ends_at: string; status: string } }>;
+    const upcoming = mine.filter((m) => m.order_loads.status !== "canceled");
+    const live = upcoming.filter((m) => m.order_loads.load_date === today);
+    const ids = live.map((m) => m.load_id).concat(["00000000-0000-0000-0000-000000000000"]);
+    const ticketed = new Set((((await db.from("delivery_tickets").select("load_id").in("load_id", ids)).data ?? []) as Array<{ load_id: string }>).map((t) => t.load_id));
+    const departed = new Set((((await db.from("load_stop_times").select("load_id").eq("stop", "pickup").not("departed_at", "is", null).in("load_id", ids)).data ?? []) as Array<{ load_id: string }>).map((t) => t.load_id));
+    const startsOf = (m: (typeof upcoming)[number]) => Date.parse(m.order_loads.starts_at);
+    const endsOf = (m: (typeof upcoming)[number]) => Date.parse(m.order_loads.ends_at);
     // The driver's day in minutes (company time zone): new loads never overlap one they already have (the dispatch
-    // rules would refuse them, and a refused load is canceled, which still leaves a row behind).
-    const busy = live.map((m) => [minutesNow(tz, new Date(startsOf(m))), Math.max(minutesNow(tz, new Date(startsOf(m))) + 5, minutesNow(tz, new Date(endsOf(m))))] as [number, number]);
-    const free = (a: number, b: number) => a >= 0 && b <= 1435 && a < b && busy.every(([x, y]) => b <= x || a >= y);
-    // Under way now: left the pickup, on the way to the site.
-    if (!live.some((m) => startsOf(m) <= now && now < endsOf(m)) && nowMin >= 20 && nowMin <= 1410) {
-      const prevEnd = Math.max(0, ...busy.filter(([, y]) => y <= nowMin).map(([, y]) => y));
-      const nextStart = Math.min(1435, ...busy.filter(([x]) => x > nowMin).map(([x]) => x));
-      const a = Math.max(round5(nowMin - 40), Math.ceil((prevEnd + 5) / 5) * 5);
-      const b = Math.min(a + 120, Math.floor((nextStart - 5) / 5) * 5);
-      if (a <= nowMin - 5 && b >= nowMin + 20 && free(a, b)) {
-        const load = await addLoad(d.id, today, a, b, "Demo: under way now (left the pickup).");
+    // rules would refuse them).
+    const busy = live.map((m) => [minutesNow(tz, new Date(startsOf(m))), Math.max(minutesNow(tz, new Date(startsOf(m))) + 5, minutesNow(tz, new Date(endsOf(m))))] as DayWindow);
+    // Under way now: left the pickup, on the way to the site. When a load of theirs is already under way (one booked
+    // for them, or another sample's), that is the load: it gets the pickup departure the office records, never a second
+    // load beside it (a 4 PM load booked for the owner read "under way" without having left the pickup).
+    const under = live.filter((m) => startsOf(m) <= now && now < endsOf(m) && !ticketed.has(m.load_id));
+    if (under.length) {
+      if (nowMin >= 20 && !under.some((m) => departed.has(m.load_id))) await leftPickup(under[0].load_id, startsOf(under[0]));
+    } else {
+      // From 00:20 to 23:50, running at least 20 more minutes where the day allows (src/lib/demo/driver-day.ts).
+      const windows = underWayWindows(nowMin, busy);
+      if (windows.length) {
+        const load = await addLoad(d.id, today, windows, "Demo: under way now (left the pickup).");
         if (load) {
           n++;
-          busy.push([a, b]);
-          await stop(load.id, "pickup", "arrive", load.starts + 5 * 60_000);
-          await stop(load.id, "pickup", "depart", Math.min(load.starts + 20 * 60_000, now - 60_000));
+          busy.push([minutesNow(tz, new Date(load.starts)), minutesNow(tz, new Date(load.ends))]);
+          await leftPickup(load.id, load.starts);
         }
       }
     }
     // Still to come: today when it fits, otherwise tomorrow morning.
-    if (!live.some((m) => startsOf(m) > now)) {
-      let slot: number | null = null;
-      for (let a = round5(nowMin + 130); a + 60 <= 1435; a += 30) if (free(a, a + 60)) { slot = a; break; }
-      const later = slot !== null ? await addLoad(d.id, today, slot, slot + 60, "Demo: the next load today.") : await addLoad(d.id, addDays(today, 1), 7 * 60, 8 * 60, "Demo: first load tomorrow.");
-      if (later) n++;
+    if (!upcoming.some((m) => startsOf(m) > now)) {
+      const later = nextWindows(nowMin, busy);
+      const made = (later.length ? await addLoad(d.id, today, later, "Demo: the next load today.") : null)
+        ?? (await addLoad(d.id, addDays(today, 1), TOMORROW_WINDOWS, "Demo: first load tomorrow."));
+      if (made) n++;
     }
     // Delivered earlier today, ticket not entered yet.
-    if (!live.some((m) => endsOf(m) <= now && !ticketed.has(m.load_id)) && nowMin >= 120) {
-      let slot: number | null = null;
-      for (let b = round5(nowMin - 15); b - 75 >= 0; b -= 30) if (b <= nowMin - 10 && free(b - 75, b)) { slot = b; break; }
-      const load = slot !== null ? await addLoad(d.id, today, slot - 75, slot, "Demo: delivered; the driver has not entered the ticket yet.") : null;
+    if (!live.some((m) => endsOf(m) <= now && !ticketed.has(m.load_id))) {
+      const load = await addLoad(d.id, today, deliveredWindows(nowMin, busy), "Demo: delivered; the driver has not entered the ticket yet.");
       if (load) {
         n++;
         await stop(load.id, "pickup", "arrive", load.starts);
