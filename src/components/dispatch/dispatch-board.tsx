@@ -317,6 +317,7 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
         <TruckDayDialog
           order={truckDialog}
           date={day.date}
+          closedDays={closedDayLabels(closedDays, truckDialog.base_id ?? null)}
           onClose={() => setTruckDialog(null)}
           onSaved={(m) => {
             setTruckDialog(null);

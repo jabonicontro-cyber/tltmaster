@@ -115,3 +115,11 @@ export function holdClosedDayLoads<L extends { order_id: string; load_date: stri
   }
   return n;
 }
+
+/** The six main holidays, ticked by default in Settings (owner decision 2026-11-28); the others start unticked. */
+export const DEFAULT_TICKED_HOLIDAYS = ["new_years_day", "memorial_day", "independence_day", "labor_day", "thanksgiving", "christmas_day"] as const;
+
+/** The default ticks for a year's suggestions: the six main holidays still to come and not closed yet. */
+export function defaultTicked(list: readonly ClosedDaySuggestion[], today: string): Set<string> {
+  return new Set(list.filter((s) => (DEFAULT_TICKED_HOLIDAYS as readonly string[]).includes(s.key) && !s.closed && s.day >= today).map((s) => s.key));
+}

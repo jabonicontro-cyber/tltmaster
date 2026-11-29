@@ -8,6 +8,8 @@ import { OPERATIONAL_DATE_MESSAGE, isOperationalDate } from "@/lib/dates";
 import { assertPermission, requireSignedIn } from "@/server/auth";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
+import { closedDayFailure, withClosedDayKeep } from "@/server/closed-days";
+import { isClosedDayError } from "@/lib/closed-days";
 
 // Truck-day jobs (UX11, migration 20261120008600): how an order runs, planning N trucks for a day, and releasing a
 // truck. The database checks every permission again (orders.edit, dispatch.edit, or the truck's own driver).
@@ -54,6 +56,8 @@ const planInput = z
     note: z.string().trim().max(1000).default(""),
     /** Optional: a start time for each truck, in order (UX11: "2 at 6:00, 3 at 7:30"). Empty: every truck starts at startTime. */
     startTimes: z.array(time).max(50).optional(),
+    /** Why the trucks work on a closed day (CD1); only after the closed day was shown, with Schedule on closed days. */
+    closedDayReason: z.string().trim().max(500).optional(),
   })
   .superRefine((p, ctx) => {
     if (p.endTime <= p.startTime) ctx.addIssue({ code: "custom", message: "Must be after the start time.", path: ["endTime"] });
@@ -65,7 +69,7 @@ const planInput = z
 
 export async function planTruckDay(input: z.input<typeof planInput>): Promise<ActionResult<{ count: number }>> {
   return guard(async () => {
-    await assertPermission("dispatch.edit");
+    const access = await assertPermission("dispatch.edit");
     const parsed = planInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const p = parsed.data;
@@ -74,9 +78,11 @@ export async function planTruckDay(input: z.input<typeof planInput>): Promise<Ac
     // the original function.
     const starts = p.startTimes?.length ? p.startTimes : null;
     const varied = starts !== null && new Set(starts.map((t) => t.slice(0, 5))).size > 1;
-    const { data, error } = varied
-      ? await supabase.rpc("truck_day_slots", { p_order: p.orderId, p_date: p.date, p_starts: starts, p_end: p.endTime, p_note: p.note })
-      : await supabase.rpc("truck_day_plan", { p_order: p.orderId, p_date: p.date, p_trucks: p.trucks, p_start: starts?.[0] ?? p.startTime, p_end: p.endTime, p_note: p.note });
+    // A closed day (CD1): refused by the database; with a reason the day is kept for this order and the trucks added.
+    const { data, error } = await withClosedDayKeep(supabase, p.orderId, p.closedDayReason, () => (varied
+      ? supabase.rpc("truck_day_slots", { p_order: p.orderId, p_date: p.date, p_starts: starts, p_end: p.endTime, p_note: p.note })
+      : supabase.rpc("truck_day_plan", { p_order: p.orderId, p_date: p.date, p_trucks: p.trucks, p_start: starts?.[0] ?? p.startTime, p_end: p.endTime, p_note: p.note })));
+    if (error && isClosedDayError(error)) return closedDayFailure(error, access);
     if (error) {
       if (varied && (error.code === "PGRST202" || error.code === "42883")) return fail("Different start times need a database update that has not been installed yet. Add the trucks with one start time for now.");
       return fail(dbErrorMessage(error));

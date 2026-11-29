@@ -57,9 +57,16 @@ test("a closed day over scheduled work: listed, flagged, refused until kept with
   await page.goto("/settings?tab=company#closed-days");
   const section = page.getByRole("region", { name: "Closed days" });
   await expect(section.getByText("Common holidays")).toBeVisible();
-  await section.getByLabel("Another closed day").fill(day);
-  await section.getByLabel("Name").fill(NAME);
-  await section.getByRole("button", { name: "Add closed day" }).click();
+  // The six main holidays start ticked (owner 2026-11-28); the others do not; nothing is added until Add is clicked.
+  await expect(section.getByRole("checkbox", { name: /Christmas Day/ })).toBeChecked();
+  await expect(section.getByRole("checkbox", { name: /Christmas Eve/ })).not.toBeChecked();
+  // Filled once the form is interactive (a fill before hydration is lost).
+  await expect(async () => {
+    await section.getByLabel("Another closed day").fill(day);
+    await section.getByLabel("Name").fill(NAME);
+    await expect(section.getByRole("button", { name: "Add closed day", exact: true })).toBeEnabled({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  await section.getByRole("button", { name: "Add closed day", exact: true }).click();
   await expectToast(page, /1 closed day added\. 1 order has work on it/);
   await expect(section.getByText(order.order_number)).toBeVisible();
   await expect(section.getByText("Nothing was moved or canceled, and no customer was told.")).toBeVisible();

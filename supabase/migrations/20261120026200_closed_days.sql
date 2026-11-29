@@ -763,7 +763,9 @@ end;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 11. Demo sample: one closure on the first suggested holiday more than three weeks ahead with no work on it.
+-- 11. Demo sample: one closure on the first suggested holiday more than three weeks ahead with no work on it, and one
+--     sample order booked on it "before the closure" (a load and its date), so the Command Center shows "Scheduled on a
+--     closed day" in every demo (owner 2026-11-28, demo parity). Never touches closures or orders people added.
 -- -----------------------------------------------------------------------------
 create or replace function public.demo_closed_day_sample()
 returns integer
@@ -772,43 +774,99 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_demo  uuid := private.demo_owner_company();
-  v_today date;
-  v_year  integer;
-  v_h     record;
-  v_id    uuid;
+  v_demo   uuid := private.demo_owner_company();
+  v_marker constant text := 'Booked before the closed day (sample)';
+  v_today  date;
+  v_year   integer;
+  v_h      record;
+  v_cd     public.closed_days%rowtype;
+  v_old    uuid;
+  v_src    uuid;
+  v_new    uuid;
+  v_r      jsonb;
+  v_added  integer := 0;
 begin
   if v_demo is null then
     raise exception 'Demo samples are only added to a demo company, by its owner.' using errcode = '42501';
   end if;
   v_today := private.business_today(v_demo);
   -- The sample work reaches about two weeks ahead: a sample closure it is about to reach moves to a later holiday, so a
-  -- refresh never schedules a sample on it. Closures people added in the demo are never touched.
-  update public.closed_days set removed_at = now(), removed_by = auth.uid()
-   where company_id = v_demo and is_sample and removed_at is null and day between v_today and v_today + 21;
-  if exists (select 1 from public.closed_days where company_id = v_demo and is_sample and removed_at is null and day > v_today + 21) then
-    return 0;
+  -- refresh never schedules a sample on it; its sample order is canceled with it. Closures people added are never touched.
+  for v_cd in select * from public.closed_days
+               where company_id = v_demo and is_sample and removed_at is null and day between v_today and v_today + 21 loop
+    for v_old in select o.id from public.orders o
+                  where o.company_id = v_demo and o.project_name = v_marker and o.created_at >= v_cd.created_at
+                    and o.status not in ('canceled', 'completed') loop
+      begin
+        perform public.set_order_status(v_old, 'canceled', 'Sample moved with the sample closed day', null);
+      exception when others then
+        null; -- a person changed it (for example a ticket on it): it stays as it is
+      end;
+    end loop;
+    update public.closed_days set removed_at = now(), removed_by = auth.uid() where id = v_cd.id;
+  end loop;
+
+  select * into v_cd from public.closed_days
+   where company_id = v_demo and is_sample and removed_at is null and day > v_today + 21 order by day limit 1;
+  if not found then
+    v_year := extract(year from v_today)::int;
+    select h.* into v_h
+      from (select * from private.us_holidays(v_year) union all select * from private.us_holidays(v_year + 1)) h
+     where h.day > v_today + 21
+       and not exists (select 1 from public.closed_days c where c.company_id = v_demo and c.day = h.day and c.removed_at is null)
+       and not exists (select 1 from public.orders o where o.company_id = v_demo and o.status not in ('canceled', 'completed')
+                        and (o.scheduled_start = h.day or o.scheduled_end = h.day))
+       and not exists (select 1 from public.order_loads l where l.company_id = v_demo and l.status = 'planned' and l.load_date = h.day)
+     order by h.day
+     limit 1;
+    if v_h.day is null then
+      return 0;
+    end if;
+    insert into public.closed_days (company_id, day, name, holiday_key, is_sample)
+    values (v_demo, v_h.day, v_h.name, v_h.holiday_key, true)
+    returning * into v_cd;
+    perform private.log_event('closed_day.added', 'closed_day', v_cd.id,
+      format('Closed day added: %s, %s (company-wide, demo sample)', v_h.name, to_char(v_h.day, 'FMDy Mon FMDD, YYYY')),
+      jsonb_build_object('day', v_h.day, 'name', v_h.name, 'sample', true));
+    v_added := 1;
   end if;
-  v_year := extract(year from v_today)::int;
-  select h.* into v_h
-    from (select * from private.us_holidays(v_year) union all select * from private.us_holidays(v_year + 1)) h
-   where h.day > v_today + 21
-     and not exists (select 1 from public.closed_days c where c.company_id = v_demo and c.day = h.day and c.removed_at is null)
-     and not exists (select 1 from public.orders o where o.company_id = v_demo and o.status not in ('canceled', 'completed')
-                      and (o.scheduled_start = h.day or o.scheduled_end = h.day))
-     and not exists (select 1 from public.order_loads l where l.company_id = v_demo and l.status = 'planned' and l.load_date = h.day)
-   order by h.day
-   limit 1;
-  if v_h.day is null then
-    return 0;
+
+  -- Work already booked on the closed day, once per sample closure: a copy of one of the demo's settled orders through
+  -- the real paths (Repeat this order, confirm, schedule, plan a load), as if booked before the day was closed. The
+  -- closed-day check lets it through for this transaction only (taviron.closed_day_reason with the owner's permission);
+  -- nothing is kept, so the Command Center lists it until someone moves it or keeps it.
+  if not exists (select 1 from public.orders o where o.company_id = v_demo and o.project_name = v_marker and o.created_at >= v_cd.created_at) then
+    select o.id into v_src
+      from public.orders o
+      join public.customers c on c.id = o.customer_id and c.company_id = o.company_id
+     where o.company_id = v_demo
+       and o.status in ('confirmed', 'scheduled', 'dispatched', 'in_progress', 'completed')
+       and o.site_line1 <> '' and o.project_name <> v_marker and not c.po_required
+       and private.repeat_source_problem(o) is null
+       and not exists (select 1 from private.credit_holds(v_demo, array[o.customer_id]))
+       and exists (select 1 from public.order_lines l where l.order_id = o.id and l.company_id = o.company_id
+                    and l.calc_method = 'per_unit' and l.unit_rate_cents > 0)
+     order by o.order_number
+     limit 1;
+    if v_src is not null then
+      begin
+        perform set_config('taviron.closed_day_reason', 'Demo sample: booked before the closed day', true);
+        v_r := public.repeat_order(v_src, array[v_cd.day]);
+        v_new := (v_r -> 'orders' -> 0 ->> 'order_id')::uuid;
+        update public.orders set project_name = v_marker where id = v_new and company_id = v_demo;
+        perform public.set_order_status(v_new, 'confirmed', '', null);
+        perform public.update_order_schedule(v_new, null, jsonb_build_object('scheduled_start', v_cd.day, 'scheduled_end', v_cd.day));
+        perform public.set_order_status(v_new, 'scheduled', '', null);
+        perform public.save_order_load(jsonb_build_object('order_id', v_new, 'load_date', v_cd.day, 'start_time', '07:00', 'end_time', '09:00'));
+        perform set_config('taviron.closed_day_reason', '', true);
+        v_added := v_added + 1;
+      exception when others then
+        -- Left out, as a person would be refused (for example a price still to be checked); the closure stays.
+        perform set_config('taviron.closed_day_reason', '', true);
+      end;
+    end if;
   end if;
-  insert into public.closed_days (company_id, day, name, holiday_key, is_sample)
-  values (v_demo, v_h.day, v_h.name, v_h.holiday_key, true)
-  returning id into v_id;
-  perform private.log_event('closed_day.added', 'closed_day', v_id,
-    format('Closed day added: %s, %s (company-wide, demo sample)', v_h.name, to_char(v_h.day, 'FMDy Mon FMDD, YYYY')),
-    jsonb_build_object('day', v_h.day, 'name', v_h.name, 'sample', true));
-  return 1;
+  return v_added;
 end;
 $$;
 revoke all on function public.demo_closed_day_sample() from public, anon;

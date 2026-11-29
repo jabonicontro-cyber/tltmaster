@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Checkbox, Field, FormError, Input, Select } from "@/components/ui/form";
-import { affectedLine, closedDayDate, type ClosedDay, type ClosedDaySuggestion } from "@/lib/closed-days";
+import { affectedLine, closedDayDate, defaultTicked, type ClosedDay, type ClosedDaySuggestion } from "@/lib/closed-days";
 import { addClosedDays, removeClosedDay, type AddedClosedDay } from "@/app/(app)/settings/closed-day-actions";
 
 type Base = { id: string; name: string };
@@ -30,7 +30,8 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
   const router = useRouter();
   const years = suggestions.filter((s) => s.items.some((i) => i.day >= today || (i.observed ?? "") >= today));
   const [year, setYear] = useState(years[0]?.year ?? null);
-  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  // The six main holidays start ticked (owner 2026-11-28); nothing is added until Add is clicked.
+  const [ticked, setTicked] = useState<Set<string>>(() => defaultTicked(years[0]?.items ?? [], today));
   const [day, setDay] = useState("");
   const [name, setName] = useState("");
   const [base, setBase] = useState("");
@@ -51,6 +52,7 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
     toast.success(r.message ?? "Saved.");
     setAdded(r.data.added);
     if (which === "one") { setDay(""); setName(""); } else setTicked(new Set());
+    // The list of suggestions refreshes with the server's answer; already-closed days no longer show a box.
     router.refresh();
   }
 
@@ -135,11 +137,11 @@ export function ClosedDaysSettings({ closed, suggestions, today, bases, canEdit 
             <fieldset className="space-y-2 rounded-xl border border-line p-3">
               <legend className="px-1 text-sm font-semibold text-ink">Common holidays</legend>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm text-muted">Tick the days you close. Only ticked days are added.</p>
+                <p className="text-sm text-muted">The main holidays are ticked for you. Change the ticks to the days you close; nothing is added until you click Add.</p>
                 {years.length > 1 && (
                   <div className="ml-auto flex gap-1" role="group" aria-label="Year">
                     {years.map((y) => (
-                      <Button key={y.year} size="sm" variant={y.year === year ? "dark" : "secondary"} aria-pressed={y.year === year} onClick={() => { setYear(y.year); setTicked(new Set()); }}>{y.year}</Button>
+                      <Button key={y.year} size="sm" variant={y.year === year ? "dark" : "secondary"} aria-pressed={y.year === year} onClick={() => { setYear(y.year); setTicked(defaultTicked(y.items, today)); }}>{y.year}</Button>
                     ))}
                   </div>
                 )}
