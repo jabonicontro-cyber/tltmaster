@@ -28,6 +28,22 @@ export const PREVIEW_SOURCES: Record<PreviewRole, AppRole[]> = {
 
 export const PREVIEW_COOKIE = "taviron-preview";
 
+/**
+ * Where "Change view" lands. Usually the same page, so the new view can be compared; but a page that belongs to one
+ * kind of work (My Day for drivers, My jobs for the shop) would show "not permitted" in a view without that work, so
+ * those land on the new view's own home instead (mechanic walkthrough, 2026-11-29: Mechanic from My Day hit no-access).
+ */
+export function previewLanding(role: PreviewRole | null, next: string): string {
+  if (role === "driver") return "/driver";
+  const within = (base: string) => next === base || next.startsWith(`${base}/`) || next.startsWith(`${base}?`);
+  const home = role === "mechanic" ? "/maintenance/my-jobs" : "/command-center";
+  if (within("/driver") && role !== "multi") return home;
+  if (within("/maintenance/my-jobs") && role !== null && role !== "mechanic" && role !== "owner") return home;
+  // The mechanic's view has no dispatch, orders, billing or sales work: anything outside the shop goes to My jobs.
+  if (role === "mechanic" && !["/maintenance", "/fleet", "/field-reports", "/communications", "/time-off", "/profile", "/reports", "/employees", "/schedule", "/command-center"].some(within)) return home;
+  return next;
+}
+
 /** Presentation mode (demo company only): hides the demo badge and the welcome dialog for screenshots and live demos. */
 export const PRESENTATION_COOKIE = "taviron-presentation";
 

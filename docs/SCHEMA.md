@@ -1274,3 +1274,9 @@ did not close it). Rollback: `supabase/rollbacks/20261120026600_close_out.down.s
 Maintenance and work orders, drivers, dispatch assignments, route plans and
 stops, delivery tickets and ticket lines, planning runs, integration records
 (QuickBooks IDs, sync status, errors).
+
+## Walkthrough fixes (20261120026900)
+
+`public.portal_booking_state` also returns `offered` per day (the company offers loads that day: a capacity above zero), so
+the customer portal says "full" only when offered loads are taken and "not available" otherwise. Same checks, same rows;
+no data changes. Rollback: `supabase/rollbacks/20261120026900_walk_fixes.down.sql` (restores the earlier function).

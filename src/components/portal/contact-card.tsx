@@ -3,11 +3,11 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import type { PortalCompany } from "@/lib/portal";
 
 /** The company's own contact details and hours, as it entered them in Settings → Customer Portal. */
-export function ContactCard({ company }: { company: Pick<PortalCompany, "name" | "contact_email" | "contact_phone" | "hours"> }) {
+export function ContactCard({ company, title, description }: { company: Pick<PortalCompany, "name" | "contact_email" | "contact_phone" | "hours">; /** Defaults to "Contact {name}". */ title?: string; description?: string }) {
   if (!company.contact_email && !company.contact_phone && !company.hours) return null;
   return (
     <Card>
-      <CardHeader title={`Contact ${company.name}`} />
+      <CardHeader title={title ?? `Contact ${company.name}`} description={description} />
       <CardBody className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
         {company.contact_phone ? (
           <a href={`tel:${company.contact_phone.replace(/[^\d+]/g, "")}`} className="flex items-center gap-2 text-ink hover:underline"><Phone className="size-4 text-muted" aria-hidden />{company.contact_phone}</a>

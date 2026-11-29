@@ -291,7 +291,7 @@ test("mechanic: home is My jobs, no Settings, parts on order are reused and rece
   // Take and start the job, then "Waiting for parts": the part already on order is offered (P11), no second line.
   await page.goto("/maintenance/my-jobs");
   await page.getByRole("listitem").filter({ hasText: title }).filter({ hasText: "Take this job" }).first().getByRole("button", { name: "Take this job" }).click();
-  await expectToast(page, "Lead mechanic set.");
+  await expectToast(page, "You lead this job now. It is on My jobs.");
   const mine = page.getByRole("listitem").filter({ hasText: title }).filter({ hasText: "You lead this job" }).first();
   await mine.getByRole("button", { name: "Start this job" }).click();
   await expectToast(page, /Job started/);

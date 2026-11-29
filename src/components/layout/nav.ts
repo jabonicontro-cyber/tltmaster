@@ -3,7 +3,7 @@ import {
   BarChart3, Calculator, Boxes, ShieldAlert, CalendarClock, IdCard, ReceiptText, Siren, Route, MessageSquareWarning, CalendarRange, ClipboardCheck, ClipboardList, FileText, Settings, Ticket, Truck, Users, Wrench, CalendarOff, MessagesSquare, Workflow, Wallet, Globe, LifeBuoy,
   type LucideIcon,
 } from "lucide-react";
-import type { Permission } from "@/lib/permissions";
+import { canSeeCosts, canSeeSalesTotals, type Permission } from "@/lib/permissions";
 import { isDriverOnly, isMechanicOnly } from "@/lib/companion";
 
 export interface NavItem {
@@ -67,3 +67,15 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/time-off", label: "Time Off", icon: CalendarOff, group: "Company" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Company", showFor: settingsShownTo },
 ];
+
+/**
+ * When Reports is the only Finance item and the person cannot see money (a mechanic, for example), it sits under
+ * Operations: a "Finance" heading would suggest figures they cannot see (mechanic walkthrough, 2026-11-29). Display
+ * only; every page checks again on the server.
+ */
+export function regroupFinance(items: NavItem[], permissions: Permission[]): NavItem[] {
+  const finance = items.filter((i) => i.group === "Finance");
+  const money = canSeeSalesTotals({ permissions }) || canSeeCosts({ permissions });
+  if (money || finance.length !== 1 || finance[0].href !== "/reports") return items;
+  return items.map((i) => (i.href === "/reports" ? { ...i, group: "Operations" as const } : i));
+}

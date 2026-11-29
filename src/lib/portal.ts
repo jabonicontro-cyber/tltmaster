@@ -152,6 +152,21 @@ export function formatDay(d: string | null | undefined): string {
   return Number.isNaN(t) ? "" : DATE.format(t);
 }
 
+/**
+ * The company's calendar day of a moment (timestamp) as "Oct 21, 2026" (portal walkthrough 2026-11-29: a quote sent in
+ * the evening showed the next day, read in UTC). Calendar dates (YYYY-MM-DD) use formatDay.
+ */
+export function formatDayAt(at: string | null | undefined, timeZone: string): string {
+  if (!at) return "";
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone }).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" }).format(t);
+  }
+}
+
 /** "7:00 AM" from "07:00:00". */
 export function formatTime(t: string | null | undefined): string {
   if (!t) return "";

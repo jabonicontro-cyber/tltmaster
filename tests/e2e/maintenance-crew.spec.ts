@@ -32,7 +32,7 @@ test("a mechanic works a job with a crew, timer, logged time and checklist", asy
   // Add the owner's time after the fact (owners can do maintenance in the default roles) and refuse an overlap.
   await page.getByLabel("Add a mechanic").selectOption({ label: USERS.owner.name });
   await page.getByRole("button", { name: "Add to crew" }).click();
-  await expectToast(page, "Mechanic added.");
+  await expectToast(page, "Mechanic added to the crew.");
   // A past day (a different one each run, so repeated runs never overlap), in the company's time zone.
   const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.now() - (2 + Math.floor(Math.random() * 300)) * 86400000));
   const logTime = async (start: string, end: string) => {
@@ -121,7 +121,7 @@ test("triage: rules suggest, quote the report and ask questions; a person edits,
   await page.goto(`/maintenance/work-orders/${id}`);
   await page.getByRole("button", { name: "Suggest what to check" }).click();
   await expectToast(page, "Suggestion ready.");
-  await expect(page.getByText("Suggested by rules", { exact: true })).toBeVisible();
+  await expect(page.getByText("Automatic suggestion (not AI)", { exact: true })).toBeVisible();
   await expect(page.getByText("“Hissing near the rear brake chamber since this morning.”")).toBeVisible();
   await expect(page.getByText(/Safety review recommended/)).toBeVisible();
   await expect(page.getByText("What does the air pressure gauge show, and does it drop when the brakes are applied?")).toBeVisible();

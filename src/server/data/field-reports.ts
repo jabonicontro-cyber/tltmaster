@@ -42,6 +42,30 @@ export async function listFieldReports(view: ReportView) {
   return { rows: (rows.data ?? []) as FieldReportRow[], counts: { open: open.count ?? 0, acknowledged: ack.count ?? 0 } };
 }
 
+/** Equipment reports a mechanic acts on (breakdowns, equipment and inspection problems); delays are dispatch's. */
+const EQUIPMENT_KINDS: ReportKind[] = ["breakdown", "equipment_issue", "inspection_issue"];
+
+/**
+ * Open or acknowledged equipment reports that no work order was made from yet (work_orders.field_report_id), newest
+ * breakdowns first, for My jobs (mechanic walkthrough, 2026-11-29: "new driver reports included" must be true). Read
+ * with the viewer's own session, so RLS decides what is visible; nothing is changed.
+ */
+export async function reportsWithoutWorkOrder(limit = 10): Promise<FieldReportRow[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("field_reports").select("*").in("status", ["open", "acknowledged"]).in("kind", EQUIPMENT_KINDS)
+    .order("created_at", { ascending: false }).limit(100);
+  if (error || !data?.length) return [];
+  const rows = data as FieldReportRow[];
+  const linked = await supabase.from("work_orders").select("field_report_id").in("field_report_id", rows.map((r) => r.id));
+  if (linked.error) return [];
+  const done = new Set((linked.data ?? []).map((w) => w.field_report_id as string));
+  return rows
+    .filter((r) => !done.has(r.id))
+    // Breakdowns (the truck cannot move) first, then the newest.
+    .sort((a, b) => Number(b.kind === "breakdown") - Number(a.kind === "breakdown") || b.created_at.localeCompare(a.created_at))
+    .slice(0, limit);
+}
+
 export async function getFieldReport(id: string) {
   if (!uuid.safeParse(id).success) return null;
   const supabase = await createClient();

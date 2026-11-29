@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { CalendarClock, TrendingDown, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -14,7 +13,7 @@ import { cashForecast, orderingLess, payingSlower, type OpenInvoice, type OrderP
 import { formatCents } from "@/lib/money";
 import { can, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
 import { orderTotals } from "@/server/data/sales-money";
-import { requireAccess } from "@/server/auth";
+import { requireAnyPagePermission } from "@/server/auth";
 import { listInvoices } from "@/server/data/invoices";
 import { businessToday } from "@/server/data/settings";
 import { allRows } from "@/server/data/all-rows";
@@ -28,10 +27,10 @@ export const metadata = { title: "Customer insights" };
  * nothing is sent or changed.
  */
 export default async function CustomerInsightsPage() {
-  const access = await requireAccess();
+  // Opened by its address without the permission: the normal "not permitted" page, not a silent bounce to Reports.
+  const access = await requireAnyPagePermission("orders.view", "billing.view");
   const orders = can(access, "orders.view");
   const billing = can(access, "billing.view");
-  if (!orders && !billing) redirect("/reports");
   const { today } = await businessToday();
   const supabase = await createClient();
   const [orderRows, invoices] = await Promise.all([

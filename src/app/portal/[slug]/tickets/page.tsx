@@ -96,7 +96,7 @@ export default async function PortalTicketsPage({ params, searchParams }: { para
             {/* A plain link: the browser downloads the file the route builds from the same portal function. */}
             <a href={`${base}/csv${query}`} className={buttonClasses("secondary", "md", "h-12 sm:h-10")} download>
               <Download className="size-4" aria-hidden />
-              <span>Download CSV</span>
+              <span>Download spreadsheet (CSV)</span>
             </a>
           </div>
           {list?.has_more ? (

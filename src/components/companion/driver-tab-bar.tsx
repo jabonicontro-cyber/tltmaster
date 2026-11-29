@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { CalendarOff, ClipboardList, Gauge, LayoutGrid, MessagesSquare, Route, UserRound, Wrench } from "lucide-react";
+import { CalendarOff, ClipboardList, Gauge, LayoutGrid, MessageSquareWarning, MessagesSquare, Route, UserRound, Wrench } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { dispatcherDriverTabs, driverTabs, mechanicTabs } from "@/lib/companion";
 import { appTabs } from "@/lib/app-mode";
 import { hrefShown } from "@/lib/modules";
 
-const ICONS: Record<string, typeof Route> = { "/driver": Route, "/maintenance/my-jobs": Wrench, "/maintenance/work-orders": ClipboardList, "/communications": MessagesSquare, "/time-off": CalendarOff, "/profile": UserRound, "/dispatch": LayoutGrid, "/today": Gauge };
+const ICONS: Record<string, typeof Route> = { "/driver": Route, "/maintenance/my-jobs": Wrench, "/maintenance/work-orders": ClipboardList, "/communications": MessagesSquare, "/time-off": CalendarOff, "/profile": UserRound, "/dispatch": LayoutGrid, "/today": Gauge, "/field-reports": MessageSquareWarning };
 
 /**
  * Bottom tabs for drivers on a phone (docs/COMPANION_APP.md). Large targets, no badges or counters that invite a

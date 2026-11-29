@@ -10,7 +10,7 @@ describe("vehicle availability", () => {
     const a = vehicleAvailability(truck, [wo({ status: "scheduled", scheduled_for: "2026-10-14" })], today);
     expect(a).toMatchObject({ state: "available", ready: true });
     expect(a.upcoming).toEqual([{ date: "2026-10-14", number: "WO-2026-0001", title: "Job" }]);
-    expect(a.detail).toMatch(/2026-10-14/);
+    expect(a.detail).toMatch(/Shop visit scheduled Oct 14, 2026/); // the normal date format (walkthrough 2026-11-29)
   });
 
   it("never presents a safety-restricted truck as ready, even if its status says in service", () => {

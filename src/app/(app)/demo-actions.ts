@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { DEMO_WELCOME_COOKIE, PRESENTATION_COOKIE, PREVIEW_COOKIE, parsePreviewRole, welcomeToken, withWelcomeToken } from "@/lib/platform/preview";
+import { DEMO_WELCOME_COOKIE, PRESENTATION_COOKIE, PREVIEW_COOKIE, parsePreviewRole, previewLanding, welcomeToken, withWelcomeToken } from "@/lib/platform/preview";
 import { safeNextPath } from "@/lib/safe-redirect";
 import { getAccess } from "@/server/auth";
 import { requestIsHttps } from "@/server/site-access-request";
@@ -23,8 +23,8 @@ export async function setDemoPreview(formData: FormData) {
   } else {
     jar.set(PREVIEW_COOKIE, role, { httpOnly: true, sameSite: "lax", secure: await requestIsHttps(), path: "/", maxAge: 60 * 60 * 8 });
   }
-  // The driver's home is the driver portal.
-  redirect(role === "driver" ? "/driver" : next);
+  // The same page where the new view can open it, else that view's own home (My Day for a driver, My jobs for a mechanic).
+  redirect(previewLanding(access?.isDemo ? role : null, next));
 }
 
 /**

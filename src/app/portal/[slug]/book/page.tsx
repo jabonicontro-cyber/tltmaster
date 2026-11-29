@@ -4,19 +4,19 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { BookingRequestForm, CancelBookingButton } from "@/components/portal/booking-request-form";
 import { formatDate } from "@/lib/dates";
-import { BOOKING_STATUS, TIME_WINDOW, type BookingStatus, type TimeWindow } from "@/lib/portal-booking";
+import { BOOKING_STATUS, TIME_WINDOW, type BookingStatus, type PortalBookingDay, type TimeWindow } from "@/lib/portal-booking";
 import { portalCall, requirePortalCustomer } from "@/server/portal";
 
 export const metadata = { title: "Book loads" };
 
 type State = {
   enabled: boolean;
-  days?: Array<{ day: string; open: boolean; closed?: string | null }>;
+  days?: PortalBookingDay[];
   requests?: Array<{ id: string; day: string; loads: number; material: string; time_window: TimeWindow; notes: string; status: BookingStatus; decision_note: string; site: string | null; order_id: string | null; order_number: string | null }>;
 };
 
 /**
- * Customer self-booking (B115): request loads on the days the company opened. Days show only as open or full; every
+ * Customer self-booking (B115): request loads on the days the company opened. Days show as open, full, not available or closed; every
  * request waits for the company's dispatch, and the order appears once they create it.
  */
 export default async function PortalBook({ params }: { params: Promise<{ slug: string }> }) {
@@ -37,7 +37,7 @@ export default async function PortalBook({ params }: { params: Promise<{ slug: s
         <p className="text-sm text-muted">Ask {c.name} for loads on an open day. Nothing is scheduled until they approve it; you will see the answer here.</p>
       </div>
       <Card>
-        <CardHeader title="New request" description={days.some((d) => d.open) ? (days.some((d) => d.closed) ? `Full days and days we are closed cannot be chosen. Closed: ${days.filter((d) => d.closed).map((d) => `${d.closed} (${formatDate(d.day)})`).join(", ")}.` : "Full days cannot be chosen.") : "No open days right now. Check back soon or contact us."} />
+        <CardHeader title="New request" description={days.some((d) => d.open) ? (days.some((d) => d.closed) ? `Only open days can be chosen. Days that are full or not available, and days we are closed, are greyed out. Closed: ${days.filter((d) => d.closed).map((d) => `${d.closed} (${formatDate(d.day)})`).join(", ")}.` : "Only open days can be chosen. Days that are full or not available are greyed out.") : "No open days right now. Check back soon or contact us."} />
         <CardBody><BookingRequestForm slug={slug} days={days} sites={sites} /></CardBody>
       </Card>
       <Card>

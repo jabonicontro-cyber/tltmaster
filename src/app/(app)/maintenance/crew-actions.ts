@@ -8,7 +8,7 @@ import { appendFindings, finishesJob, finishTarget, parkedAfterJobMessage, start
 import { can } from "@/lib/permissions";
 import { acceptTriage, type TriageSuggestion } from "@/lib/maintenance-triage";
 import { uuid } from "@/lib/schemas/common";
-import { assertPermission } from "@/server/auth";
+import { assertPermission, getAccess } from "@/server/auth";
 import { getPeopleNames } from "@/server/data/quotes";
 import { businessToday } from "@/server/data/settings";
 import { dbErrorMessage, guard } from "@/server/errors";
@@ -37,7 +37,10 @@ export async function addMechanic(input: { workOrderId: string; userId: string; 
   return guard(async () => {
     const p = woId.extend({ userId: uuid, lead: z.boolean().default(false) }).safeParse(input);
     if (!p.success) return fail("Choose a mechanic.");
-    return call("maintenance_add_mechanic", { p_wo: p.data.workOrderId, p_user: p.data.userId, p_lead: p.data.lead }, p.data.workOrderId, p.data.lead ? "Lead mechanic set." : "Mechanic added.");
+    // Plain words (mechanic walkthrough 2026-11-29): who is in charge now, not "Lead mechanic set."
+    const self = p.data.userId === (await getAccess())?.userId;
+    const message = p.data.lead ? (self ? "You lead this job now. It is on My jobs." : "Lead mechanic chosen: they are in charge of this job.") : self ? "You are on this job's crew." : "Mechanic added to the crew.";
+    return call("maintenance_add_mechanic", { p_wo: p.data.workOrderId, p_user: p.data.userId, p_lead: p.data.lead }, p.data.workOrderId, message);
   });
 }
 

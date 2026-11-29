@@ -99,7 +99,7 @@ test("a customer lists, filters and downloads their own delivery tickets and ope
     await expect(cust.getByTestId("tickets-summary")).toContainText(/\d+ tickets?/);
 
     // The CSV has exactly the filtered list.
-    const [download] = await Promise.all([cust.waitForEvent("download"), cust.getByRole("link", { name: "Download CSV" }).click()]);
+    const [download] = await Promise.all([cust.waitForEvent("download"), cust.getByRole("link", { name: "Download spreadsheet (CSV)" }).click()]);
     expect(download.suggestedFilename()).toBe(`tickets-${mine.day}-to-${mine.day}.csv`);
     const text = (await (await import("node:fs/promises")).readFile((await download.path())!, "utf8")).replace(/^﻿/, "");
     expect(text.split("\r\n")[0]).toBe("Delivered,Ticket,Order,Job site,Project,PO,Material,Quantity,Unit,Status,Reference");

@@ -12,6 +12,20 @@ export const BOOKING_STATUS: Record<BookingStatus, { label: string; tone: "amber
 
 export const TIME_WINDOW: Record<TimeWindow, string> = { any: "Any time", morning: "Morning", afternoon: "Afternoon" };
 
+/** A day on the customer's booking page (portal_booking_state). `offered` comes with 20261120026900. */
+export interface PortalBookingDay { day: string; open: boolean; closed?: string | null; offered?: boolean }
+
+/**
+ * Why a day cannot be booked, in the customer's words (portal walkthrough 2026-11-29): "closed" with the company's
+ * name for the day, "full" only when the company offered loads and they are taken, otherwise "not available" (no loads
+ * offered that day, or the database update that tells the two apart is not installed). Empty for an open day.
+ */
+export function bookingDayNote(d: PortalBookingDay): string {
+  if (d.closed) return `closed: ${d.closed}`;
+  if (d.open) return "";
+  return d.offered ? "full" : "not available";
+}
+
 export interface CapacityDay {
   day: string;
   /** Loads opened for customers; null when the day was never opened. */

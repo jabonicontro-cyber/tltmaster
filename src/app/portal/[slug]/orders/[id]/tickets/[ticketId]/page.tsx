@@ -60,12 +60,12 @@ export default async function PortalTicket({ params }: { params: Promise<{ slug:
           {proof?.location ? (
             <div className="sm:col-span-2">
               <dt className="text-muted">Submitted at</dt>
+              {/* The map first, in words; the raw coordinates follow in small print (portal walkthrough 2026-11-29). */}
               <dd className="font-semibold">
-                {Number(proof.location.lat).toFixed(5)}, {Number(proof.location.lng).toFixed(5)}
-                {proof.location.accuracy ? <span className="font-normal text-muted"> (within about {Math.round(Number(proof.location.accuracy))} m)</span> : null}
-                {" · "}
-                <a className="no-print font-normal underline" href={`https://www.openstreetmap.org/?mlat=${proof.location.lat}&mlon=${proof.location.lng}#map=17/${proof.location.lat}/${proof.location.lng}`} target="_blank" rel="noopener noreferrer">Show on a map</a>
+                <a className="no-print underline" href={`https://www.openstreetmap.org/?mlat=${proof.location.lat}&mlon=${proof.location.lng}#map=17/${proof.location.lat}/${proof.location.lng}`} target="_blank" rel="noopener noreferrer">Show on a map</a>
+                {proof.location.accuracy ? <span className="font-normal text-muted"> (accurate to about {Math.round(Number(proof.location.accuracy))} m)</span> : null}
               </dd>
+              <dd className="text-xs text-muted tabular">Coordinates {Number(proof.location.lat).toFixed(5)}, {Number(proof.location.lng).toFixed(5)}</dd>
               <dd className="text-xs text-muted">{say("Recorded by the driver's phone when the ticket was sent.")}</dd>
             </div>
           ) : null}

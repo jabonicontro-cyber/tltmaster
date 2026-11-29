@@ -16,7 +16,7 @@ export type PortalHelpFeatures = Partial<PortalFeatures>;
 const CATEGORY = "Using This Portal";
 
 /** The general articles for this portal, in reading order. Articles for switched-off sections are left out. */
-export function portalGeneralHelp(f: PortalHelpFeatures = {}, say: (text: string) => string = (t) => t): PortalGeneralArticle[] {
+export function portalGeneralHelp(f: PortalHelpFeatures = {}, say: (text: string) => string = (t) => t, contact: { phone?: string; hours?: string } = {}): PortalGeneralArticle[] {
   const out: PortalGeneralArticle[] = [];
   const add = (id: string, title: string, body: string) => out.push({ id, title: say(title), category: CATEGORY, body: say(body) });
 
@@ -29,13 +29,20 @@ export function portalGeneralHelp(f: PortalHelpFeatures = {}, say: (text: string
       "On hold or Canceled: contact the company if you did not expect this.",
       "Times are planned windows, not live arrival estimates. A planned time that has passed without a recorded delivery says so.",
     ].join("\n"));
+    // Portal walkthrough 2026-11-29: customers asked where their truck is; the portal shows plans, not live positions.
+    const call = contact.phone ? `call the company at ${contact.phone}${contact.hours ? ` (${contact.hours.replace(/\s*\n\s*/g, "; ")})` : ""}` : "call the company (the number is on the portal home page)";
+    add("where-truck", "Where is my truck?", [
+      "Open the order. Trucks Today lists the trucks working for the day on your job, with the time they start and how many trips they have made; you can release a truck there when you no longer need it.",
+      "Planned Deliveries shows each load's day and planned time window. These are planned windows, not live arrival estimates: this portal does not show where a truck is right now.",
+      `If a truck is late or you need to know where it is, ${call}.`,
+    ].join("\n"));
     add("delivery-confirmed", "Why does a delivery say “Being checked”?",
       "Each delivery has a ticket. The company's office checks every ticket before it counts as confirmed, so a new delivery may show as “Being checked” for a short while. Confirmed quantities are what the office has accepted.");
   }
 
   if (f.documents === true) {
     add("tickets", "Where are my delivery tickets?",
-      "Open Tickets to see every delivery ticket, newest first. You can choose dates, and a job site when your tickets went to more than one, and download the list as a CSV file. Each ticket opens a printable copy with the date, material and quantity; each order also lists its own tickets.");
+      "Open Tickets to see every delivery ticket, newest first. You can choose dates, and a job site when your tickets went to more than one, and download the list as a spreadsheet (CSV file). Each ticket opens a printable copy with the date, material and quantity; each order also lists its own tickets.");
   } else if (f.documents === false) {
     add("tickets", "Where are my delivery tickets?",
       "Ticket copies are not shown in this portal. Each order shows how much was delivered; ask the company for a copy of a ticket.");
@@ -76,7 +83,8 @@ export function portalGeneralHelp(f: PortalHelpFeatures = {}, say: (text: string
   }
 
   add("pay", "How do I pay my invoice?",
-    "Payments are not made in this portal. Payment is arranged directly with the company: contact them to ask how they accept payment or where to send it.");
+    // The invoice's own footer (Settings → invoices, "for example how to pay") shows on each portal invoice.
+    `Payments are not made in this portal. Payment is arranged directly with the company. ${f.invoices === false ? "Many companies write how to pay at the bottom of each invoice." : "Many companies write how to pay at the bottom of each invoice: open it under Invoices and look below the totals."} Otherwise contact them to ask how they accept payment or where to send it.`);
 
   return out;
 }

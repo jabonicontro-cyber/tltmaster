@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/states";
-import { formatDay, SUPPORT_STATUS_LABEL, type PortalSupportRow } from "@/lib/portal";
+import { formatDayAt, SUPPORT_STATUS_LABEL, type PortalSupportRow } from "@/lib/portal";
 import { portalCall, requirePortalCustomer } from "@/server/portal";
 
 export const metadata = { title: "Support" };
@@ -26,7 +26,7 @@ export default async function PortalSupport({ params }: { params: Promise<{ slug
               <Link href={`/portal/${slug}/support/${r.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-line/70 bg-card shadow-card p-4 hover:border-strong focus-visible:outline-2 focus-visible:outline-strong">
                 <span>
                   <span className="block font-semibold text-ink">{r.subject}</span>
-                  <span className="block text-sm text-muted">{r.order_number ? `Order ${r.order_number} · ` : ""}Updated {formatDay(r.updated_at)}</span>
+                  <span className="block text-sm text-muted">{r.order_number ? `Order ${r.order_number} · ` : ""}Updated {formatDayAt(r.updated_at, c.timezone)}</span>
                 </span>
                 <Badge tone={r.status === "answered" ? "green" : r.status === "open" ? "brand" : "gray"}>{SUPPORT_STATUS_LABEL[r.status]}</Badge>
               </Link>

@@ -12,7 +12,7 @@ const MISSING = new Set(["42P01", "PGRST205", "42883", "PGRST202"]);
 
 export interface PartRow { id: string; part_number: string; name: string; unit: string; location: string; on_hand: number; reorder_point: number; active: boolean }
 /** `returned` (20261120012600): a part used on a job and put back in stock; `returned_from` is the use it reverses. */
-export interface PartMovement { id: number; part_id: string; kind: "received" | "used" | "adjusted" | "returned"; quantity: number; work_order_id: string | null; note: string; created_by: string | null; created_at: string; returned_from?: number | null }
+export interface PartMovement { id: number; part_id: string; kind: "received" | "used" | "adjusted" | "returned"; quantity: number; work_order_id: string | null; note: string; created_by: string | null; created_at: string; returned_from?: number | null; /** The work order's number (MWO-1001), when it could be read. */ work_order_number?: string | null }
 
 export async function listParts(): Promise<{ installed: boolean; parts: PartRow[] }> {
   const supabase = await createClient();
@@ -50,7 +50,13 @@ export async function recentMovements(limit = 25, workOrderId?: string): Promise
   let { data, error } = await load(`${base}, returned_from`);
   if (error?.code === "42703") ({ data, error } = await load(base));
   if (error) return [];
-  return ((data ?? []) as unknown as PartMovement[]).map((m) => ({ ...m, quantity: Number(m.quantity) }));
+  const rows = ((data ?? []) as unknown as PartMovement[]).map((m) => ({ ...m, quantity: Number(m.quantity) }));
+  // The work order numbers, so a stock change names its job (walkthrough 2026-11-29); without them the link still works.
+  const ids = [...new Set(rows.map((m) => m.work_order_id).filter((x): x is string => Boolean(x)))];
+  if (!ids.length) return rows;
+  const wos = await supabase.from("work_orders").select("id, number").in("id", ids);
+  const number = new Map(((wos.data ?? []) as Array<{ id: string; number: string }>).map((w) => [w.id, w.number]));
+  return rows.map((m) => ({ ...m, work_order_number: m.work_order_id ? number.get(m.work_order_id) ?? null : null }));
 }
 
 /**

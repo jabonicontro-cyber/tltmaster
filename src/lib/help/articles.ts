@@ -825,7 +825,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       },
       {
         problem: "“Truck has an open safety-critical work order. It returns to service only after an authorized inspection clears it.”",
-        fix: "Choose another truck, or have the inspection recorded in Maintenance → Inspections.",
+        fix: "Choose another truck, or have the inspection recorded in Maintenance → Return-to-service checks.",
       },
       { problem: "“A tractor needs a trailer for this load.”", fix: "Choose a trailer, or use a dump truck." },
       { problem: "“On hold: loads cannot be assigned until the hold is released.”", fix: "Release the hold on the order first." },
@@ -1231,7 +1231,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     troubleshooting: [
       {
         problem: "“Truck … has an open safety-critical work order (…). It returns to service only after an authorized inspection clears it in Maintenance.”",
-        fix: "An authorized person records the inspection in Maintenance → Inspections; that returns the truck to service.",
+        fix: "An authorized person records the inspection in Maintenance → Return-to-service checks; that returns the truck to service.",
       },
       { problem: "“Enter a reason for taking the equipment out of service.”", fix: "Add a short reason before confirming." },
       { problem: "“The expected return date cannot be in the past.”", fix: "Choose today or a later date, or leave it empty." },
@@ -1386,7 +1386,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "**Suggested shop order**: open work ranked by fixed rules (safety, urgency, downtime, due dates and parts).",
       "**Out of service** with downtime and possible replacement trucks.",
       "**Scheduled in the next 7 days** and **Technician workload**.",
-      "Tabs for **Overview**, **Work orders**, **Preventive** and **Inspections**.",
+      "Tabs for **Overview**, **Work orders**, **Preventive** and **Return-to-service checks**.",
     ],
     tasks: [
       {
@@ -1419,7 +1419,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     whatYouSee: [
       "A list of work orders with filters for **Status**, **Truck**, **Category**, **Urgency** and **Mechanic**.",
       "On a work order: **The job**, **Findings and labor**, **Parts, labor and costs** (with cost access), **Linked** records and **History**.",
-      "Status buttons such as **Mark triaged**, **Mark scheduled**, **Start this job**, **Waiting for parts**, **Send for inspection**, **Mark completed**, **Close** and **Cancel work order**. **Waiting for parts** offers the parts already on order; **Part is in** / **Parts are in** marks them received.",
+      "Status buttons such as **Mark as reviewed**, **Mark scheduled**, **Start this job**, **Waiting for parts**, **Send for inspection**, **Mark completed**, **Close** and **Cancel work order**. **Waiting for parts** offers the parts already on order; **Part is in** / **Parts are in** marks them received.",
       "Finishing a job with checklist steps not ticked or parts still on order shows a warning first; you can finish them first, or complete it (or send it for inspection) anyway when the work is really done.",
       "Drivers of the truck see scheduled shop appointments on My Day.",
     ],
@@ -1441,7 +1441,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         title: "Finish a safety-critical repair",
         steps: [
           "When the repair is done, select **Send for inspection**.",
-          "An authorized person records the result under **Inspections**.",
+          "An authorized person records the result under **Return-to-service checks**.",
         ],
       },
       {
@@ -1537,7 +1537,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   },
   {
     id: "maintenance-clearance",
-    title: "Inspections (waiting for an authorized inspection)",
+    title: "Return-to-service checks (waiting for an authorized inspection)",
     summary: "Record the inspection that returns a vehicle to service after a safety-critical repair.",
     category: "maintenance",
     routes: ["/maintenance/clearance"],
@@ -1552,7 +1552,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         title: "Clear a vehicle for service",
         steps: [
-          "Open **Inspections** and select **Start inspection** on the work order.",
+          "Open **Return-to-service checks** and select **Start inspection** on the work order.",
           "Select **Passed, clear for service**, add **Inspection notes (optional)**, and confirm with **Clear for service**.",
         ],
       },
@@ -2141,16 +2141,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
     audience: "Drivers inspect the truck they drive today; the office sees every inspection and the trucks still missing a pre-trip.",
     whatYouSee: [
       "On **My Day**, drivers see **Pre-trip inspection** until it is done, then **Post-trip inspection**.",
-      "**Inspections** (Fleet): trucks working today without a pre-trip, defects of the last 14 days with their work orders, and every inspection.",
+      "**Driver inspections** (Fleet): trucks working today without a pre-trip, defects of the last 14 days with their work orders, and every inspection.",
       "On the dispatch board for today: a note naming trucks without a pre-trip. They are never blocked.",
     ],
     tasks: [
       { title: "Do a pre-trip inspection (driver)", steps: ["On My Day, mark each item **OK** or **Defect**; for a defect, say what is wrong.", "Select **Mark the rest OK** when everything else is fine, then **Save inspection**."] },
-      { title: "Follow up a defect", steps: ["Open **Fleet → Inspections** and select the work order next to the defect.", "A safety defect (brakes, steering, lights, tires, wheels, coupling) has taken the truck out of service; the shop clears it as for any safety work order."] },
+      { title: "Follow up a defect", steps: ["Open **Fleet → Driver inspections** and select the work order next to the defect.", "A safety defect (brakes, steering, lights, tires, wheels, coupling) has taken the truck out of service; the shop clears it as for any safety work order."] },
     ],
     prerequisites: ["A driver can inspect only a truck they drive today or their own truck."],
     troubleshooting: [
-      { problem: "A truck shows as missing a pre-trip but the driver did one.", fix: "It was recorded for a different truck. The office can record one for today on Fleet → Inspections." },
+      { problem: "A truck shows as missing a pre-trip but the driver did one.", fix: "It was recorded for a different truck. The office can record one for today on Fleet → Driver inspections." },
     ],
     next: ["fuel-ifta"],
     related: [],

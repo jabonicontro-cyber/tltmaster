@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
@@ -7,8 +6,8 @@ import { Notice } from "@/components/ui/states";
 import { addDays } from "@/lib/dates";
 import { addTrucks, baselineFrom, rateChange } from "@/lib/insights/what-if";
 import { formatCents } from "@/lib/money";
-import { can, canSeeCosts } from "@/lib/permissions";
-import { requireAccess } from "@/server/auth";
+import { canSeeCosts } from "@/lib/permissions";
+import { requirePagePermission } from "@/server/auth";
 import { businessToday } from "@/server/data/settings";
 import { createClient } from "@/server/supabase/server";
 
@@ -22,8 +21,8 @@ const signed = (c: number) => `${c >= 0 ? "+" : "−"}${formatCents(Math.abs(c))
  * own last 90 days. Estimates from averages, labelled; nothing is changed.
  */
 export default async function WhatIfPage({ searchParams }: { searchParams: Promise<{ trucks?: string; customer?: string; pct?: string }> }) {
-  const access = await requireAccess();
-  if (!can(access, "billing.view")) redirect("/reports");
+  // Opened by its address without the permission: the normal "not permitted" page, not a silent bounce to Reports.
+  const access = await requirePagePermission("billing.view");
   const sp = await searchParams;
   const trucks = Math.max(0, Math.min(10, Math.round(Number(sp.trucks ?? 1)) || 0));
   const pct = Math.max(-30, Math.min(30, Number(sp.pct ?? 5) || 0));
