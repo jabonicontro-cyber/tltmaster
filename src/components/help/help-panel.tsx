@@ -36,7 +36,7 @@ export function HelpPanel({ index, guides }: { index: HelpIndexEntry[]; guides: 
 
   return (
     <D.Root open={open} onOpenChange={setOpen}>
-      <D.Trigger className="inline-flex size-10 items-center justify-center rounded-xl text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-strong" aria-label="Help for this page">
+      <D.Trigger className="inline-flex size-11 items-center justify-center rounded-xl text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-strong" aria-label="Help for this page">
         <CircleHelp className="size-5" aria-hidden />
       </D.Trigger>
       <D.Portal>

@@ -76,6 +76,11 @@ export interface DaySnapshot {
   /** "Enter delivery ticket" in the company's words (MK4); older saved days have none. */
   enterLabel?: string;
   driverName: string;
+  /**
+   * The company's name and colour for the offline page (driver walkthrough 2026-11-29: it showed Taviron's blue in a
+   * company's workspace). The logo needs signal, so it is not kept. Older saved days have none: the page stays neutral.
+   */
+  brand?: { name: string; color: string };
   loads: SnapshotLoad[];
   units: Array<{ code: string; label: string }>;
   inspectionTrucks: Array<{ id: string; label: string; pending: Array<"pre_trip" | "post_trip">; dump?: boolean }>;

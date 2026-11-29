@@ -80,6 +80,9 @@ test("scan: the load in progress is matched, the AI fill is labelled, Confirm sa
   await expect(sheet.getByTestId("ai-quantity")).toBeVisible();
   await expect(sheet.getByLabel(/^Paper \/ scale ticket number/)).toHaveValue(f.ref);
   await expect(sheet.getByLabel(/^Quantity on the ticket/)).toHaveValue("21.36");
+  // The unit the AI read ("TN") is chosen, and Confirm says what is saved.
+  await expect(sheet.getByTestId("scan-unit").getByRole("radio", { name: /^Tons/ })).toBeChecked();
+  await expect(sheet.getByRole("button", { name: "Confirm 21.36 tons" })).toBeVisible();
   await shot(page, "2-confirm-ai-filled");
   // Nothing is saved before Confirm.
   expect(await ticketOn(f.ref)).toEqual([]);
@@ -119,13 +122,23 @@ test("AI off (the local stack has none): the driver types the numbers and the lo
   await arriveAtPickup(page, f.orderNumber);
   await page.locator("#scan-ticket-photo").setInputFiles(PHOTO);
   const sheet = page.getByRole("dialog", { name: "Check the ticket" });
-  await expect(sheet.getByTestId("scan-ai")).toContainText("Type the numbers from the paper ticket.");
+  // AI off: never "Reading the ticket…", one plain line instead (driver walkthrough 2026-11-29).
+  await expect(sheet.getByTestId("scan-ai")).toHaveText("Taviron doesn't read the numbers yet: type them from the paper.");
+  await expect(sheet.getByText("Reading the ticket…")).toHaveCount(0);
   await expect(sheet.getByTestId("scan-summary")).toContainText("Load 2 for Prairie View Landscaping");
   await expect(sheet.getByText("Read by AI")).toHaveCount(0);
   const ref = `SC-${unique()}`;
   await sheet.getByLabel(/^Paper \/ scale ticket number/).fill(ref);
   await sheet.getByLabel(/^Quantity on the ticket/).fill("18.5");
   await expect(sheet.getByTestId("scan-summary")).toContainText(`Load 2 for Prairie View Landscaping · 18.5 t · ticket ${ref}`);
+  // The unit sits with the quantity, set to the order unit with the form's hint, and Confirm says it in words.
+  const unit = sheet.getByTestId("scan-unit");
+  await expect(unit.getByRole("radio", { name: /^Tons/ })).toBeChecked();
+  await expect(unit).toContainText("Set to the order unit. Tap another if the paper ticket shows a different one.");
+  await expect(sheet.getByRole("button", { name: "Confirm 18.5 tons" })).toBeVisible();
+  await unit.getByRole("radio", { name: /^Cubic yards/ }).check();
+  await expect(sheet.getByRole("button", { name: "Confirm 18.5 cubic yards" })).toBeVisible();
+  await unit.getByRole("radio", { name: /^Tons/ }).check();
   await shot(page, "5-confirm-ai-off");
   await sheet.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByTestId("sent-confirmation")).toContainText(`for ${f.orderNumber} load 2`, { timeout: 30_000 });

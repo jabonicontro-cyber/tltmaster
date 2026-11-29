@@ -2019,7 +2019,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: "offline",
     title: "Working without signal",
-    summary: "When the phone has no signal, the driver still sees today's loads as last loaded and can save tickets (with their photos), problem reports, inspections and arrival and departure times; they send by themselves when signal returns.",
+    summary: "When the phone has no signal, the driver still sees today's loads as last loaded and can save tickets (with their photos), problem reports, inspections, arrival and departure times and yard tank fills; they send by themselves when signal returns.",
     category: "dispatch",
     routes: ["/driver"],
     permissions: ["driver.portal"],
@@ -2027,9 +2027,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     whatYouSee: [
       "With no signal, the app opens on **Your day as of …**: today's loads as they were when you last had signal. It may be out of date. Check with dispatch before acting on it.",
       "**Waiting to send** on My Day: what is saved on your phone and not yet with the office.",
+      "Tapped **Enter delivery ticket** just as the signal dropped? That load's ticket form opens straight away on the no-signal page.",
     ],
     tasks: [
       { title: "Send a ticket without signal", steps: ["Fill in the ticket as usual, photo included, and tap **Send ticket**.", "It says **Saved on this phone, not sent yet**. Keep the paper ticket; it sends by itself when you have signal."] },
+      { title: "Record a yard tank fill without signal", steps: ["Tap **Filled from yard tank**, type the gallons from the pump display and tap **Save fill**.", "It says **Saved on this phone, not sent yet**. It sends by itself when you have signal, and the form then says **Sent to the office**."] },
       { title: "If something was not accepted", steps: ["It stays under **Waiting to send** with the reason.", "Tell the office what it was, then tap **Delete**."] },
     ],
     prerequisites: ["Open My Day once with signal each day, so today's loads are saved on the phone."],
@@ -2039,8 +2041,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     next: ["my-day", "inspections"],
     related: [],
-    reviewed: "2026-11-17",
-    limitations: ["Messages, fuel and trip sheets still need signal.", "Not tested on every phone yet."],
+    reviewed: "2026-11-29",
+    limitations: ["Messages, fuel bought at a station (**Record fuel**) and trip sheets still need signal.", "Not tested on every phone yet."],
   },
   {
     id: "phone-setup",

@@ -4,7 +4,7 @@
 // site is followed; anything else opens the start page.
 import { NextResponse, type NextRequest } from "next/server";
 import { VIEW_COOKIE, parseViewChoice } from "@/lib/app-mode";
-import { safeNextPath } from "@/lib/safe-redirect";
+import { relativeLocation, safeNextPath } from "@/lib/safe-redirect";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,10 @@ export function GET(request: NextRequest) {
   const choice = parseViewChoice(request.nextUrl.searchParams.get("to"));
   const next = request.nextUrl.searchParams.get("next");
   const target = safeNextPath(next && next.length <= 2000 ? next : null, "/dashboard");
-  const response = NextResponse.redirect(new URL(target, request.url), 303);
+  // A relative Location (path only), so the browser stays on the host it is on: behind a proxy or on another address
+  // for this site, request.url can name a different host, and following it would lose the session (driver
+  // walkthrough 2026-11-29).
+  const response = new NextResponse(null, { status: 303, headers: { location: relativeLocation(target) } });
   response.headers.set("cache-control", "no-store");
   if (choice) {
     const secure = request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";

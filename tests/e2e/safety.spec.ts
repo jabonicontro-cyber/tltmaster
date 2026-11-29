@@ -19,13 +19,16 @@ test("a driver reports an incident and the office investigates and closes it", a
   await page.goto("/driver");
   await page.getByRole("link", { name: "Report a safety incident" }).click();
   await expect(page.getByRole("heading", { name: "Report a safety incident" })).toBeVisible();
-  await page.getByRole("combobox", { name: "What happened", exact: true }).selectOption("accident");
-  await page.getByLabel("How serious").selectOption("moderate");
+  // On the phone: big tap choices (driver walkthrough 2026-11-29), today's truck chosen to start with.
+  await page.getByRole("radio", { name: "Accident", exact: true }).check();
+  await page.getByRole("radio", { name: "Moderate", exact: true }).check();
   await page.getByLabel("Describe what happened").fill(description);
   await page.getByLabel("A vehicle was damaged").check();
   await page.locator("#photos").setInputFiles({ name: "gate.jpg", mimeType: "image/jpeg", buffer: JPEG });
   await page.getByRole("button", { name: "Report incident" }).click();
-  await expect(page.getByRole("status")).toContainText("Report sent");
+  // The form closes and says what was sent.
+  await expect(page.getByTestId("safety-sent")).toContainText(/Report INC-\d+ sent/);
+  await expect(page.getByLabel("Describe what happened")).toHaveCount(0);
   const mine = page.getByRole("list", { name: "My safety reports" }).getByRole("listitem").first();
   await expect(mine).toContainText("Accident");
   await expect(mine).toContainText("Reported");

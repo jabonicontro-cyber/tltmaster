@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { CheckCircle2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,15 @@ export function InspectionForm({ trucks: given, queue, preferredTruckId, neededT
   const [kept, setKept] = useState<string[]>([]);
   const trucks = given.map((t) => ({ ...t, pending: t.pending.filter((k) => !kept.includes(`${t.id}:${k}`)) }));
   const [savedOffline, setSavedOffline] = useState(false);
+  // The inspection just saved (driver walkthrough 2026-11-29: after Save the form came back blank and open, as if
+  // nothing had happened): the form folds and says what was saved until the driver starts the next one.
+  const [saved, setSaved] = useState<{ text: string; offline: boolean; warning: boolean } | null>(null);
+  const doneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!saved) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => doneRef.current?.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" }));
+  }, [saved]);
   // null = chosen for the driver: the next load's truck while its pre-trip is due, then the next truck still due. After a
   // save it goes back to null, so the form moves on to the truck still to inspect.
   const [picked, setTruckId] = useState<string | null>(null);
@@ -100,6 +110,7 @@ export function InspectionForm({ trucks: given, queue, preferredTruckId, neededT
       setOdometer("");
       setRemarks("");
       setSavedOffline(true);
+      setSaved({ text: `${KIND_LABEL[kind]} inspection of ${truck?.label ?? "the truck"} saved on this phone, not sent yet. It sends by itself when you have signal.${safetyDefect ? " Tell dispatch now about the safety defect." : ""}`, offline: true, warning: safetyDefect });
       return true;
     };
     if (typeof navigator !== "undefined" && navigator.onLine === false && keep()) return;
@@ -122,8 +133,26 @@ export function InspectionForm({ trucks: given, queue, preferredTruckId, neededT
     setKept((k) => [...k, `${truckId}:${kind}`]);
     setTruckId(null);
     setKind("pre_trip");
+    setSaved({ text: `${KIND_LABEL[kind]} inspection of ${truck?.label ?? "the truck"} saved. ${(r.message ?? "").replace(/^Inspection saved\.\s*/, "")}${note}`.trim(), offline: false, warning: Boolean(r.data.safety) });
     refreshAfterAction(router);
   });
+
+  if (saved) {
+    const nextTruck = trucks.find((t) => t.id === truckId && t.pending.length > 0);
+    const nextKind = nextTruck ? (nextTruck.pending.includes("pre_trip") ? "pre_trip" : nextTruck.pending[0]) : null;
+    return (
+      <div ref={doneRef} className="space-y-3" data-testid="inspection-done">
+        <p role="status" className={cn("flex gap-2 rounded-xl px-4 py-3 text-base font-semibold ring-1", saved.warning ? "bg-critical/5 text-critical ring-critical/30" : saved.offline ? "bg-amber-50 text-amber-950 ring-amber-200" : "bg-green-50 text-green-900 ring-green-200")}>
+          <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden /><span>{saved.text}</span>
+        </p>
+        {nextTruck && nextKind && (
+          <Button type="button" variant="secondary" className="min-h-12 w-full justify-center text-base sm:w-auto" onClick={() => { setSaved(null); setSavedOffline(false); setKind(nextKind); }}>
+            Next: {KIND_LABEL[nextKind].toLowerCase()} inspection of {nextTruck.label}
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4" aria-label="Vehicle inspection">
@@ -168,7 +197,7 @@ export function InspectionForm({ trucks: given, queue, preferredTruckId, neededT
           );
         })}
       </ul>
-      <button type="button" className="text-sm font-semibold text-brand-fg hover:underline" onClick={() => setMarks((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v.ok === null ? { ok: true, note: "" } : v])))}>
+      <button type="button" className="-ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-base font-semibold text-brand-fg hover:underline" onClick={() => setMarks((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v.ok === null ? { ok: true, note: "" } : v])))}>
         Mark the rest OK
       </button>
       {anyDefect && <PhotoPicker id="insp-photos" label="Photos of the defect (optional)" files={photos} onChange={setPhotos} hint="Up to 8. They go to the shop with the work order." />}

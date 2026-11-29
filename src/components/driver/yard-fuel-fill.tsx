@@ -11,6 +11,7 @@ import { photoForPhone } from "@/lib/files/phone-photo";
 import { toJpeg } from "@/lib/files/to-jpeg";
 import { parseGallons } from "@/lib/fuel/yard";
 import { announceOutbox, enqueueWithPhotos, isNetworkError } from "@/lib/offline/store";
+import { useOutbox } from "@/components/companion/offline-support";
 import { Choice } from "./choice";
 import { showAbove } from "./field-report-form";
 
@@ -47,6 +48,9 @@ export function YardFuelFill({ tanks, trucks, preferredTruckId, today, queue }: 
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<State>({ kind: "idle" });
   const answer = useRef<HTMLParagraphElement>(null);
+  // The fill kept on this phone, while it waits (driver walkthrough 2026-11-29: once the outbox had sent it, the form
+  // still said "not sent yet"). Gone from the phone means Taviron has it; a refusal is shown as such.
+  const waiting = useOutbox(queue.userId).find((i) => i.id === key);
   useEffect(() => { if (state.kind === "queued" || state.kind === "failed" || error) showAbove(answer.current); }, [state.kind, error]);
 
   if (!tanks.length || !trucks.length) return null;
@@ -148,8 +152,10 @@ export function YardFuelFill({ tanks, trucks, preferredTruckId, today, queue }: 
           ) : <p className="text-base">Into <strong>truck {trucks[0].unit}</strong></p>}
           <div>
             <label htmlFor="yard-gallons" className="mb-2 block text-base font-bold">Gallons on the pump display</label>
-            <input id="yard-gallons" value={gallons} inputMode="decimal" autoComplete="off" placeholder="84.6" onChange={(e) => { setGallons(e.target.value); setError(null); }}
+            {/* No placeholder number: it read as a value already filled in (driver walkthrough 2026-11-29). */}
+            <input id="yard-gallons" value={gallons} inputMode="decimal" autoComplete="off" aria-describedby="yard-gallons-hint" onChange={(e) => { setGallons(e.target.value); setError(null); }}
               className="h-14 w-full rounded-2xl border-2 border-line bg-card px-4 text-2xl font-semibold tabular focus:border-strong focus:outline-none" />
+            <p id="yard-gallons-hint" className="mt-1 text-sm text-muted">The number on the pump, for example 84.6</p>
           </div>
           <details className="rounded-xl border border-line px-4 py-1">
             <summary className="cursor-pointer py-3 text-sm font-semibold text-ink">Odometer and meter photo (optional)</summary>
@@ -173,7 +179,17 @@ export function YardFuelFill({ tanks, trucks, preferredTruckId, today, queue }: 
           {(error || state.kind === "failed") && (
             <p ref={answer} role="alert" className="rounded-xl bg-critical/5 px-4 py-3 font-semibold text-critical ring-1 ring-critical/30">{error ?? (state.kind === "failed" ? state.message : "")}</p>
           )}
-          {queued && (
+          {queued && !waiting && (
+            <p ref={answer} role="status" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200" data-testid="yard-fill-sent">
+              Sent to the office{state.photo ? " with its photo" : ""}. The fill is recorded.
+            </p>
+          )}
+          {queued && waiting?.status === "failed" && (
+            <p ref={answer} role="alert" className="rounded-xl bg-critical/5 px-4 py-3 font-semibold text-critical ring-1 ring-critical/30" data-testid="yard-fill-refused">
+              Not accepted: {waiting.error}. It stays under Waiting to send until you delete it; tell the office.
+            </p>
+          )}
+          {queued && waiting && waiting.status !== "failed" && (
             <p ref={answer} role="status" className="rounded-xl bg-surface px-4 py-3 font-semibold text-ink ring-1 ring-line" data-testid="yard-fill-queued">
               Saved on this phone{state.photo ? " with its photo" : ""}, not sent yet. It sends by itself when you have signal; My Day shows it under Waiting to send.
             </p>

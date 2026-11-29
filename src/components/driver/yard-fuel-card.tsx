@@ -14,7 +14,7 @@ export async function YardFuelCard({ day, userId, timeZone, trucks, preferredUni
   timeZone: string;
   /** The trucks this driver may fuel today (fuel_my_trucks). */
   trucks: Array<{ id: string; unit: string }>;
-  /** The unit number of the driver's next truck today, the form's default. */
+  /** The unit number of the truck on the driver's current (next) load, the form's default and "Your truck today". */
   preferredUnit?: string | null;
 }) {
   if (!trucks.length) return null;
@@ -25,7 +25,8 @@ export async function YardFuelCard({ day, userId, timeZone, trucks, preferredUni
   const preferred = trucks.find((t) => t.unit === preferredUnit)?.id ?? null;
   return (
     <Card>
-      <CardHeader title="Yard fuel tank" description="Filled up from the company's tank? Tap below and type the gallons from the pump display." />
+      {/* Which button for which fuel (driver walkthrough 2026-11-29): the company tank here, a station receipt below. */}
+      <CardHeader title="Yard fuel tank" description={<>Use <strong>Filled from yard tank</strong> for the company&apos;s tank and <strong>Record fuel</strong> for a station receipt.</>} />
       <div className="px-5 pb-5 sm:px-6">
         <YardFuelFill
           tanks={tanks}
