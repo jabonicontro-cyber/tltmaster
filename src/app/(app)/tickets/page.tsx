@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatUnitQuantity } from "@/lib/units";
 import { vocabulary } from "@/lib/industry";
 import { Camera, ClipboardCheck, FilePlus2, FileSpreadsheet, Printer } from "lucide-react";
 import { TicketStatusBadge } from "@/components/tickets/ticket-badge";
@@ -191,7 +192,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
               </nav>
             </div>
           )}
-          <FilterBar action="/tickets" query={sp.q} placeholder={`Search ${words.one} #, paper #, order #, customer, truck, driver…`} clearHref={view === "check" && show !== "all" ? `/tickets?view=check&show=${show}` : `/tickets?view=${view}`}>
+          <FilterBar action="/tickets" query={sp.q} placeholder={`Search ${words.one} #, paper #, pad #, order #, customer, truck, driver…`} clearHref={view === "check" && show !== "all" ? `/tickets?view=check&show=${show}` : `/tickets?view=${view}`}>
             <input type="hidden" name="view" value={view} />
             {view === "check" && show !== "all" && <input type="hidden" name="show" value={show} />}
             <FilterSelect name="reason" label="Review reason" value={reason} options={[{ value: "", label: "Any" }, ...Object.entries(REVIEW_REASON_LABELS).map(([value, label]) => ({ value, label: say(label.split(" (")[0].replace(/\.$/, "")) }))]} />
@@ -229,6 +230,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
                           </span>
                         ) : null}
                         {t.external_reference && <div className="text-sm text-muted">Paper # {t.external_reference}</div>}
+                        {t.pad_number ? <div className="text-sm text-muted">Pad # {t.pad_number}</div> : null}
                         <div className="text-sm text-muted sm:hidden">{t.snapshot.order_number} · load {t.snapshot.load_number}</div>
                       </Td>
                       <Td className="hidden sm:table-cell">
@@ -236,7 +238,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
                         <div className="text-sm text-muted">{t.snapshot.customer_name}</div>
                       </Td>
                       <Td>
-                        <div className="font-semibold tabular">{trimNumber(t.quantity)} {t.unit_code}</div>
+                        <div className="font-semibold tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</div>
                         <div className="text-sm text-muted">{formatDateTime(t.delivered_at, timezone)}</div>
                       </Td>
                       <Td className="hidden md:table-cell">{t.snapshot.truck_unit ? `${t.snapshot.truck_unit}${t.snapshot.trailer_unit ? ` + ${t.snapshot.trailer_unit}` : ""}` : "No truck"} · {(t.driver_id ? names.drivers.get(t.driver_id) : null) ?? t.snapshot.driver_name ?? "no driver"}</Td>

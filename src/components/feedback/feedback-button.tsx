@@ -41,13 +41,13 @@ export function FeedbackButton() {
 
   // The page is the one the person was on when they opened the form (the form itself never changes it).
   function show() {
-    setFromPage(feedbackPage(window.location.pathname));
+    setFromPage(feedbackPage(window.location.pathname + window.location.search));
     setOpen(true);
   }
 
   useEffect(() => {
     const onOpen = () => {
-      setFromPage(feedbackPage(window.location.pathname));
+      setFromPage(feedbackPage(window.location.pathname + window.location.search));
       setOpen(true);
     };
     window.addEventListener(OPEN_FEEDBACK, onOpen);

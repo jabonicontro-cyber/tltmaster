@@ -39,23 +39,25 @@ describe("30 days by week", () => {
     const p = cashProjection([
       inv("a", "late", "2026-11-30", 10000),  // +12 → Dec 12: week 2 (Dec 6–12)
       inv("b", "new", "2026-11-29", 2000),    // today by due date: week 1
-      inv("c", "new", "2026-12-28", 3000),    // day 29: week 5 (Dec 27–28)
-      inv("d", "new", "2026-12-29", 4000),    // day 30: after the 30 days
+      inv("c", "new", "2026-12-28", 3000),    // day 29: week 5 (Dec 27–29)
+      inv("d", "new", "2026-12-29", 4000),    // day 30: a Net 30 invoice issued today is still inside (week 5)
+      inv("g", "new", "2026-12-30", 6000),    // day 31: after the 30 days
       inv("e", "late", "2026-11-01", 5000),   // 28 days late, usually 12: later than usual
       inv("f", "late", "2026-11-30", 0),      // nothing owed: left out
     ], [habit("late", 12)], TODAY);
     expect(p.weeks.map((w) => [w.start, w.end])).toEqual([
-      ["2026-11-29", "2026-12-05"], ["2026-12-06", "2026-12-12"], ["2026-12-13", "2026-12-19"], ["2026-12-20", "2026-12-26"], ["2026-12-27", "2026-12-28"],
+      ["2026-11-29", "2026-12-05"], ["2026-12-06", "2026-12-12"], ["2026-12-13", "2026-12-19"], ["2026-12-20", "2026-12-26"], ["2026-12-27", "2026-12-29"],
     ]);
-    expect(p.weeks.map((w) => w.cents)).toEqual([2000, 10000, 0, 0, 3000]);
+    expect(p.weeks.map((w) => w.cents)).toEqual([2000, 10000, 0, 0, 7000]);
     expect(p.weeks[1]).toMatchObject({ byHabitCents: 10000, byDueDateCents: 0 });
     expect(p.weeks[0]).toMatchObject({ byHabitCents: 0, byDueDateCents: 2000 });
-    expect(p.horizonCents).toBe(15000);
+    expect(p.horizonCents).toBe(19000);
     expect(p.late).toMatchObject({ cents: 5000 });
-    expect(p.later).toMatchObject({ cents: 4000 });
-    expect(p.counts).toEqual({ habit: 2, dueDate: 3 });
+    expect(p.later).toMatchObject({ cents: 6000 });
+    // The headline counts only what it adds up: the invoices expected in the 30 days.
+    expect(p.counts).toEqual({ habit: 1, dueDate: 3 });
     // Every open dollar is in exactly one place.
-    expect(p.horizonCents + p.late.cents + p.later.cents).toBe(10000 + 2000 + 3000 + 4000 + 5000);
+    expect(p.horizonCents + p.late.cents + p.later.cents).toBe(10000 + 2000 + 3000 + 4000 + 5000 + 6000);
   });
 
   it("handles thousands of invoices without losing a cent", () => {

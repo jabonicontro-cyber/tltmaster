@@ -175,7 +175,7 @@ describe("pit ticket uploads (PT1)", () => {
       await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "DUP77", w.unit(w.f.t2), "20", w.yesterday)] });
       const dup = (await stateOf(s, w.pit, "DUP77"))!;
       expect(dup.state).toBe("suggested");
-      expect(dup.candidates.map((c) => c.reason)).toEqual(["same_number", "same_number"]);
+      expect(dup.candidates.map((c) => c.reason)).toEqual(["same_number_many", "same_number_many"]);
     });
   });
 
@@ -287,7 +287,7 @@ describe("pit ticket uploads (PT1)", () => {
       await upload(s, { location_id: pitB, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "X1001", "zz", "22", w.yesterday)] });
       const b = (await stateOf(s, pitB, "X1001"))!;
       expect(b).toMatchObject({ state: "suggested", ticket: null, matched_by: null });
-      expect(b.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number" })]);
+      expect(b.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number_other_pit", pickup_name: expect.stringContaining("North Pit") })]);
       // Pit A's report: the match. Pit B then has nothing suggested (the ticket is pit A's) and cannot take it.
       await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "X-1001", "zz", "22", w.yesterday)] });
       expect(await stateOf(s, w.pit, "X-1001")).toMatchObject({ state: "matched", matched_by: "number", ticket: { id: t.ticket_id } });
@@ -304,12 +304,70 @@ describe("pit ticket uploads (PT1)", () => {
       await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "Y77", "zz", "22", yearAgo)] });
       const old = (await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y77")!;
       expect(old).toMatchObject({ state: "suggested", ticket: null });
-      expect(old.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number" })]);
+      expect(old.candidates).toEqual([expect.objectContaining({ id: t.ticket_id, reason: "same_number_other_day" })]);
       // A day apart (weighed late, delivered after midnight) still matches.
       await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "Y-77", "zz", "22", addDays(w.yesterday, -1))] });
       expect((await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y-77")).toMatchObject({ state: "matched", matched_by: "number", ticket: { id: t.ticket_id } });
       // The year-old pit ticket no longer suggests it (the matching pit ticket has it).
       expect((await list(s, { location_id: w.pit })).rows.find((r) => r.ticket_number === "Y77")).toMatchObject({ state: "not_ticketed" });
+    });
+  });
+
+  it("the same number on the same truck that day matches even when the order loads elsewhere, unless another pit ticket fits too (walkthrough 2026-11-29)", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      await s.asAdmin();
+      const plant = (await s.query<{ id: string }>("insert into public.company_locations (company_id, kind, name) values ($1, 'plant', $2) returning id", [TOP_LINE, `Plant ${randomUUID().slice(0, 6)} (test)`])).rows[0].id;
+      const pitB = (await s.query<{ id: string }>("insert into public.company_locations (company_id, kind, name) values ($1, 'quarry', $2) returning id", [TOP_LINE, `South Pit ${randomUUID().slice(0, 6)} (test)`])).rows[0].id;
+      // The order says it loads at a plant; the pit's report has the ticket's number on the same truck that day.
+      await s.query("update public.orders set pickup_location_id = $2 where id = $1", [w.order.id, plant]);
+      await s.as(w.office);
+      const t = await w.ticket(w.loads[0], w.f.t1, w.f.d1, "21", "TD-501");
+      await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "TD-501", w.unit(w.f.t1), "22", w.yesterday)] });
+      expect(await stateOf(s, w.pit, "TD-501")).toMatchObject({ state: "difference", matched_by: "number", ticket: { id: t.ticket_id } });
+      // A second pit reports the same number on the same truck and day: neither is certain any more, both are suggestions
+      // with the honest reason, and each ticket is offered once (never twice for "same number" and "same truck").
+      await upload(s, { location_id: pitB, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [row(2, "TD501", w.unit(w.f.t1), "22", w.yesterday)] });
+      for (const [pit, number] of [[w.pit, "TD-501"], [pitB, "TD501"]] as const) {
+        const st = (await stateOf(s, pit, number))!;
+        expect(st).toMatchObject({ state: "suggested", ticket: null });
+        expect(st.candidates.filter((c) => c.id === t.ticket_id)).toEqual([expect.objectContaining({ reason: "same_number_other_pit" })]);
+        expect(new Set(st.candidates.map((c) => c.id)).size).toBe(st.candidates.length);
+      }
+      // A person links one (audited); the other then no longer offers that ticket.
+      await s.query("select public.pit_ticket_confirm($1, $2)", [(await stateOf(s, w.pit, "TD-501"))!.id, t.ticket_id]);
+      expect(await stateOf(s, w.pit, "TD-501")).toMatchObject({ state: "difference", matched_by: "confirmed" });
+      expect((await stateOf(s, pitB, "TD501"))!.candidates.some((c) => c.id === t.ticket_id)).toBe(false);
+    });
+  });
+
+  it("flags trucks that are not the company's, and Create ticket offers the load's tickets to link and any truck's load still waiting", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      const t = await w.ticket(w.loads[0], w.f.t1, w.f.d1, "22", `LK-${randomUUID().slice(0, 4)}`);
+      await upload(s, { location_id: w.pit, file_sha256: sha(randomUUID()), columns: COLUMNS, rows: [
+        row(2, "NOT-OURS-1", `ZZ-${randomUUID().slice(0, 6)}`, "22", w.yesterday),
+        row(3, "LINK-1", w.unit(w.f.t1), "30", w.yesterday),
+      ] });
+      const all = await list(s, { location_id: w.pit });
+      const stranger = all.rows.find((r) => r.ticket_number === "NOT-OURS-1") as ListRow & { our_truck: boolean | null };
+      const ours = all.rows.find((r) => r.ticket_number === "LINK-1") as ListRow & { our_truck: boolean | null };
+      expect(stranger.our_truck).toBe(false);
+      expect(ours.our_truck).toBe(true);
+      // A truck that is not ours: every load of that day still waiting for a ticket is offered, of any truck.
+      const entry = (await s.query<{ r: { loads: Array<{ load_id: string; has_ticket: boolean; tickets: Array<{ id: string }>; materials: string[] }> } }>("select public.pit_ticket_for_entry($1) as r", [stranger.id])).rows[0].r;
+      // (Other tests' loads of the shared test company may be listed too; at most 30.)
+      const waiting = entry.loads.filter((l) => !l.has_ticket).map((l) => l.load_id);
+      expect(entry.loads.length).toBeLessThanOrEqual(30);
+      expect(entry.loads.some((l) => l.load_id === w.loads[0])).toBe(false);
+      if (entry.loads.length < 30) expect(waiting).toEqual(expect.arrayContaining([w.loads[1], w.loads[2], w.loads[3]]));
+      expect(entry.loads.every((l) => Array.isArray(l.materials) && l.materials.length > 0)).toBe(true);
+      // The pit's truck: its load that already has a ticket lists that ticket, so the office can link instead of entering.
+      const mine = (await s.query<{ r: { loads: Array<{ load_id: string; has_ticket: boolean; tickets: Array<{ id: string }> }> } }>("select public.pit_ticket_for_entry($1) as r", [ours.id])).rows[0].r;
+      expect(mine.loads.find((l) => l.load_id === w.loads[0])).toMatchObject({ has_ticket: true, tickets: [expect.objectContaining({ id: t.ticket_id })] });
+      await s.query("select public.pit_ticket_confirm($1, $2)", [ours.id, t.ticket_id]);
+      expect(await stateOf(s, w.pit, "LINK-1")).toMatchObject({ state: "difference", matched_by: "confirmed", ticket: { id: t.ticket_id } });
+      expect(await audited(s, w.office, ours.id)).toEqual(["pit_ticket.match_confirmed"]);
     });
   });
 

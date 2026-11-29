@@ -83,7 +83,7 @@ function revalidateTickets(orderId?: string) {
   if (orderId) revalidatePath(`/orders/${orderId}`);
 }
 
-export async function submitTicket(input: TicketInput & { orderId: string }): Promise<Outcome<{ ticketId: string; ticketNumber: string; status: string; created: boolean }>> {
+export async function submitTicket(input: TicketInput & { orderId: string }, pitTicketId?: string): Promise<Outcome<{ ticketId: string; ticketNumber: string; status: string; created: boolean }>> {
   return guard(async () => {
     await assertPermission("tickets.edit");
     const parsed = ticketInput.safeParse(input);
@@ -92,6 +92,13 @@ export async function submitTicket(input: TicketInput & { orderId: string }): Pr
     const { data, error } = await supabase.rpc("submit_delivery_ticket", { p_payload: toPayload(parsed.data) });
     if (error) return confirmOrFail(error);
     const r = data as { ticket_id: string; ticket_number: string; status: string; created: boolean };
+    // Entered from a pit ticket (PT1, Create ticket): link the two, as the person chose that pit ticket for this load.
+    // pit_ticket_confirm checks tickets.review, the company and that neither is taken, and audits it; when the ticket
+    // already matches by its number (or the pit ticket has a match) it refuses and nothing more is needed.
+    if (r.created && pitTicketId && z.uuid().safeParse(pitTicketId).success) {
+      await supabase.rpc("pit_ticket_confirm", { p_pit: pitTicketId, p_ticket: r.ticket_id });
+      revalidatePath("/tickets/pit");
+    }
     revalidateTickets(input.orderId);
     return ok(
       { ticketId: r.ticket_id, ticketNumber: r.ticket_number, status: r.status, created: r.created },

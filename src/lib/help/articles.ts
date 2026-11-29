@@ -2281,8 +2281,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     permissions: ["billing.view"],
     audience: "Office and billing staff, owners.",
     whatYouSee: [
-      "Views: **All orders**, **Missing tickets**, **Tickets to review**, **Exceptions**, **Ready to bill** and **Handed off**.",
-      "Each order's status: Missing documentation, Tickets need review, Blocked: exceptions, Work not completed, Ready to bill or Handed off.",
+      "Views: **All orders**, **Missing tickets**, **Tickets to review**, **Differences to check**, **Ready to bill** and **Handed off**.",
+      "Each order's status: Missing documentation, Tickets need review, Held: differences to check, Work not completed, Ready to bill or Handed off.",
       "On an order: **Order lines** (ordered against delivered, plus charges billed per occurrence such as a lumper or truck ordered not used, and the tax), **Loads**, exceptions, an **Invoice draft** preview and **Billing history**.",
       "Handoff batches with **Download file (CSV)**.",
       "Until your company answers **Who sends your invoices: Taviron or QuickBooks?**, Billing shows that question at the top (the owner or the office answers it once).",
@@ -2292,7 +2292,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         title: "Acknowledge billing exceptions",
         steps: [
-          "Open the order from **Exceptions**.",
+          "Open the order from **Differences to check**.",
           "Review the differences (for example delivered differs from ordered, or customer PO missing).",
           "Select **Acknowledge**, enter the **Reason** and confirm. Tickets and prices are not changed.",
         ],

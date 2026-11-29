@@ -86,7 +86,7 @@ export default async function PitTicketsPage({ searchParams }: { searchParams: P
           <Notice title={sp.saved === "again" ? "This file was already uploaded" : "Pit file saved"}>
             {sp.saved === "again"
               ? "The same file for the same pit was uploaded before, so nothing was added. Its pit tickets are below."
-              : <>{n(sp.new)} new pit ticket{n(sp.new) === 1 ? "" : "s"} saved{n(sp.already) ? `; ${n(sp.already)} were already uploaded and kept as they were` : ""}{n(sp.changed) ? ` (${n(sp.changed)} of them with other figures in this file: check them with the pit)` : ""}{n(sp.skipped) ? `; ${n(sp.skipped)} row${n(sp.skipped) === 1 ? "" : "s"} with problems left out` : ""}. Start with the differences and the loads hauled but not ticketed.</>}
+              : <>{n(sp.new)} new pit ticket{n(sp.new) === 1 ? "" : "s"} saved{n(sp.already) ? `; ${n(sp.already)} ${n(sp.already) === 1 ? "was" : "were"} already uploaded and kept as ${n(sp.already) === 1 ? "it was" : "they were"}` : ""}{n(sp.changed) ? ` (${n(sp.changed)} of them with other figures in this file: check them with the pit)` : ""}{n(sp.skipped) ? `; ${n(sp.skipped)} row${n(sp.skipped) === 1 ? "" : "s"} with problems left out` : ""}. Start with the differences and the loads hauled but not ticketed.</>}
           </Notice>
         </div>
       )}

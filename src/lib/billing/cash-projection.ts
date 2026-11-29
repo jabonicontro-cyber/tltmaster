@@ -11,7 +11,11 @@
 import { addDays } from "@/lib/dates";
 import { daysBetween } from "./invoices";
 
-export const CASH_HORIZON_DAYS = 30;
+/**
+ * The next 30 days counted from today inclusive: today plus 30 days, so a Net 30 invoice issued today (due in exactly 30
+ * days) is inside the view (walkthrough 2026-11-29: it fell into "after", and the headline read $0.00).
+ */
+export const CASH_HORIZON_DAYS = 31;
 
 export interface OpenInvoice {
   id: string;
@@ -62,7 +66,7 @@ export interface CashProjection {
   late: { cents: number; invoices: ExpectedInvoice[] };
   /** Expected after the next 30 days. */
   later: { cents: number; invoices: ExpectedInvoice[] };
-  /** How many open invoices were placed by habit and by due date. */
+  /** How many of the invoices expected in the next 30 days were placed by habit and by due date (the headline's figures). */
   counts: { habit: number; dueDate: number };
 }
 
@@ -82,7 +86,7 @@ export function expectInvoice(inv: OpenInvoice, habit: PayingHabit | undefined, 
   return { ...inv, basis, paidCount: habit?.paid_count ?? 0, typicalDaysLate: typical, expected, dueSoonEarlyPayer };
 }
 
-/** The next 30 days in weeks starting today (the last one is two days), with what is expected in each. */
+/** The next 30 days (today inclusive) in weeks starting today (the last one is three days), with what is expected in each. */
 export function cashProjection(invoices: OpenInvoice[], habits: PayingHabit[], today: string, horizonDays = CASH_HORIZON_DAYS): CashProjection {
   const byCustomer = new Map(habits.map((h) => [h.customer_id, h]));
   const horizonEnd = addDays(today, horizonDays - 1);
@@ -94,8 +98,6 @@ export function cashProjection(invoices: OpenInvoice[], habits: PayingHabit[], t
   for (const inv of invoices) {
     if (!(inv.balance_cents > 0)) continue;
     const e = expectInvoice(inv, byCustomer.get(inv.customer_id), today);
-    if (e.basis === "habit") out.counts.habit++;
-    else out.counts.dueDate++;
     if (e.expected === null) {
       out.late.cents += e.balance_cents;
       out.late.invoices.push(e);
@@ -113,6 +115,8 @@ export function cashProjection(invoices: OpenInvoice[], habits: PayingHabit[], t
     else w.byDueDateCents += e.balance_cents;
     w.invoices.push(e);
     out.horizonCents += e.balance_cents;
+    if (e.basis === "habit") out.counts.habit++;
+    else out.counts.dueDate++;
   }
   for (const w of weeks) w.invoices.sort((a, b) => (a.expected ?? "").localeCompare(b.expected ?? "") || a.id.localeCompare(b.id));
   return out;

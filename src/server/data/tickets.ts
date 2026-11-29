@@ -213,7 +213,10 @@ export async function listTickets(view: TicketView, q?: string, show: CheckFilte
   const pattern = ilikePattern(q);
   if (pattern) {
     const refIds = await referenceMatches(supabase, REF_KEYS.tickets, referenceKey(q));
-    query = query.or(`ticket_number.ilike.${pattern},external_reference.ilike.${pattern},snapshot->>order_number.ilike.${pattern},snapshot->>customer_name.ilike.${pattern},snapshot->>truck_unit.ilike.${pattern},snapshot->>driver_name.ilike.${pattern}${idsClause(refIds)}`);
+    // The company's printed pad number (TKP1): digits typed as on the paper ("1001", or "#1001").
+    const pad = (q ?? "").trim().replace(/^#\s*/, "");
+    const padClause = /^[1-9]\d{0,8}$/.test(pad) ? `,pad_number.eq.${pad}` : "";
+    query = query.or(`ticket_number.ilike.${pattern},external_reference.ilike.${pattern},snapshot->>order_number.ilike.${pattern},snapshot->>customer_name.ilike.${pattern},snapshot->>truck_unit.ilike.${pattern},snapshot->>driver_name.ilike.${pattern}${padClause}${idsClause(refIds)}`);
   }
   const { data, error } = await query;
   if (error) throw new Error(`Could not load tickets: ${error.message}`);

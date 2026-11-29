@@ -8,9 +8,9 @@ import { DescriptionList } from "@/components/ui/description-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Notice } from "@/components/ui/states";
 import { formatDate } from "@/lib/dates";
-import { trimNumber } from "@/lib/fleet/labels";
 import { uuid } from "@/lib/schemas/common";
-import { shortUnit } from "@/lib/tickets/pit";
+import { differenceText, materialDiffers, pitFiguresDiffer, pitQuantity } from "@/lib/tickets/pit";
+import { ConfirmMatch } from "@/components/tickets/pit-actions";
 import { requirePagePermission } from "@/server/auth";
 import { pitForEntry } from "@/server/data/pit-tickets";
 import { moduleIsOn } from "@/server/modules";
@@ -32,7 +32,8 @@ export default async function PitCreateTicketPage({ params }: { params: Promise<
   const { pit, state, loads } = entry;
   const dispatchOn = await moduleIsOn("dispatch");
   const back = `/tickets/pit?state=not_ticketed`;
-  const qty = `${trimNumber(Number(pit.quantity))} ${shortUnit(pit.unit_code, pit.unit_text)}`;
+  const qty = pitQuantity(pit.quantity, pit.unit_code, pit.unit_text);
+  const waiting = loads.filter((l) => !l.has_ticket).length;
 
   return (
     <>
@@ -72,12 +73,12 @@ export default async function PitCreateTicketPage({ params }: { params: Promise<
         <Card>
           <CardHeader
             title="Which load was it?"
-            description={loads.length ? "Loads on that day with a truck assigned. Same truck and this pit first; loads that already have a ticket are marked." : undefined}
+            description={loads.length ? `Loads on that day with a truck assigned: this truck and this pit first, then any truck's load still waiting for a ticket (${waiting} waiting). If the load already has a ticket, link the pit ticket to it instead of entering another.` : undefined}
           />
           {loads.length === 0 ? (
             <EmptyState
-              title="No assigned load that day"
-              description={<>No load on {formatDate(pit.ticket_date)} has {pit.truck ? `truck ${pit.truck} or ` : ""}this pit with a truck assigned. Plan and assign the load in <Link href={`/dispatch?date=${pit.ticket_date}`} className="font-semibold underline">Dispatch</Link> first, then come back; or mark the pit ticket Not ours.</>}
+              title="No load waiting for a ticket that day"
+              description={<>No load on {formatDate(pit.ticket_date)} with a truck assigned has {pit.truck ? `truck ${pit.truck}, ` : ""}this pit, or is still waiting for a ticket. Plan and assign the load in <Link href={`/dispatch?date=${pit.ticket_date}`} className="font-semibold underline">Dispatch</Link> first, then come back; or mark the pit ticket Not ours.</>}
             />
           ) : (
             <ul className="divide-y divide-line" aria-label="Loads on that day">
@@ -92,10 +93,21 @@ export default async function PitCreateTicketPage({ params }: { params: Promise<
                       {l.truck_matches && <Badge tone="green">Same truck</Badge>}
                       {l.pickup_matches && <Badge tone="blue">Loads at this pit</Badge>}
                       {l.has_ticket && <Badge tone="amber">Already has a ticket</Badge>}
+                      {materialDiffers(pit.material, l.materials ?? []) && <Badge tone="amber">Different material: {(l.materials ?? []).join(", ")}</Badge>}
                     </div>
+                    {(l.tickets ?? []).map((t) => (
+                      <div key={t.id} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                        <span>
+                          <Link href={`/tickets/${t.id}`} className="font-semibold text-brand-fg hover:underline">Ticket {t.ticket_number}</Link>
+                          {" · "}{pitQuantity(t.quantity, t.unit_code)}{t.external_reference ? ` · paper # ${t.external_reference}` : " · no paper number"}
+                        </span>
+                        <ConfirmMatch pitId={pit.id} ticketId={t.id} ticketNumber={t.ticket_number} label="Link to this existing ticket"
+                          differs={pitFiguresDiffer(pit, t) ? `${differenceText(pit, t)}. After you link them, the pair is listed under Differences to correct the ticket or keep its figure.` : undefined} />
+                      </div>
+                    ))}
                   </div>
                   <ButtonLink size="sm" variant={l.truck_matches && !l.has_ticket ? "primary" : "secondary"} href={`/tickets/new?load=${l.load_id}&pit=${pit.id}&back=${encodeURIComponent(back)}`} icon={<FilePlus2 className="size-4" aria-hidden />}>
-                    Enter the ticket
+                    {l.has_ticket ? "Enter another ticket" : "Enter the ticket"}
                   </ButtonLink>
                 </li>
               ))}

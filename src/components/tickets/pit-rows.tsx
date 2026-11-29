@@ -3,9 +3,8 @@ import { AlertTriangle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
-import { differenceText, shortUnit } from "@/lib/tickets/pit";
+import { differenceText, pitFiguresDiffer, pitQuantity, pitReasonText, shortUnit } from "@/lib/tickets/pit";
 import type { PitRow, PitTicketBrief } from "@/server/data/pit-tickets";
 import { ConfirmMatch, KeepFigure, NotOurs, NotThisTicket, UndoNotOurs } from "./pit-actions";
 
@@ -16,9 +15,10 @@ function PitSide({ row, showPrice }: { row: PitRow; showPrice: boolean }) {
       <p className="font-semibold tabular">Pit ticket {row.ticket_number}</p>
       <p className="text-sm text-muted">
         {row.location_name} · {formatDate(row.ticket_date)}{row.ticket_time ? ` ${row.ticket_time}` : ""} · {row.truck ? `truck ${row.truck}` : "no truck in the file"}
+        {row.our_truck === false && <> <Badge tone="amber">Not one of our trucks</Badge></>}
       </p>
       <p className="text-sm">
-        <span className="font-semibold tabular">{trimNumber(Number(row.quantity))} {shortUnit(row.unit_code, row.unit_text)}</span>
+        <span className="font-semibold tabular">{pitQuantity(row.quantity, row.unit_code, row.unit_text)}</span>
         {row.material && <span className="text-muted"> · {row.material}</span>}
         {!row.unit_code && <span className="text-muted"> · unit &ldquo;{row.unit_text}&rdquo; is not one of your units</span>}
         {showPrice && row.price_per_unit_cents !== null && <span className="text-muted"> · pit price {formatCents(row.price_per_unit_cents)} per {shortUnit(row.unit_code, row.unit_text)}</span>}
@@ -32,7 +32,7 @@ function TicketLine({ t, timeZone }: { t: PitTicketBrief; timeZone: string }) {
   return (
     <p className="text-sm">
       <Link href={`/tickets/${t.id}`} className="font-semibold tabular text-brand-fg hover:underline">Ticket {t.ticket_number}</Link>
-      {" · "}<span className="tabular">{trimNumber(Number(t.quantity))} {shortUnit(t.unit_code)}</span>
+      {" · "}<span className="tabular">{pitQuantity(t.quantity, t.unit_code)}</span>
       {" · "}{formatDateTime(t.delivered_at, timeZone)}
       {t.truck_unit ? ` · truck ${t.truck_unit}` : ""}
       {t.external_reference ? ` · paper # ${t.external_reference}` : " · no paper number"}
@@ -77,11 +77,12 @@ export function PitRowItem({ row, timeZone, canEdit, showPrice }: { row: PitRow;
             <ul className="space-y-2" aria-label={`Suggested tickets for pit ticket ${row.ticket_number}`}>
               {row.candidates.map((c) => (
                 <li key={c.id ?? "other"} className="rounded-control border border-line px-3 py-2">
-                  <p className="text-xs font-semibold text-muted">{c.reason === "same_number" ? "Has the same paper number (more than one ticket does)" : "Same truck, same day, similar quantity. Suggestion only"}</p>
+                  <p className="text-xs font-semibold text-muted">{pitReasonText(c.reason, c.pickup_name)}</p>
                   <TicketLine t={c} timeZone={timeZone} />
                   {!c.other_base && (
                     <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <ConfirmMatch pitId={row.id} ticketId={c.id} ticketNumber={c.ticket_number} />
+                      <ConfirmMatch pitId={row.id} ticketId={c.id} ticketNumber={c.ticket_number}
+                        differs={pitFiguresDiffer(row, c) ? `${differenceText(row, c)}. After you confirm, the pair is listed under Differences to correct the ticket or keep its figure.` : undefined} />
                       <NotThisTicket pitId={row.id} ticketId={c.id} ticketNumber={c.ticket_number} />
                     </div>
                   )}
@@ -91,7 +92,8 @@ export function PitRowItem({ row, timeZone, canEdit, showPrice }: { row: PitRow;
           )}
           {row.state === "not_ticketed" && (
             <>
-              <p className="text-sm">No ticket has this number, and none looks like the same load.</p>
+              <p className="text-sm">No ticket of yours that is still unmatched has this number, and none looks like the same load.</p>
+              {row.our_truck === false && <p className="text-sm text-muted">Truck {row.truck} is not one of your trucks: if another hauler took this load, mark it Not ours.</p>}
               <div className="flex flex-wrap items-center gap-2">
                 {canEdit && <ButtonLink size="sm" href={`/tickets/pit/${row.id}`}>Create ticket</ButtonLink>}
                 <NotOurs pitId={row.id} />

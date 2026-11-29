@@ -91,6 +91,8 @@ describe("the pad ticket number (owner decision 2026-11-28: separate fields)", (
     expect(padNumberError("")).toBeNull();
     expect(padNumberError(" 1042 ")).toBeNull();
     for (const bad of ["A12", "0", "12.5", "1234567890"]) expect(padNumberError(bad)).not.toBeNull();
+    // Printed numbers have no zeros in front: refused with a message that says so (never saved as 1001).
+    expect(padNumberError("01001")).toMatch(/no zeros in front/);
   });
 
   it("is what the reader read when Taviron finds the number in a printed range; otherwise the scale number is", () => {

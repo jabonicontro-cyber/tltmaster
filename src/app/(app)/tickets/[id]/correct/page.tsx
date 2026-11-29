@@ -9,6 +9,9 @@ import { trimNumber } from "@/lib/fleet/labels";
 import { requirePagePermission } from "@/server/auth";
 import { businessToday } from "@/server/data/settings";
 import { getLoadForTicket, getTicket } from "@/server/data/tickets";
+import { pitDifferences } from "@/server/data/pit-tickets";
+import { differenceText } from "@/lib/tickets/pit";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Correct delivery ticket" };
 
@@ -24,7 +27,12 @@ export default async function CorrectTicketPage({ params, searchParams }: { para
   const t = detail.ticket;
   if (t.status === "voided" || t.status === "superseded") redirect(`/tickets/${id}`);
   if (t.status === "accepted" && !can(access, "tickets.review")) redirect(`/tickets/${id}`);
-  const [ctx, { timezone }] = await Promise.all([getLoadForTicket(t.load_id), businessToday()]);
+  const [ctx, { timezone }, pitDiffs] = await Promise.all([
+    getLoadForTicket(t.load_id),
+    businessToday(),
+    // "Correct the ticket" from a pit difference (PT1): the pit's figure where the person corrects (walkthrough 2026-11-29).
+    can(access, "tickets.review") ? pitDifferences(t.ticket_number) : Promise.resolve([]),
+  ]);
   if (!ctx) notFound();
   const words = vocabulary((await getSettings().catch(() => null))?.industry);
   // Delivery time as entered: local business time.
@@ -40,9 +48,16 @@ export default async function CorrectTicketPage({ params, searchParams }: { para
       />
       <div className="mb-5">
         <Notice title={`Revision ${t.revision} stays on record`}>
-          Saving creates revision {t.revision + 1} of {t.ticket_number}. The current figures ({trimNumber(t.quantity)} {t.unit_code}) remain visible in the history, and the
+          Saving creates revision {t.revision + 1} of {t.ticket_number}. The current figures ({formatUnitQuantity(t.quantity, t.unit_code)}) remain visible in the history, and the
           corrected ticket is reviewed again.
         </Notice>
+        {pitDiffs.map((d) => (
+          <div key={d.id} className="mt-3">
+            <Notice tone="warning" title={`${differenceText(d, d.ticket ?? { quantity: t.quantity, unit_code: t.unit_code })}`}>
+              From pit ticket {d.ticket_number} ({d.location_name}){d.material ? `, ${d.material}` : ""}. Check the scale ticket: if the pit is right, change the quantity below; if this ticket is right, keep its figure on the Pit tickets page instead.
+            </Notice>
+          </div>
+        ))}
         {readPad || readScale ? (
           <div className="mt-3">
             <Notice title="Filled from the AI reading">

@@ -6,6 +6,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatTile } from "@/components/ui/stat-tile";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { Input, Select } from "@/components/ui/form";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { EmptyState, Notice } from "@/components/ui/states";
 import { cashProjection, habitLabel, type CashWeek, type ExpectedInvoice } from "@/lib/billing/cash-projection";
@@ -45,9 +46,11 @@ export default async function CashComingInPage({ searchParams }: { searchParams:
       actions={<><ButtonLink href="/billing" variant="secondary" size="sm">Billing</ButtonLink><ButtonLink href="/billing/invoices" variant="secondary" size="sm">Invoices</ButtonLink></>}
     />
   );
-  const [cash, drafts, settings, history, names, { timezone }, company] = await Promise.all([
+  const [cash, drafts, settings, history, names, { timezone }, company, customers] = await Promise.all([
     loadCash(), reminderDrafts(), reminderSettings(), recentReminders(), getUserNames(), businessToday(),
     createClient().then((s) => s.from("company_settings").select("company_name").maybeSingle()),
+    // Any customer can be put on "Don't remind" before a reminder is drafted for them (walkthrough 2026-11-29).
+    canSend ? createClient().then((s) => s.from("customers").select("id, name").eq("active", true).order("name").limit(1000)) : Promise.resolve(null),
   ]);
   if (!cash || !drafts || !settings) {
     return <>{header}<Notice title="Not available yet">Cash coming in needs a database update that has not been installed yet.</Notice></>;
@@ -56,7 +59,8 @@ export default async function CashComingInPage({ searchParams }: { searchParams:
   const projection = cashProjection(cash.open, cash.habits, today);
   const habits = new Map(cash.habits.map((h) => [h.customer_id, h]));
   const ready = drafts.filter(draftReady);
-  const companyName = (company.data as { company_name?: string } | null)?.company_name || "Your company";
+  // The name the app shows for the company, as on invoices and printed tickets (src/server/data/company-name.ts).
+  const companyName = access.companyName?.trim() || (company.data as { company_name?: string } | null)?.company_name || "Your company";
   const notInvoicedCents = (cash.notInvoiced.handedOffCents ?? 0) + cash.notInvoiced.inReviewCents;
   const email = access.isDemo
     ? { mode: "demo" as const, description: "Demo company: reminders are simulated and labelled, never sent to anyone." }
@@ -216,8 +220,29 @@ export default async function CashComingInPage({ searchParams }: { searchParams:
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader title="Don't remind" description="Customers who never get a payment reminder. Their invoices still count in the figures above." />
+          {canSend && (() => {
+            const left = new Set(settings.dontRemind.map((c) => c.customer_id));
+            const choices = ((customers?.data ?? []) as Array<{ id: string; name: string }>).filter((c) => !left.has(c.id));
+            return choices.length ? (
+              <form action={setDontRemind} className="flex flex-wrap items-end gap-2 border-t border-line px-5 py-3 sm:px-6" aria-label="Leave a customer out of reminders">
+                <input type="hidden" name="dont_remind" value="1" />
+                <label className="min-w-48 flex-1 text-sm">
+                  <span className="mb-1 block font-semibold">Customer</span>
+                  <Select name="customer" required defaultValue="">
+                    <option value="" disabled>Choose a customer…</option>
+                    {choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </Select>
+                </label>
+                <label className="min-w-48 flex-1 text-sm">
+                  <span className="mb-1 block font-semibold">Why (optional)</span>
+                  <Input name="note" maxLength={200} placeholder="e.g. Pays by contract; we call instead" />
+                </label>
+                <SubmitButton size="sm" variant="secondary">Don&apos;t remind</SubmitButton>
+              </form>
+            ) : null;
+          })()}
           {settings.dontRemind.length === 0 ? (
-            <p className="border-t border-line px-5 py-4 text-sm text-muted sm:px-6">Every customer can get reminders. Use &ldquo;Don&apos;t remind&rdquo; on a reminder above to leave a customer out.</p>
+            <p className="border-t border-line px-5 py-4 text-sm text-muted sm:px-6">Every customer can get reminders.{canSend ? " Choose a customer above to leave them out." : ""}</p>
           ) : (
             <ul className="divide-y divide-line border-t border-line" aria-label="Customers not reminded">
               {settings.dontRemind.map((c) => (

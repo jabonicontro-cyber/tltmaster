@@ -78,7 +78,8 @@ export async function sendReminders(formData: FormData) {
     }
     if (companyName === null) {
       const { data } = await supabase.from("company_settings").select("company_name").maybeSingle();
-      companyName = (data as { company_name?: string } | null)?.company_name || "Our company";
+      // The name the app shows for the company, as on invoices and printed tickets (src/server/data/company-name.ts).
+      companyName = access.companyName?.trim() || (data as { company_name?: string } | null)?.company_name || "Our company";
     }
     const email = reminderEmail({
       invoiceNumber: inv.number, orderNumber: inv.order_number, customerPo: inv.customer_po, customerName: inv.bill_to?.name ?? inv.customer_name,
