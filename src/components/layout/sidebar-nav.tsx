@@ -4,7 +4,7 @@ import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
-import { NAV_ITEMS } from "./nav";
+import { NAV_ITEMS, regroupFinance } from "./nav";
 import { hrefShown } from "@/lib/modules";
 import { isAccountantOnly, type Permission } from "@/lib/permissions";
 
@@ -16,7 +16,7 @@ import { isAccountantOnly, type Permission } from "@/lib/permissions";
 export function SidebarNav({ permissions, onNavigate, collapsed = false, labels, modulesOff = [] }: { permissions: Permission[]; onNavigate?: () => void; collapsed?: boolean; /** Labels that follow what the company hauls, by path. */ labels?: Record<string, string>; /** Workflow modules the company switched off (MOD1). */ modulesOff?: string[] }) {
   const pathname = usePathname();
   const accountant = isAccountantOnly(permissions);
-  const items = NAV_ITEMS.filter((i) => hrefShown(i.href, modulesOff)).map((i) => (labels?.[i.href] ? { ...i, label: labels[i.href] } : i)).filter((i) => (!i.permission || permissions.includes(i.permission)) && (!i.anyOf || i.anyOf.some((p) => permissions.includes(p))) && (!accountant || i.accountant) && (!i.showFor || i.showFor(permissions)));
+  const items = regroupFinance(NAV_ITEMS.filter((i) => hrefShown(i.href, modulesOff)).map((i) => (labels?.[i.href] ? { ...i, label: labels[i.href] } : i)).filter((i) => (!i.permission || permissions.includes(i.permission)) && (!i.anyOf || i.anyOf.some((p) => permissions.includes(p))) && (!accountant || i.accountant) && (!i.showFor || i.showFor(permissions))), permissions);
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5 px-3">
       {items.map((item, i) => {

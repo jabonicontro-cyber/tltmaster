@@ -239,8 +239,8 @@ describe("closed days: standing jobs, Repeat this order, the portal and the Comm
       await asCustomer();
       await s.query("select public.portal_accept($1)", [inv.token]);
       const st = (await s.query<{ r: { days: Array<{ day: string; open: boolean; closed: string | null }> } }>("select public.portal_booking_state($1) r", [slug])).rows[0].r;
-      expect(st.days.find((d) => d.day === day)).toEqual({ day, open: false, closed: "Thanksgiving" });
-      expect(st.days.find((d) => d.day === addDays(today, 4))).toEqual({ day: addDays(today, 4), open: false, closed: null });
+      expect(st.days.find((d) => d.day === day)).toEqual({ day, open: false, closed: "Thanksgiving", offered: true });
+      expect(st.days.find((d) => d.day === addDays(today, 4))).toEqual({ day: addDays(today, 4), open: false, closed: null, offered: false });
       const refused = await pgError(s.query("select public.portal_booking_request($1, $2::jsonb)", [slug, JSON.stringify({ day, loads: 1, material: "Base rock" })]));
       expect(refused.message).toMatch(/^Closed: Thanksgiving \(.*\)\. Choose another open day\.$/);
     });

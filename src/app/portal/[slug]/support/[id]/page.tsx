@@ -6,6 +6,7 @@ import { SupportReplyForm } from "@/components/portal/portal-forms";
 import { cn } from "@/lib/cn";
 import { formatMoment, SUPPORT_STATUS_LABEL, type PortalThread } from "@/lib/portal";
 import { portalCall, requirePortalCustomer } from "@/server/portal";
+import { ContactCard } from "@/components/portal/contact-card";
 import { SUPPORT_KINDS, SUPPORT_REOPEN_DAYS } from "@/lib/support";
 
 export const metadata = { title: "Support Request" };
@@ -54,6 +55,7 @@ export default async function SupportThread({ params, searchParams }: { params: 
       ) : (
         <p className="text-sm text-muted">This request was closed more than {SUPPORT_REOPEN_DAYS} days ago. <Link href={`/portal/${slug}/support/new`} className="font-semibold underline">Start a new one</Link> if you need more help.</p>
       )}
+      <ContactCard company={c} title="Need an answer now?" description={`Replies come during ${c.name}'s working hours. For anything urgent, call.`} />
     </div>
   );
 }

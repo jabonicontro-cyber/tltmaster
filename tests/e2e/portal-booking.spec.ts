@@ -83,9 +83,14 @@ test("the owner turns booking on, dispatch opens a day, a customer requests load
     await cust.getByRole("button", { name: "Save My Password" }).click();
     await cust.waitForURL(new RegExp(`/portal/${TOP_LINE_SLUG}$`));
 
-    // Every portal section is reachable on a 390px phone without knowing to scroll the tabs (UX day-1).
+    // The portal tabs are one row on a phone (walkthrough 2026-11-29: wrapped, they took three rows); every section is
+    // reachable by scrolling the row, and the current tab is in view.
     const tabs = cust.getByRole("navigation", { name: "Portal" }).getByRole("link");
-    for (let n = 0; n < (await tabs.count()); n++) await expect(tabs.nth(n)).toBeInViewport();
+    const tops = new Set<number>();
+    for (let n = 0; n < (await tabs.count()); n++) tops.add(Math.round((await tabs.nth(n).boundingBox())!.y));
+    expect(tops.size).toBe(1);
+    await expect(tabs.and(cust.locator('[aria-current="page"]'))).toBeInViewport();
+    for (let n = 0; n < (await tabs.count()); n++) { await tabs.nth(n).scrollIntoViewIfNeeded(); await expect(tabs.nth(n)).toBeInViewport(); }
     await cust.getByRole("link", { name: "Book loads" }).click();
     await expect(cust.getByRole("heading", { name: "Book loads" })).toBeVisible();
     const form = cust.getByRole("form", { name: "Book loads" });
@@ -104,6 +109,9 @@ test("the owner turns booking on, dispatch opens a day, a customer requests load
     // The day is now full: it cannot be chosen again.
     await cust.reload();
     await expect(cust.locator(`#bk-day option[value="${day}"]`)).toBeDisabled();
+    // "Full" only for a day whose offered loads are taken; a day with no loads offered is "not available" (2026-11-29).
+    await expect(cust.locator(`#bk-day option[value="${day}"]`)).toContainText(/, full$/);
+    await expect(cust.locator("#bk-day option", { hasText: "not available" }).first()).toBeDisabled();
 
     // Dispatch sees it waiting and approves it.
     await page.reload();

@@ -109,7 +109,7 @@ export function vehicleAvailability(
   if (r.notes.length) {
     return { state: "available", label: "Available", detail: `${r.notes.join(" ")} It can run until the shop starts the job.`, ready: true, upcoming, ...notes };
   }
-  return { state: "available", label: "Available", detail: upcoming.length ? `Shop visit scheduled ${upcoming[0].date} (${upcoming[0].number}).` : "In service, no open restriction.", ready: true, upcoming };
+  return { state: "available", label: "Available", detail: upcoming.length ? `Shop visit scheduled ${formatDate(upcoming[0].date)} (${upcoming[0].number}).` : "In service, no open restriction.", ready: true, upcoming };
 }
 
 /** Show only the last 6 characters of a VIN in lists. */

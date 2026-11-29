@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { QuoteResponseForm } from "@/components/portal/portal-forms";
-import { formatDay, formatMoney, formatQuantity, QUOTE_STATUS_LABEL, type PortalQuote } from "@/lib/portal";
+import { formatDay, formatDayAt, formatMoney, formatQuantity, QUOTE_STATUS_LABEL, type PortalQuote } from "@/lib/portal";
 import { portalCall, requirePortalCustomer } from "@/server/portal";
 
 export const metadata = { title: "Quote" };
@@ -22,7 +22,8 @@ export default async function PortalQuotePage({ params }: { params: Promise<{ sl
         <div>
           <h1 className="text-2xl font-bold text-ink">Quote {q.number}</h1>
           <p className="mt-1 text-sm text-muted">
-            {[q.project, q.site, q.quote_date ? `Dated ${formatDay(q.quote_date)}` : "", q.valid_until ? `Valid until ${formatDay(q.valid_until)}` : ""].filter(Boolean).join(" · ")}
+            {/* Sent on the company's own day, as on the quote list; the quote's date only when it differs. */}
+            {[q.project, q.site, q.sent_at ? `Sent ${formatDayAt(q.sent_at, c.timezone)}` : "", q.quote_date && formatDay(q.quote_date) !== formatDayAt(q.sent_at, c.timezone) ? `Dated ${formatDay(q.quote_date)}` : "", q.valid_until ? `Valid until ${formatDay(q.valid_until)}` : ""].filter(Boolean).join(" · ")}
           </p>
         </div>
         <Badge tone={q.status === "accepted" ? "green" : q.status === "sent" ? "brand" : "gray"} className="text-sm">{QUOTE_STATUS_LABEL[q.status]}</Badge>
@@ -52,7 +53,7 @@ export default async function PortalQuotePage({ params }: { params: Promise<{ sl
 
       {q.response ? (
         <p className="rounded-xl bg-surface p-3 text-sm text-ink">
-          {q.response.response === "accept" ? "You accepted" : "You declined"} this quote on {formatDay(q.response.at)} ({q.response.name}).{" "}
+          {q.response.response === "accept" ? "You accepted" : "You declined"} this quote on {formatDayAt(q.response.at, c.timezone)} ({q.response.name}).{" "}
           {q.response.status === "pending" ? `${c.name} will confirm shortly.` : q.response.status === "confirmed" ? "Confirmed." : ""}
         </p>
       ) : null}

@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { DescriptionList } from "@/components/ui/description-list";
-import { formatDate, formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { DOCUMENT_KINDS, documentAttention, documentState, type Availability, type DocumentKind } from "@/lib/fleet/availability";
 import type { TruckFuelSummary } from "@/lib/fuel/truck-fuel";
 import type { VehicleDocumentRow, VehicleRecords } from "@/server/data/fleet";
@@ -187,7 +187,7 @@ const READING_SOURCES: Record<string, string> = {
 };
 
 const WO_STATUS: Record<string, string> = {
-  reported: "Reported", triaged: "Triaged", scheduled: "Scheduled", in_progress: "In progress", awaiting_parts: "Awaiting parts",
+  reported: "Reported", triaged: "Reviewed", scheduled: "Scheduled", in_progress: "In progress", awaiting_parts: "Awaiting parts",
   awaiting_inspection: "Awaiting inspection", completed: "Completed", closed: "Closed", canceled: "Canceled",
 };
 
@@ -324,31 +324,37 @@ function fuelValue(fuel: CostsCardFuel | null | undefined): string {
 }
 
 /** Recorded costs, recorded mileage and recorded downtime — no estimates. */
-export function CostsCard({ records, downtime90, canSeeCosts, fuel }: { records: VehicleRecords; downtime90: number; canSeeCosts: boolean; fuel?: CostsCardFuel | null }) {
+export function CostsCard({ records, downtime90, canSeeCosts, fuel, timezone }: { records: VehicleRecords; downtime90: number; canSeeCosts: boolean; fuel?: CostsCardFuel | null; /** The company's time zone: readings are dated by its business day, not UTC. */ timezone?: string }) {
   // Readings marked wrong (20261120015100) are left out of the recorded miles.
   const odo = records.readings.rows.filter((r) => r.odometer_miles !== null && !r.set_aside_at);
   const latest = odo[0];
   const earliest = odo[odo.length - 1];
   const miles = latest && earliest && latest !== earliest ? latest.odometer_miles! - earliest.odometer_miles! : null;
+  // The business day each reading was taken (walkthrough 2026-11-29: a UTC date ran a day ahead in the evening).
+  const day = (iso: string) => todayIn(timezone, new Date(iso));
+  const span = latest && earliest ? (day(earliest.read_at) === day(latest.read_at) ? `on ${formatDate(day(latest.read_at))}` : `between ${formatDate(day(earliest.read_at))} and ${formatDate(day(latest.read_at))}`) : "";
   const total = records.costs.rows.reduce((s, c) => s + Math.round(c.quantity * c.unit_cost_cents), 0);
   // Cost per mile only from costs on work orders opened within the recorded odometer span.
   const inSpan = new Set(records.workOrders.rows.filter((w) => earliest && latest && w.created_at >= earliest.read_at && w.created_at <= latest.read_at).map((w) => w.id));
   const spanCost = records.costs.rows.filter((c) => inSpan.has(c.work_order_id)).reduce((s, c) => s + Math.round(c.quantity * c.unit_cost_cents), 0);
   return (
     <Card>
-      <CardHeader title="Costs and utilization" description={fuel === undefined
+      {/* Without cost access the card says nothing about costs (walkthrough 2026-11-29): it is about use and downtime. */}
+      <CardHeader title={canSeeCosts ? "Costs and utilization" : "Utilization"} description={!canSeeCosts
+        ? (fuel === undefined ? "Only recorded values." : "Only recorded values. Fuel comes from the receipts in Fuel and IFTA.")
+        : fuel === undefined
         ? "Only recorded values. Fuel, insurance premiums and lease payments are not tracked in Taviron yet."
         : "Only recorded values. Fuel comes from the receipts in Fuel and IFTA. Insurance premiums and lease payments are not tracked in Taviron yet."} />
       <CardBody>
         <DescriptionList items={[
           { label: "Downtime, last 90 days", value: `${num(downtime90)} days out of service` },
-          { label: "Recorded miles", value: miles !== null ? `${num(miles)} mi between ${formatDate(earliest.read_at.slice(0, 10))} and ${formatDate(latest.read_at.slice(0, 10))}` : "Needs two odometer readings" },
+          { label: "Recorded miles", value: miles !== null ? `${num(miles)} mi ${span}` : "Needs two odometer readings" },
           // Trucks only (fuel receipts belong to a truck); trailers pass no fuel and keep the line out.
           ...(fuel !== undefined ? [{ label: "Fuel bought, last 12 months", value: <span data-testid="truck-fuel">{fuelValue(fuel)}{fuel?.installed && <> · <Link href="/fleet/fuel" className="underline">Fuel and IFTA</Link></>}</span> }] : []),
           ...(canSeeCosts ? [
             { label: "Maintenance costs recorded", value: records.costs.available ? money(total) : "Not available" },
             { label: "Maintenance cost per mile", value: miles && miles > 0 && records.costs.available ? `${money(Math.round((spanCost / miles) * 100) / 100)} / mi (actual: costs on work orders opened in that span ÷ recorded miles)` : "Not enough recorded data" },
-          ] : [{ label: "Costs", value: "Visible to people with maintenance cost access." }]),
+          ] : []),
         ]} />
       </CardBody>
     </Card>

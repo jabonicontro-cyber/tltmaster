@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds the fictional sample ticket photos the demo samples attach to demo tickets (UX13, migration 20261120020900):
-// a phone photo of a paper ticket on a desk, every one clearly stamped SAMPLE and "fictional". Two scale tickets for
+// a phone photo of a paper ticket on a desk, every one clearly stamped SAMPLE and "fictional". The material line reads
+// "As on the ticket", so a photo never names another material than the ticket it is attached to (walkthrough 2026-11-29). Two scale tickets for
 // aggregate demos and two bills of lading for freight demos. No real company, person, place or number appears.
 // Writes src/server/demo/ticket-photo-images.ts (base64 JPEG), so the server needs no image tools or fonts at run time.
 //
@@ -46,9 +47,9 @@ function ticketSvg({ title, lines, sign, tilt, tone }) {
 const PHOTOS = {
   aggregate: [
     ticketSvg({ title: "SCALE TICKET", tilt: -3, tone: ["#6b5d4f", "#4a4036"], sign: "Received by",
-      lines: [["Ticket no.", "SAMPLE-0001"], ["Material", "Crushed stone"], ["Gross", "71,240 lb"], ["Tare", "31,860 lb"], ["Net", "19.69 tons"], ["Truck", "Demo 12"]] }),
+      lines: [["Ticket no.", "SAMPLE-0001"], ["Material", "As on the ticket"], ["Gross", "71,240 lb"], ["Tare", "31,860 lb"], ["Net", "19.69 tons"], ["Truck", "Demo 12"]] }),
     ticketSvg({ title: "DELIVERY TICKET", tilt: 2.5, tone: ["#5a6470", "#3b424b"], sign: "Signed on site",
-      lines: [["Ticket no.", "SAMPLE-0002"], ["Material", "Washed sand"], ["Net", "18.40 tons"], ["Job", "Demo job site"], ["Time out", "9:42"], ["Truck", "Demo 7"]] }),
+      lines: [["Ticket no.", "SAMPLE-0002"], ["Material", "As on the ticket"], ["Net", "18.40 tons"], ["Job", "Demo job site"], ["Time out", "9:42"], ["Truck", "Demo 7"]] }),
   ],
   freight: [
     ticketSvg({ title: "BILL OF LADING", tilt: -2.5, tone: ["#4f5b66", "#343c44"], sign: "Received by",

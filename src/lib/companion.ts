@@ -83,6 +83,8 @@ export function mechanicTabs(permissions: readonly string[]): DriverTab[] {
     { href: "/maintenance/my-jobs", label: "My jobs", match: (p) => p.startsWith("/maintenance/my-jobs") || (p.startsWith("/maintenance/work-orders/") && FROM_MY_JOBS.test(p)) },
     { href: "/maintenance/work-orders", label: "All jobs", match: (p) => p.startsWith("/maintenance/work-orders") && !FROM_MY_JOBS.test(p) },
   ];
+  // Driver Reports (breakdowns and defects drivers send) on the phone too (mechanic walkthrough, 2026-11-29).
+  if (permissions.includes("field_reports.view")) tabs.push({ href: "/field-reports", label: "Reports", match: (p) => p.startsWith("/field-reports") });
   if (permissions.includes("comms.message")) tabs.push({ href: "/communications", label: "Messages", match: (p) => p.startsWith("/communications") });
   tabs.push({ href: "/time-off", label: "Time off", match: (p) => p.startsWith("/time-off") });
   tabs.push({ href: "/profile", label: "Profile", match: (p) => p.startsWith("/profile") });

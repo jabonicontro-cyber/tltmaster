@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { TRAILER_TYPE_LABELS, TRUCK_TYPE_LABELS } from "@/lib/fleet/labels";
 import { can } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
-import { documentRules, fleetContext, getTruck, truckOptions, unitsBackFromShop, vehicleRecords } from "@/server/data/fleet";
+import { documentRules, fleetContext, getTruck, truckLoadsSoon, truckOptions, unitsBackFromShop, vehicleRecords } from "@/server/data/fleet";
 import { BackFromShopPrompt } from "@/components/fleet/shop-decisions";
 import { downtimeDays, vehicleAvailability } from "@/lib/fleet/availability";
 import { AssignmentCard, AvailabilityCard, CostsCard, DocumentsCard, MaintenanceCard, OwnershipCard } from "@/components/fleet/vehicle-sections";
@@ -52,6 +52,8 @@ export default async function TruckPage({ params, searchParams }: { params: Prom
   const unit = new Map(trucks.map((x) => [x.id, x.unit_number]));
   const drivers = ((driverRows.data ?? []) as Array<{ id: string; name: string; primary_truck_id: string | null }>).map((d) => ({ id: d.id, name: d.name, truck: d.primary_truck_id ? unit.get(d.primary_truck_id) ?? null : null }));
   const safetyWo = (ctx.maintenance.openByTruck.get(t.id) ?? []).find((w) => w.safety_critical);
+  // Loads today and tomorrow, for the warning before taking it out of service (only for people who can do that).
+  const loadsSoon = can(access, "fleet.service") && t.service_status === "in_service" ? await truckLoadsSoon(t.id, today).catch(() => null) : null;
 
   return (
     <>
@@ -79,6 +81,8 @@ export default async function TruckPage({ params, searchParams }: { params: Prom
             today={today}
             permissions={{ edit: can(access, "fleet.edit"), service: can(access, "fleet.service") }}
             clearanceRequired={safetyWo ? `/maintenance/work-orders/${safetyWo.id}` : undefined}
+            loadsSoon={loadsSoon}
+            openWork={(ctx.maintenance.openByTruck.get(t.id) ?? []).map((w) => ({ id: w.id, number: w.number, title: w.title }))}
           />
         }
       />
@@ -90,7 +94,7 @@ export default async function TruckPage({ params, searchParams }: { params: Prom
           <AssignmentCard truckId={t.id} current={ctx.driverByTruck.get(t.id) ?? null} drivers={drivers} history={records.assignments} names={records.driverNames} canAssign={can(access, "fleet.assign") && t.active} restricted={restricted} timezone={timezone} who={who} />
           <MaintenanceCard vehicleId={t.id} records={records} canSee={seeMaintenance} canCreate={can(access, "maintenance.manage")} canMarkWrong={can(access, "maintenance.manage") || can(access, "fleet.edit")} timezone={timezone} />
           <DocumentsCard vehicle={{ kind: "truck", id: t.id }} docs={records.documents} today={today} canEdit={can(access, "fleet.edit")} timezone={timezone} rules={rules} />
-          <CostsCard records={records} downtime90={downtimeDays(events, t, new Date(), 90)} canSeeCosts={can(access, "maintenance.costs")} fuel={fuel} />
+          <CostsCard records={records} downtime90={downtimeDays(events, t, new Date(), 90)} canSeeCosts={can(access, "maintenance.costs")} fuel={fuel} timezone={timezone} />
         </div>
         {/* Reference facts beside the day-to-day cards, so both columns carry weight (redesign 2026-10-26). */}
         <div className="space-y-5">

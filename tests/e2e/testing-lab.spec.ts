@@ -42,7 +42,7 @@ test("the platform owner previews a demo customer's portal and records the check
   await expect(page.getByRole("heading", { name: "Delivery tickets" })).toBeVisible();
   if (!(await page.getByText("Not available yet").isVisible())) {
     await expect(page.getByText("No delivery tickets yet"), "the demo customer has delivered tickets").toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Download CSV" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Download spreadsheet (CSV)" })).toBeVisible();
   }
   await page.getByRole("button", { name: "End Preview" }).click();
   await page.waitForURL(/\/admin\/testing-lab/);

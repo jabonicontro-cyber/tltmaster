@@ -14,7 +14,8 @@ import { addDays, formatDate, isIsoDate } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
 import { requireAccess } from "@/server/auth";
-import { can, canManageCosts, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
+import { can, canManageCosts, canSeeCosts, canSeeSalesTotals, type Access } from "@/lib/permissions";
+import { narrowOperationsReport } from "@/lib/reports/narrow";
 import { ProfitSection, type ProfitReport } from "@/components/reports/profit-section";
 import { QuoteOutcomesSection } from "@/components/reports/quote-outcomes";
 import { loadQuoteOutcomes } from "@/server/data/quote-outcomes";
@@ -133,9 +134,10 @@ function RankList({ title, rows, empty }: { title: string; rows: Array<{ name: s
   );
 }
 
-async function run(supabase: Awaited<ReturnType<typeof createClient>>, from: string, to: string) {
+async function run(supabase: Awaited<ReturnType<typeof createClient>>, from: string, to: string, access: Access) {
   const { data, error } = await supabase.rpc("report_operations", { p_from: from, p_to: to });
-  return { r: (data as Report | null) ?? null, error };
+  // Narrowed to the person's permissions (a role preview's included): money only with billing access.
+  return { r: data ? narrowOperationsReport(data as Report, access) : null, error };
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ days?: string; from?: string; to?: string }> }) {
@@ -157,9 +159,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   // Every independent read starts at once (owner walkthrough 2026-11-29: 3.4 to 3.9 s of server time when the sections
   // below waited for each other one by one). The same functions and arguments as before, so every figure is unchanged.
   const reportsP = Promise.all([
-    run(supabase, from, to),
-    run(supabase, addDays(from, -length), addDays(from, -1)),
-    ...(length <= 366 ? slices.map((x) => run(supabase, x.from, x.to)) : []),
+    run(supabase, from, to, access),
+    run(supabase, addDays(from, -length), addDays(from, -1), access),
+    ...(length <= 366 ? slices.map((x) => run(supabase, x.from, x.to, access)) : []),
   ]);
   const basesP = listBases();
   // By base: only when the company has more than one base.
@@ -196,7 +198,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title="Reports"
         description={`Measured from your own records, ${formatDate(from)} – ${formatDate(to)}. Nothing here is estimated; where data is missing, the report says so.`}
-        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}<ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
+        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}{(can(access, "orders.view") || can(access, "billing.view")) && <ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>}{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
       />
       <form className="mb-6 flex flex-wrap items-end gap-x-3 gap-y-4" aria-label="Period">
         <nav aria-label="Periods" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">

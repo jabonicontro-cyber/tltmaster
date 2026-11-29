@@ -566,6 +566,27 @@ export interface UnitBackFromShop {
  * Empty when the database update is not installed or the list cannot be read: the prompt is a convenience; the fleet
  * page's Return to service always works.
  */
+/** A load a truck is assigned to on a given day (the "take it out of service" warning). */
+export interface TruckLoadSoon { date: string; order_number: string; load_number: number }
+
+/**
+ * Loads this truck is assigned to today and tomorrow (business dates), for the warning before taking it out of service
+ * (mechanic walkthrough, 2026-11-29). Read with the person's own session: null when they may not read dispatch, so the
+ * warning says so instead of claiming there are none. Nothing is changed.
+ */
+export async function truckLoadsSoon(truckId: string, today: string): Promise<TruckLoadSoon[] | null> {
+  const supabase = await createClient();
+  const a = await supabase.from("dispatch_assignments").select("load_id").eq("truck_id", truckId).eq("status", "active").limit(500);
+  if (a.error) return null;
+  const ids = (a.data ?? []).map((x) => x.load_id as string);
+  if (!ids.length) return [];
+  const l = await supabase.from("order_loads").select("load_date, load_number, status, orders(order_number)").in("id", ids)
+    .gte("load_date", today).lte("load_date", addDays(today, 1)).neq("status", "canceled").order("load_date").order("load_number");
+  if (l.error) return null;
+  return ((l.data ?? []) as unknown as Array<{ load_date: string; load_number: number; orders: { order_number: string } | null }>)
+    .map((x) => ({ date: x.load_date, load_number: x.load_number, order_number: x.orders?.order_number ?? "Order" }));
+}
+
 export async function unitsBackFromShop(): Promise<UnitBackFromShop[]> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("units_back_from_shop");

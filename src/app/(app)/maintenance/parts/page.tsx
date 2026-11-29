@@ -114,7 +114,7 @@ export default async function PartsPage({ searchParams }: { searchParams: Promis
                       <span className="font-medium">{KIND_LABEL[m.kind]}</span>
                       <span className="tabular">{m.quantity > 0 ? "+" : ""}{qty(m.quantity)} {p?.unit}</span>
                       <span>{p?.name ?? "Part"}</span>
-                      {m.work_order_id && <Link href={`/maintenance/work-orders/${m.work_order_id}`} className="text-brand-fg hover:underline">work order</Link>}
+                      {m.work_order_id && <Link href={`/maintenance/work-orders/${m.work_order_id}`} className="text-brand-fg hover:underline">{m.work_order_number ? `Work order ${m.work_order_number}` : "Work order"}</Link>}
                       {m.note && <span className="text-muted">· {m.note}</span>}
                       <span className="ml-auto text-xs text-muted">{formatDateTime(m.created_at, timezone)} · {m.created_by ? names[m.created_by] ?? "Former user" : "System"}</span>
                     </li>

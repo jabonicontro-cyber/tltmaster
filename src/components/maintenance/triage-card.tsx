@@ -53,14 +53,14 @@ export function TriageCard({ workOrderId, triage, canManage, open, decidedByName
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={triage.source === "ai" ? "blue" : "gray"}>{triage.source === "ai" ? "AI suggestion" : "Suggested by rules"}</Badge>
+        <Badge tone={triage.source === "ai" ? "blue" : "gray"}>{triage.source === "ai" ? "AI suggestion" : "Automatic suggestion (not AI)"}</Badge>
         <Badge tone={waiting ? "amber" : triage.status === "rejected" ? "gray" : "green"}>{STATUS[triage.status]}</Badge>
         {!waiting && decidedByName && <span className="text-xs text-muted">by {decidedByName}{triage.decisionNote ? ` · ${triage.decisionNote}` : ""}</span>}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section aria-label="What was reported">
-          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Reported (quoted)</h4>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">What was reported, in their words</h4>
           {s.facts.length ? <ul className="space-y-1">{s.facts.map((f) => <li key={f} className="border-l-2 border-line pl-2 text-ink">“{f}”</li>)}</ul> : <p className="text-muted">Only the title: “{s.problem}”.</p>}
           <dl className="mt-2 grid grid-cols-[7rem_1fr] gap-x-2 gap-y-1">
             <dt className="text-muted">Symptoms</dt><dd className="text-ink">{s.symptoms.length ? s.symptoms.join(", ") : "Not stated"}</dd>
