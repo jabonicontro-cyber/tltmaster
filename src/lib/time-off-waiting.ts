@@ -31,6 +31,20 @@ export function timeOffWaitingFor<T extends PendingTimeOff>(
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
 }
 
+/**
+ * What a waiting request is and how long, for its card (owner walkthrough 2026-11-29): "Vacation · 3 days",
+ * "Sick · 1 day", "Personal · part of a day, 2.5 h". Categories in plain words; unknown ones read "Time off".
+ */
+export function timeOffWhat(r: { category: string; start_date: string; end_date: string; full_day?: boolean | null; hours?: number | string | null }, labels: Record<string, string>): string {
+  const kind = labels[r.category] ?? "Time off";
+  if (r.full_day === false) {
+    const h = r.hours === null || r.hours === undefined || r.hours === "" ? null : Number(r.hours);
+    return `${kind} · part of a day${h !== null && Number.isFinite(h) ? `, ${Number(h.toFixed(2))} h` : ""}`;
+  }
+  const days = Math.round((Date.parse(r.end_date) - Date.parse(r.start_date)) / 86400_000) + 1;
+  return `${kind} · ${days === 1 ? "1 day" : `${days} days`}`;
+}
+
 /** "Time off waiting for you (2)" with the soonest request as the example; null when nothing waits. */
 export function timeOffWaitingRow(waiting: Array<{ name: string; when: string }>): {
   kind: string; label: string; count: number; urgent: number; owner: string; example?: string; href: string;

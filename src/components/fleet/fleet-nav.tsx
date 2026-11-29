@@ -7,7 +7,7 @@ const TABS = [
   { href: "/fleet/trailers", label: "Trailers" },
   { href: "/fleet/drivers", label: "Drivers" },
   { href: "/fleet/locations", label: "Locations and hours" },
-  { href: "/fleet/inspections", label: "Inspections" },
+  { href: "/fleet/inspections", label: "Driver inspections" },
   { href: "/fleet/fuel", label: "Fuel and IFTA" },
   { href: "/fleet/yard-fuel", label: "Yard fuel" },
   { href: "/fleet/compliance", label: "Compliance calendar" },

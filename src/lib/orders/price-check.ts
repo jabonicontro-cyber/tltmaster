@@ -33,8 +33,12 @@ export function priceCheckPending(o: PriceCheckOrder): boolean {
   return Boolean(o.price_check_requested_at) && !o.price_checked_at;
 }
 
-/** "Line 2, Rush hauling: $95.00 per load" for each line whose price was typed. */
-export function typedPriceLines(lines: PriceCheckLine[]): string[] {
+/**
+ * "Line 2, Rush hauling: $95.00 per load" for each line whose price was typed. With `copied` (the order keeps an earlier
+ * order's rates: Repeat this order or a standing job), each per-unit line shows the kept rate next to today's price-list
+ * rate, or says the price list has none (owner walkthrough 2026-11-29).
+ */
+export function typedPriceLines(lines: PriceCheckLine[], copied = false): string[] {
   return lines
     .filter((l) => l.price_entered_by)
     .sort((a, b) => a.line_no - b.line_no)
@@ -43,6 +47,10 @@ export function typedPriceLines(lines: PriceCheckLine[]): string[] {
       const price = l.calc_method === "per_unit"
         ? `${formatCents(l.unit_rate_cents ?? 0)} per ${unit}`
         : `${formatBp(l.percent_bp ?? 0)} of the subtotal`;
+      if (copied && l.calc_method === "per_unit") {
+        const today = l.catalog_rate_cents != null ? `today's price list: ${formatCents(l.catalog_rate_cents)} per ${unit}` : "no rate for it on today's price list";
+        return `Line ${l.line_no}, ${l.description}: kept ${price}; ${today}`;
+      }
       // A copied rate (Repeat this order, RO1) says what today's price list has.
       const list = l.price_source === "override" && l.calc_method === "per_unit" && l.catalog_rate_cents != null ? ` (price list now ${formatCents(l.catalog_rate_cents)} per ${unit})` : "";
       return `Line ${l.line_no}, ${l.description}: ${price}${list}`;

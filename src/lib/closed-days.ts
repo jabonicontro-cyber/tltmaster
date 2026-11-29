@@ -119,7 +119,50 @@ export function holdClosedDayLoads<L extends { order_id: string; load_date: stri
 /** The six main holidays, ticked by default in Settings (owner decision 2026-11-28); the others start unticked. */
 export const DEFAULT_TICKED_HOLIDAYS = ["new_years_day", "memorial_day", "independence_day", "labor_day", "thanksgiving", "christmas_day"] as const;
 
-/** The default ticks for a year's suggestions: the six main holidays still to come and not closed yet. */
+/**
+ * The default ticks for a year's suggestions: the six main holidays still to come and not closed yet. When one falls on
+ * a weekend, its observed weekday is ticked instead of the weekend date (owner walkthrough 2026-11-29); the key of an
+ * observed day is "<holiday>:observed".
+ */
 export function defaultTicked(list: readonly ClosedDaySuggestion[], today: string): Set<string> {
-  return new Set(list.filter((s) => (DEFAULT_TICKED_HOLIDAYS as readonly string[]).includes(s.key) && !s.closed && s.day >= today).map((s) => s.key));
+  const out = new Set<string>();
+  for (const s of list) {
+    if (!(DEFAULT_TICKED_HOLIDAYS as readonly string[]).includes(s.key)) continue;
+    if (s.observed) {
+      if (!s.observed_closed && s.observed >= today) out.add(`${s.key}:observed`);
+    } else if (!s.closed && s.day >= today) {
+      out.add(s.key);
+    }
+  }
+  return out;
+}
+
+/** A suggestion as Settings lists it: `also` names another holiday on its observed day, listed once (not twice). */
+export type HolidayRow = ClosedDaySuggestion & { also: string | null };
+
+/**
+ * The year's suggestions for Settings: the ones still to come (the day or its observed weekday today or later) and,
+ * apart, the ones already past (folded away). A day listed twice, such as Christmas Eve on the Friday that is also
+ * Christmas Day's observed day, is listed once: the observed day of the holiday, naming the other.
+ */
+export function holidayRows(list: readonly ClosedDaySuggestion[], today: string): { upcoming: HolidayRow[]; past: ClosedDaySuggestion[] } {
+  const observedOf = new Map<string, string>();
+  for (const s of list) if (s.observed && !observedOf.has(s.observed)) observedOf.set(s.observed, s.key);
+  const seen = new Set<string>();
+  const also = new Map<string, string>();
+  const rows: ClosedDaySuggestion[] = [];
+  for (const s of list) {
+    const owner = observedOf.get(s.day);
+    if (owner && owner !== s.key) { also.set(owner, s.name); continue; }
+    if (seen.has(`${s.key}|${s.day}`)) continue;
+    seen.add(`${s.key}|${s.day}`);
+    rows.push(s);
+  }
+  const upcoming: HolidayRow[] = [];
+  const past: ClosedDaySuggestion[] = [];
+  for (const s of rows) {
+    if (s.day >= today || (s.observed !== null && s.observed >= today)) upcoming.push({ ...s, also: also.get(s.key) ?? null });
+    else past.push(s);
+  }
+  return { upcoming, past };
 }

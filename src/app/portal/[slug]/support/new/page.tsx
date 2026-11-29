@@ -4,6 +4,7 @@ import { Card, CardBody } from "@/components/ui/card";
 import { SupportForm } from "@/components/portal/portal-forms";
 import { supportDefaults, ticketOptionLabel, ticketOptions, type PortalOrder, type PortalOrderSummary, type PortalTicketOption } from "@/lib/portal";
 import { portalCall, requirePortalCustomer } from "@/server/portal";
+import { ContactCard } from "@/components/portal/contact-card";
 import { createClient } from "@/server/supabase/server";
 
 export const metadata = { title: "New Support Request" };
@@ -50,6 +51,8 @@ export default async function NewSupportRequest({ params, searchParams }: { para
             defaultKind={start.kind} defaultSubject={start.subject} tickets={tickets} invoices={links.invoices} />
         </CardBody>
       </Card>
+      {/* Something urgent (a truck that has not arrived) is a phone call, not a written request (portal walkthrough 2026-11-29). */}
+      <ContactCard company={c} title="Need an answer now?" description={`Requests are answered during ${c.name}'s working hours. For anything urgent, call.`} />
     </div>
   );
 }

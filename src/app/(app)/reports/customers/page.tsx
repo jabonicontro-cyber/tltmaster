@@ -1,5 +1,5 @@
+import { plural } from "@/lib/plural";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { CalendarClock, TrendingDown, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { cashForecast, orderingLess, payingSlower, type OpenInvoice, type OrderP
 import { formatCents } from "@/lib/money";
 import { can, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
 import { orderTotals } from "@/server/data/sales-money";
-import { requireAccess } from "@/server/auth";
+import { requireAnyPagePermission } from "@/server/auth";
 import { listInvoices } from "@/server/data/invoices";
 import { businessToday } from "@/server/data/settings";
 import { allRows } from "@/server/data/all-rows";
@@ -28,10 +28,10 @@ export const metadata = { title: "Customer insights" };
  * nothing is sent or changed.
  */
 export default async function CustomerInsightsPage() {
-  const access = await requireAccess();
+  // Opened by its address without the permission: the normal "not permitted" page, not a silent bounce to Reports.
+  const access = await requireAnyPagePermission("orders.view", "billing.view");
   const orders = can(access, "orders.view");
   const billing = can(access, "billing.view");
-  if (!orders && !billing) redirect("/reports");
   const { today } = await businessToday();
   const supabase = await createClient();
   const [orderRows, invoices] = await Promise.all([
@@ -110,7 +110,7 @@ export default async function CustomerInsightsPage() {
                 <li key={c.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-sm sm:px-6">
                   <span className="w-5 text-right text-muted tabular">{i + 1}</span>
                   <Link href={`/customers?q=${encodeURIComponent(c.name)}`} className="min-w-0 flex-1 font-semibold hover:underline">{c.name}</Link>
-                  <span className="text-muted tabular">{c.loads} loads · {formatCents(c.revenue_cents)} revenue</span>
+                  <span className="text-muted tabular">{plural(c.loads, "load")} · {formatCents(c.revenue_cents)} revenue</span>
                   {profit.has_rates && (
                     <span className="w-40 text-right">
                       <span className={cn("font-semibold tabular", c.profit_cents < 0 ? "text-critical" : "text-ink")}>{formatCents(c.profit_cents)}</span>

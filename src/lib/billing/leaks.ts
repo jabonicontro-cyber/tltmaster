@@ -1,6 +1,6 @@
 /** Revenue leakage finder (B110): labels and totals for the findings computed by public.revenue_leaks. */
 
-export type LeakKind = "not_billed" | "stuck" | "billed_short" | "billed_over" | "zero_rate" | "below_price_list" | "voided_invoice";
+export type LeakKind = "not_billed" | "not_invoiced" | "stuck" | "billed_short" | "billed_over" | "zero_rate" | "below_price_list" | "voided_invoice";
 
 export interface Leak {
   key: string;
@@ -20,6 +20,8 @@ export interface Leak {
 
 export const LEAK_KINDS: Record<LeakKind, { label: string; hint: string; fix: string }> = {
   not_billed: { label: "Delivered, not billed", hint: "Ready to bill but never handed off.", fix: "Hand it off from Billing" },
+  // 20261120027000 (walkthrough 2026-11-29: handed-off orders waited for an invoice while this page said nothing was slipping).
+  not_invoiced: { label: "Handed off, not invoiced", hint: "Handed off for billing, but no invoice was issued for it.", fix: "Create the invoice" },
   stuck: { label: "Billing held up", hint: "Delivered work waiting on tickets, review or exceptions.", fix: "Clear what blocks billing" },
   billed_short: { label: "Billed less than delivered", hint: "Handed off for fewer units than the accepted tickets show.", fix: "Revert the handoff and correct the order" },
   billed_over: { label: "Billed more than delivered", hint: "Handed off for more units than delivered; the customer may dispute it.", fix: "Revert the handoff and correct the order" },
@@ -28,10 +30,11 @@ export const LEAK_KINDS: Record<LeakKind, { label: string; hint: string; fix: st
   voided_invoice: { label: "Voided, not replaced", hint: "An invoice was voided and no new one was made.", fix: "Create a new invoice" },
 };
 
-export const LEAK_ORDER: LeakKind[] = ["not_billed", "billed_short", "stuck", "voided_invoice", "zero_rate", "below_price_list", "billed_over"];
+export const LEAK_ORDER: LeakKind[] = ["not_billed", "not_invoiced", "billed_short", "stuck", "voided_invoice", "zero_rate", "below_price_list", "billed_over"];
 
 /** Where the fix happens: the order (billing view), or the invoice for a voided invoice. */
 export function leakHref(l: Pick<Leak, "kind" | "orderId" | "refId">): string {
+  if (l.kind === "not_invoiced") return `/billing/orders/${l.orderId}`;
   return l.kind === "voided_invoice" ? `/billing/invoices/${l.refId}` : `/orders/${l.orderId}`;
 }
 

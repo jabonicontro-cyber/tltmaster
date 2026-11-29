@@ -46,7 +46,7 @@ describe("who gets which app (from permissions, never role names)", () => {
   it("mechanics get My jobs with their phone tabs", () => {
     expect(appKind(MECHANIC)).toBe("mechanic");
     expect(appModeHome(MECHANIC)).toBe("/maintenance/my-jobs");
-    expect(labels(MECHANIC)).toEqual(["My jobs", "All jobs", "Messages", "Time off", "Profile"]);
+    expect(labels(MECHANIC)).toEqual(["My jobs", "All jobs", "Reports", "Messages", "Time off", "Profile"]);
   });
 
   it("owners, office staff, dispatchers and an accountant get Today", () => {

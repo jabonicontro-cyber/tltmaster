@@ -32,7 +32,7 @@ test("a mechanic takes a job on a phone, starts it, waits for a part, times it a
   // Take it: the mechanic becomes the lead, the same as being assigned on the work order.
   const open = page.getByRole("listitem").filter({ hasText: title });
   await open.getByRole("button", { name: "Take this job" }).click();
-  await expectToast(page, "Lead mechanic set.");
+  await expectToast(page, "You lead this job now. It is on My jobs.");
   const mine = page.getByRole("listitem").filter({ hasText: title }).filter({ hasText: "You lead this job" });
   await expect(mine).toBeVisible();
   await expect(mine.getByRole("button", { name: "My part is done" })).toHaveCount(0); // not before the job starts

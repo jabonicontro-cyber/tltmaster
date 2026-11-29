@@ -55,8 +55,11 @@ const SAFETY = /\bbrak|steer|air (leak|loss)|low air|tire (blow|separation)|blow
 const URGENT = /won'?t start|can'?t (drive|move)|stuck|stranded|tow|on the (shoulder|side of the road)|immediately|right away|now\b/i;
 const WORSENING = /(getting|got|growing) (worse|louder|bigger)|worse(ning)?\b|more often|increasing|keeps (getting|happening)/i;
 const NOT_WORSENING = /(same as|no worse|not (getting )?worse|stable|hasn'?t changed)/i;
-const ONSET = /\b(this morning|yesterday|today|last (night|week|trip|load)|since [^.,;]+|for (the )?(last |past )?\d+ \w+|started [^.,;]+|began [^.,;]+|after [^.,;]+)/i;
-const SYMPTOM = /\b(leak\w*|nois\w*|squeal\w*|grind\w*|vibrat\w*|pull\w* (left|right)|smoke|smell\w*|warning light|overheat\w*|won'?t start|stall\w*|hiss\w*|knock\w*|clunk\w*|shak\w*|soft pedal|loss of power)\b/gi;
+// Within one line and a few words (walkthrough 2026-11-29: "after [...]" ran on through the title into the description).
+const ONSET = /\b(this morning|yesterday|today|last (night|week|trip|load)|since [^.,;\n]{1,40}|for (the )?(last |past )?\d+ \w+|started [^.,;\n]{1,40}|began [^.,;\n]{1,40}|after [^.,;\n]{1,40})/i;
+// A warning that came on counts as a symptom too ("air pressure warning came on"), so the card never says "Not stated"
+// next to the driver's own words (walkthrough 2026-11-29).
+const SYMPTOM = /\b(leak\w*|nois\w*|squeal\w*|grind\w*|vibrat\w*|pull\w* (left|right)|smoke|smell\w*|(air )?pressure warning|low air( pressure)?|air loss|warning (light|buzzer|came on)|\w+ light (came|is|stays?) on|overheat\w*|won'?t start|stall\w*|hiss\w*|knock\w*|clunk\w*|shak\w*|soft pedal|loss of power)\b/gi;
 
 /** Sentences of the report, trimmed, without empties. */
 /** The matched text widened to whole words ("brak" in "brakes" shows as "brakes"). */
@@ -99,7 +102,8 @@ export function triageRules(input: TriageInput): TriageSuggestion {
     }
   }
 
-  const onset = text.match(ONSET)?.[0] ?? null;
+  // When it started: the description first (the driver's own words), then the title; trimmed to the matched phrase.
+  const onset = (input.description.match(ONSET)?.[0] ?? input.title.match(ONSET)?.[0] ?? null)?.trim() ?? null;
   const worsening = NOT_WORSENING.test(text) ? "no" : WORSENING.test(text) ? "yes" : "unknown";
   const symptoms = [...new Set([...text.matchAll(SYMPTOM)].map((m) => m[0].toLowerCase()))].slice(0, 6);
 

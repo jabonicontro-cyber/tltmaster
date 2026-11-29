@@ -184,7 +184,7 @@ export function FinishJob({ workOrderId, finisher, safetyCritical, unit = "truck
       <p className="text-sm text-muted">
         {safetyCritical
           ? `Safety-critical: the job then waits for an authorized inspection, and the ${unit} stays out of service until someone authorized records a passed inspection.`
-          : "The job is then marked completed: the repair is done. The office closes it after checking the time, parts and costs."}
+          : "The job is then marked completed: the repair is done. The office checks it and closes it."}
       </p>
       {warning && (
         <div role="alert" data-testid="finish-warning" className={cn("space-y-1 rounded-xl px-3 py-2.5 text-sm ring-1", safetyCritical ? "bg-red-50 text-red-950 ring-red-200" : "bg-amber-50 text-amber-950 ring-amber-200")}>

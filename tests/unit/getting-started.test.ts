@@ -43,6 +43,13 @@ describe("getting started items", () => {
     expect(withLoad).toMatchObject({ href: "/driver#today-loads", hint: undefined, done: null });
     expect(gettingStartedItems("driver", {}, all).find((i) => i.key === "load")!.hint).toMatch(/as soon as dispatch assigns/);
   });
+
+  // Driver walkthrough 2026-11-29: the step stayed unticked after the driver had worked today's load.
+  it("driver: an arrival or a ticket today ticks \"Open today's load\"", () => {
+    const load = (f: Parameters<typeof gettingStartedItems>[1]) => gettingStartedItems("driver", f, all).find((i) => i.key === "load")!;
+    expect(load({ todayLoadAnchor: "today-loads", myLoadWorkedToday: true }).done).toBe(true);
+    expect(load({ todayLoadAnchor: "today-loads", myLoadWorkedToday: false }).done).toBeNull();
+  });
 });
 
 describe("when the card shows", () => {

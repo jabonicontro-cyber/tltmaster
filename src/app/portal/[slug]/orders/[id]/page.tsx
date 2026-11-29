@@ -42,7 +42,8 @@ export default async function PortalOrderPage({ params }: { params: Promise<{ sl
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Info label="Schedule" value={scheduleText(o) ?? (o.requested_date ? `Requested for ${formatDay(o.requested_date)}` : "Not scheduled yet")} />
-        <Info label={nextPassed ? "Planned, not recorded as delivered yet" : "Next delivery"} value={o.next_load ? `${formatDay(o.next_load.date)}${o.next_load.start ? `, ${formatTime(o.next_load.start)}` : ""}` : "None planned"} />
+        {/* Trucks working today by the hour are deliveries too: never "None planned" above them (walkthrough 2026-11-29). */}
+        <Info label={nextPassed ? "Planned, not recorded as delivered yet" : "Next delivery"} value={o.next_load ? `${formatDay(o.next_load.date)}${o.next_load.start ? `, ${formatTime(o.next_load.start)}` : ""}` : trucks.some((t) => !t.released_at) ? "Trucks working today (see Trucks Today)" : "None planned"} />
         <Info label="Delivered" value={o.tickets_confirmed ? `${o.tickets_confirmed} confirmed${confirmedQty ? ` (${confirmedQty})` : ""}` : o.tickets_reported ? `${o.tickets_reported} being checked` : "Nothing yet"} />
       </div>
       <p className="text-xs text-muted">{say("Times are planned delivery windows, not live arrival estimates. A delivery shows as confirmed once its ticket has been checked.")}</p>
@@ -53,7 +54,7 @@ export default async function PortalOrderPage({ params }: { params: Promise<{ sl
           <ul className="divide-y divide-line text-sm">
             {o.lines.map((l, i) => (
               <li key={i} className="py-2">
-                <div className="flex justify-between gap-3"><span className="text-ink">{l.description}</span><span className="tabular text-muted">{formatQuantity(l.quantity, l.unit) || "–"}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-ink">{l.description}</span><span className="tabular text-muted">{formatQuantity(l.quantity, l.unit) || "No set quantity"}</span></div>
                 {l.tracked && l.quantity !== null && o.status !== "canceled" ? <LineProgress line={l} /> : null}
               </li>
             ))}
@@ -89,8 +90,8 @@ export default async function PortalOrderPage({ params }: { params: Promise<{ sl
               {loads.map((l) => (
                 <li key={l.number} className="flex flex-wrap justify-between gap-2 py-2">
                   <span className="text-ink">Load {l.number} · {formatDay(l.date)}{l.start ? `, ${formatWindow(l.start, l.end)}` : ""}</span>
-                  {/* A load without a set quantity shows a dash, not an empty space (UX day-1). */}
-                  <span className="tabular text-muted">{formatQuantity(l.quantity, l.unit) || <span title="No quantity set for this load">–</span>}</span>
+                  {/* A load without a set quantity says so in words, not a bare dash (portal walkthrough 2026-11-29). */}
+                  <span className="tabular text-muted">{formatQuantity(l.quantity, l.unit) || "No set quantity"}</span>
                 </li>
               ))}
             </ul>

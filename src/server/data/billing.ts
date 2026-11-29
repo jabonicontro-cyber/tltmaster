@@ -129,7 +129,7 @@ export const BILLING_VIEWS = {
   orders: "All orders",
   missing: "Missing tickets",
   review: "Tickets to review",
-  exceptions: "Exceptions",
+  exceptions: "Differences to check",
   ready: "Ready to bill",
   handed_off: "Handed off",
 } as const;

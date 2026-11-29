@@ -30,9 +30,11 @@ export default async function ProfilePage() {
   // Delete my account is offered only once its database update is installed (owner 2026-11-28: no dead end).
   const canOfferDeletion = deletion.state !== "unavailable";
   const name = profile?.displayName || access.fullName || access.email;
+  // An owner or administrator manages these themselves (owner walkthrough 2026-11-29): show where, not "ask your administrator".
+  const admin = can(access, "users.manage");
   return (
     <div className="max-w-3xl">
-      <PageHeader title="My profile" description="How you appear in Taviron. Your role and company access are managed by your company administrator." />
+      <PageHeader title="My profile" description={admin ? "How you appear in Taviron. You manage roles and company access in People." : "How you appear in Taviron. Your role and company access are managed by your company administrator."} />
       {!profile ? (
         <Notice tone="warning" title="Profile editing is not available yet">
           This server&apos;s database has not been updated for profile photos and display names. Your account works as before.
@@ -63,7 +65,12 @@ export default async function ProfilePage() {
       <div className="mt-5 empty:hidden"><PushOffer userId={access.userId} allowed={pushAllowed(access)} platforms={pushPlatforms()} audience={can(access, "driver.portal") ? "driver" : can(access, "maintenance.view") && !can(access, "dispatch.view") ? "mechanic" : "general"} always /></div>
       <SecuritySection />
       <Card className="mt-5">
-        <CardHeader title="Managed by your company" description="Ask your company administrator to change these." />
+        <CardHeader
+          title="Managed by your company"
+          description={admin
+            ? <>You are an administrator: change the name on record, sign-ins and roles in <Link href="/employees?view=access" className="font-semibold text-brand-fg underline">People → Sign-ins &amp; roles</Link>{can(access, "settings.manage") ? <>, and the company in <Link href="/settings?tab=company" className="font-semibold text-brand-fg underline">Settings → Company and branding</Link></> : null}.</>
+            : "Ask your company administrator to change these."}
+        />
         <dl className="grid grid-cols-1 gap-x-6 gap-y-3 px-5 pb-5 text-sm sm:grid-cols-2 sm:px-6">
           <div><dt className="text-muted">Full name on record</dt><dd className="font-medium">{access.fullName || "–"}</dd></div>
           <div><dt className="text-muted">Sign-in</dt><dd className="font-medium break-all">{access.email}</dd></div>

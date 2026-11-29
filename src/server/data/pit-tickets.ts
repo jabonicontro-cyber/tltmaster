@@ -37,8 +37,13 @@ export interface PitTicketBrief {
   truck_unit: string | null;
   driver_name: string | null;
   entered_by_driver: boolean;
-  reason?: "same_number" | "same_truck_day";
+  /** Why it is suggested (suggestions only). "same_number" is the label before the 20261120027000 update. */
+  reason?: PitReason;
+  /** The pit the ticket's order loads at (same_number_other_pit). */
+  pickup_name?: string | null;
 }
+
+export type PitReason = "same_number" | "same_number_many" | "same_number_other_pit" | "same_number_other_day" | "same_truck_day";
 
 export interface PitRow {
   id: string;
@@ -50,6 +55,8 @@ export interface PitRow {
   ticket_date: string;
   ticket_time: string | null;
   truck: string;
+  /** false: no truck of the company has this unit number; null: no truck in the file (or before the update). */
+  our_truck?: boolean | null;
   quantity: number | string;
   unit_text: string;
   unit_code: string | null;
@@ -141,6 +148,10 @@ export interface PitEntryLoad {
   truck_matches: boolean;
   pickup_matches: boolean;
   has_ticket: boolean;
+  /** The load's live tickets (20261120027000; absent before it). */
+  tickets?: Array<{ id: string; ticket_number: string; quantity: number | string; unit_code: string | null; external_reference: string }>;
+  /** What the order carries: material names, else the line descriptions (20261120027000; absent before it). */
+  materials?: string[];
 }
 
 export async function pitForEntry(id: string): Promise<{ pit: PitRow; state: PitState; loads: PitEntryLoad[] } | null> {

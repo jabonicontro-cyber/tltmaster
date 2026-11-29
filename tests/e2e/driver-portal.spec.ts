@@ -52,6 +52,8 @@ test("a driver sees only their own day, sends a ticket (saved without signal, se
   await expect(page.getByRole("region", { name: "Waiting to send" })).toHaveCount(0, { timeout: 30_000 });
   const recent = page.getByRole("list", { name: "My recent tickets" });
   await expect(recent.getByText("Sent: waiting for office review").first()).toBeVisible();
+  // Units in words, never a code ("21.47 cu_yd" in the driver walkthrough 2026-11-29).
+  await expect(recent).toContainText("21.47 tons");
   const count = await office(async (q) => (await q("select count(*)::int as n from public.delivery_tickets where external_reference = $1", [f.ref])).rows[0].n as number);
   expect(count).toBe(1); // one ticket despite the double tap and the late send
   await expect(page.getByRole("region", { name: "Tickets still needed" })).toHaveCount(0);
@@ -100,6 +102,30 @@ test("a driver sees only their own day, sends a ticket (saved without signal, se
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "driver");
   await expect(page.getByRole("list", { name: "My reports" })).toContainText("Resolved");
+});
+
+// Driver walkthrough 2026-11-29: after leaving the pickup and then the site, "Next" still said where to pick up.
+test("My Day's Next line follows the taps: deliver after the pickup, then enter the ticket after the site", async ({ page }) => {
+  test.setTimeout(120_000);
+  const f = await fixture();
+  await signIn(page, "driver");
+  await expect(page.getByRole("heading", { name: "My Day" })).toBeVisible({ timeout: 30_000 });
+  const next = page.getByTestId("next-load");
+  await expect(next).toHaveText(/^Next: 11:00 PM · /);
+  const card = page.getByRole("region", { name: "Today" }).getByRole("listitem", { name: `Load 2, ${f.orderNumber}` });
+  const pickup = card.getByRole("form", { name: "Pickup times" });
+  const site = card.getByRole("form", { name: "Job site times" });
+  await pickup.getByRole("button", { name: "Record arrival at the pickup" }).click();
+  await expect(pickup).toContainText("Arrived");
+  await pickup.getByRole("button", { name: "Record departure from the pickup" }).click();
+  await expect(next).toHaveText(/^Next: 11:00 PM · Deliver to 100 Test Site Rd \(test\)/, { timeout: 30_000 });
+  await site.getByRole("button", { name: "Record arrival at the job site" }).click();
+  await expect(site).toContainText("Arrived");
+  await site.getByRole("button", { name: "Record departure from the job site" }).click();
+  await expect(next).toHaveText(`Next: 11:00 PM · Enter the ticket · Truck ${f.myTruck}`, { timeout: 30_000 });
+  // The line leads to that load's ticket.
+  await next.getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`/driver/assignments/${f.late}/ticket$`));
 });
 
 test("an account not linked to a driver record gets a clear message", async ({ page }) => {

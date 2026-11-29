@@ -33,6 +33,7 @@ import { HOS_CONFIRMATION } from "@/lib/hos";
 import { HoursLink } from "./hours-link";
 import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 import { closedDayLabels, type ClosedDay } from "@/lib/closed-days";
+import { formatUnitQuantity } from "@/lib/units";
 
 const DISPATCHABLE = ["scheduled", "dispatched", "in_progress", "partially_completed"];
 /** Drag payload type for drivers and trucks dragged onto a load (B85). */
@@ -659,7 +660,7 @@ function OrderCard({
                   {/* One line per load (UX8): number, time and planned quantity together keep long days scannable. */}
                   <p className="leading-snug"><span className="font-bold">{truckDay ? `Truck ${l.load_number}` : `Load ${l.load_number}`}</span>{" "}
                     <span className="text-sm tabular">{timeRange(l)}</span>
-                    {l.planned_quantity !== null && <span className="text-sm text-muted"> · {trimNumber(l.planned_quantity)} {(l.unit_code ?? "").replace(/_/g, " ")}</span>}
+                    {l.planned_quantity !== null && <span className="text-sm text-muted"> · {formatUnitQuantity(l.planned_quantity, l.unit_code)}</span>}
                     {truckDay && <span className="text-sm text-muted"> · for the day</span>}
                   </p>
                   {canceled && <Badge tone="gray">Canceled: {l.cancel_reason}</Badge>}
@@ -1229,7 +1230,7 @@ function LoadTickets({ tickets, canEnter, loadId, enterLabel }: { tickets: Dispa
       {tickets.map((t) => (
         <Link key={t.id} href={`/tickets/${t.id}`} className="inline-flex items-center gap-1.5 pointer-coarse:min-h-11 hover:underline">
           <span className="font-semibold tabular">{t.ticket_number}</span>
-          <span className="tabular">{trimNumber(t.quantity)} {t.unit_code}</span>
+          <span className="tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</span>
           <TicketStatusBadge status={t.status} />
         </Link>
       ))}

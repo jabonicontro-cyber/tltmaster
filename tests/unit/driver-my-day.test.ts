@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  dayLine, implausibleQuantity, nextLoad, nextLoadLine, pickInspectionTruck, preTripBanner, preTripProgress, reportEquipmentLabel,
-  restrictedTrucks, stopButtonLabel, ticketRef, todaysTrucks,
+  dayLine, implausibleQuantity, nextLoad, nextLoadLine, nextStep, pickInspectionTruck, preTripBanner, preTripProgress, reportEquipmentLabel,
+  restrictedTrucks, stopButtonLabel, ticketRef, todaysTrucks, type LoadProgress,
 } from "@/lib/driver/my-day";
 import { hoursBetween, hoursShort, scheduleSummary, scheduledHours, usesText } from "@/lib/time-off";
 
@@ -36,11 +36,19 @@ describe("the next load", () => {
     expect(nextLoad(all, TODAY, { nowTime: "14:00:00" })?.id).toBe("c");
     // Still on the noon load (arrived, not left the site): it stays next.
     expect(nextLoad(all, TODAY, { nowTime: "14:00:00", started: (a) => a.id === "b" })?.id).toBe("b");
-    // Delivered (left the site) before its window ends: done.
-    expect(nextLoad(all, TODAY, { nowTime: "18:30:00", delivered: (a) => a.id === "c" })).toBeNull();
-    // At 8 PM everything is done: one plain line, with tomorrow's first load.
-    expect(dayLine(all, TODAY, { nowTime: "20:00:00" }, place)).toMatchObject({ text: "All loads done for today · Tomorrow: 7:00 AM · Pick up at North Pit · Truck 103", allDone: true, load: null });
-    expect(dayLine([morning], TODAY, { nowTime: "20:00:00" }, place)?.text).toBe("All loads done for today");
+    // Delivered (left the site) without a ticket: it stays next, for its ticket (driver walkthrough 2026-11-29).
+    expect(nextLoad(all, TODAY, { nowTime: "20:30:00", delivered: (a) => a.id === "c" })?.id).toBe("c");
+    // With its ticket it is done.
+    const eveningDone = { ...evening, tickets: [{}] };
+    expect(nextLoad([morning, noon, eveningDone], TODAY, { nowTime: "18:30:00" })).toBeNull();
+    // At 8 PM nothing is left to do, but three loads never started and have no ticket: never "All loads done".
+    expect(dayLine(all, TODAY, { nowTime: "20:00:00" }, place)).toMatchObject({ text: "No more loads planned today · 3 loads without a ticket · Tomorrow: 7:00 AM · Pick up at North Pit · Truck 103", allDone: false, withoutTicket: 3, load: null, step: null });
+    expect(dayLine([morning], TODAY, { nowTime: "20:00:00" }, place)?.text).toBe("No more loads planned today · 1 load without a ticket");
+    expect(dayLine([morning], TODAY, { nowTime: "20:00:00" }, place, "BOL")?.text).toBe("No more loads planned today · 1 load without a BOL");
+    // Every load has its ticket: all done, with tomorrow's first load.
+    const ticketed = [morning, noon, evening].map((l) => ({ ...l, tickets: [{}] }));
+    expect(dayLine([...ticketed, tomorrow], TODAY, { nowTime: "20:00:00" }, place)).toMatchObject({ text: "All loads done for today · Tomorrow: 7:00 AM · Pick up at North Pit · Truck 103", allDone: true, withoutTicket: 0, load: null });
+    expect(dayLine([{ ...morning, tickets: [{}] }], TODAY, { nowTime: "20:00:00" }, place)?.text).toBe("All loads done for today");
     expect(dayLine(all, TODAY, { nowTime: "07:00:00" }, place)?.text).toBe("Next: 7:30 AM · Pick up at North Pit · Truck 103");
     // No loads today: no line (the figures say so).
     expect(dayLine([tomorrow], TODAY, { nowTime: "07:00:00" }, place)).toBeNull();
@@ -48,9 +56,32 @@ describe("the next load", () => {
     expect(nextLoad([timed("n", TODAY, "22:00:00", "02:00:00", "101")], TODAY, { nowTime: "23:00:00" })?.id).toBe("n");
   });
 
+  // Driver walkthrough 2026-11-29: after leaving the pickup and then the site, "Next" still said "Pick up at …".
+  it("follows the driver's progress: pick up, then deliver to the site, then enter the ticket", () => {
+    type L = ReturnType<typeof load> & { load: { end_time?: string }; id: string };
+    const one: L = { ...load(TODAY, "10:25:00", "101"), load: { date: TODAY, start_time: "10:25:00", end_time: "11:50:00" }, id: "x" };
+    const later: L = { ...load(TODAY, "13:00:00", "103"), load: { date: TODAY, start_time: "13:00:00", end_time: "14:00:00" }, id: "y" };
+    const place = (a: L) => ({ pickup: "North Pit", site: a.id === "x" ? "4th St water main" : "Cedar Ridge" });
+    const at = (p: LoadProgress<L>) => dayLine([one, later], TODAY, { nowTime: "10:40:00", ...p }, place);
+    expect(nextStep(one)).toBe("pickup");
+    expect(at({})).toMatchObject({ text: "Next: 10:25 AM · Pick up at North Pit · Truck 101", step: "pickup" });
+    expect(at({ started: (a) => a.id === "x" })?.text).toBe("Next: 10:25 AM · Pick up at North Pit · Truck 101");
+    const leftPit = { started: (a: L) => a.id === "x", leftPickup: (a: L) => a.id === "x" };
+    expect(at(leftPit)).toMatchObject({ text: "Next: 10:25 AM · Deliver to 4th St water main · Truck 101", step: "deliver" });
+    const leftSite = { ...leftPit, delivered: (a: L) => a.id === "x" };
+    expect(at(leftSite)).toMatchObject({ text: "Next: 10:25 AM · Enter the ticket · Truck 101", step: "ticket", load: one });
+    // Long after its window: the delivered load still waits for its ticket before the next load.
+    expect(dayLine([one, later], TODAY, { nowTime: "12:30:00", ...leftSite }, place)?.load?.id).toBe("x");
+    expect(dayLine([one, later], TODAY, { nowTime: "10:40:00", ...leftSite }, place, "BOL")?.text).toBe("Next: 10:25 AM · Enter the BOL · Truck 101");
+    // Its ticket is in: the next load, from its pickup.
+    expect(dayLine([{ ...one, tickets: [{}] }, later], TODAY, { nowTime: "10:40:00", ...leftSite }, place)?.text).toBe("Next: 1:00 PM · Pick up at North Pit · Truck 103");
+  });
+
   it("reads as one plain line, with the pickup when known", () => {
     expect(nextLoadLine(load(TODAY, "07:30:00", "103"), { pickup: "River Gravel Pit", site: "4th St" })).toBe("Next: 7:30 AM · Pick up at River Gravel Pit · Truck 103");
     expect(nextLoadLine(load(TODAY, "13:00:00", null), { site: "4th St" })).toBe("Next: 1:00 PM · Deliver to 4th St");
+    expect(nextLoadLine(load(TODAY, "07:30:00", "103"), { pickup: "River Gravel Pit", site: "4th St" }, "Next", "deliver")).toBe("Next: 7:30 AM · Deliver to 4th St · Truck 103");
+    expect(nextLoadLine(load(TODAY, "07:30:00", "103"), { pickup: "River Gravel Pit", site: "4th St" }, "Next", "ticket")).toBe("Next: 7:30 AM · Enter the ticket · Truck 103");
   });
 
   it("lists today's trucks in load order, once each", () => {

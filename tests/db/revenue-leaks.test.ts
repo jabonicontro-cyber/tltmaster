@@ -67,6 +67,24 @@ describe("revenue leakage finder", () => {
       await s.query("select public.invoice_issue($1, null)", [inv]);
       await s.query("select public.invoice_void($1, 'Wrong customer')", [inv]);
       expect((await leaks(s)).some((l) => l.kind === "voided_invoice" && l.order_id === over.id)).toBe(true);
+      // A voided invoice is its own finding, never also "handed off, not invoiced" (20261120027000).
+      expect((await leaks(s, 1)).some((l) => l.kind === "not_invoiced" && l.order_id === over.id)).toBe(false);
+
+      // 4. Handed off with Taviron issuing the invoices, never invoiced: a finding once older than the limit; the
+      //    invoice ends it; billing managers can mark it checked (walkthrough 2026-11-29: the page said nothing slipped).
+      const waiting = await delivered(s, office, 40);
+      await s.as(office);
+      await s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[waiting.id], randomUUID()]);
+      await s.as(owner);
+      const notInvoiced = (await leaks(s, 1)).find((l) => l.order_id === waiting.id && l.kind === "not_invoiced");
+      expect(notInvoiced).toMatchObject({ estimated: false });
+      expect(Number(notInvoiced!.amount_cents)).toBeGreaterThan(0);
+      await s.query("select public.revenue_leak_check($1, 'not_invoiced', 'Billed on the monthly statement')", [notInvoiced!.finding_key]);
+      expect((await leaks(s, 1)).some((l) => l.finding_key === notInvoiced!.finding_key)).toBe(false);
+      await s.query("select public.revenue_leak_reopen($1)", [notInvoiced!.finding_key]);
+      const wh = (await s.query<{ id: string }>("select id from public.billing_handoff_orders where order_id = $1 and reverted_at is null", [waiting.id])).rows[0].id;
+      await s.query("select public.invoice_issue($1, null)", [(await s.query<{ r: string }>("select public.invoice_create($1) r", [wh])).rows[0].r]);
+      expect((await leaks(s, 1)).some((l) => l.order_id === waiting.id && l.kind === "not_invoiced")).toBe(false);
 
       // Only billing readers see findings; only billing managers mark them.
       await s.as(dispatcher);

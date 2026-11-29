@@ -21,9 +21,13 @@ interface Props {
   permissions: { edit: boolean; service: boolean };
   /** Set when maintenance restricts the vehicle: returning it to service happens only through clearance. */
   clearanceRequired?: string;
+  /** Trucks: loads it is assigned to today and tomorrow; null when this person cannot read dispatch. */
+  loadsSoon?: Array<{ date: string; order_number: string; load_number: number }> | null;
+  /** Open work orders on the unit, for the warning before returning it to service. */
+  openWork?: Array<{ id: string; number: string; title: string }>;
 }
 
-export function EquipmentActions({ kind, id, unitNumber, active, status, today, permissions, clearanceRequired }: Props) {
+export function EquipmentActions({ kind, id, unitNumber, active, status, today, permissions, clearanceRequired, loadsSoon, openWork = [] }: Props) {
   const router = useRouter();
   const [serviceOpen, setServiceOpen] = useState(false);
   const [activeOpen, setActiveOpen] = useState(false);
@@ -85,6 +89,34 @@ export function EquipmentActions({ kind, id, unitNumber, active, status, today, 
           router.refresh();
         }}
       >
+        {/* What the change affects, before it is made (mechanic walkthrough 2026-11-29). */}
+        {goingOut && loadsSoon !== undefined && (
+          <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900" data-testid="oos-loads-warning">
+            {loadsSoon === null ? (
+              <p>Dispatch sees the change right away. Check with dispatch whether this truck has loads today or tomorrow.</p>
+            ) : loadsSoon.length === 0 ? (
+              <p>No loads today or tomorrow. Dispatch sees the change right away.</p>
+            ) : (
+              <>
+                <p className="font-semibold">{loadsSoon.length === 1 ? "It has 1 load" : `It has ${loadsSoon.length} loads`} today or tomorrow:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {loadsSoon.slice(0, 8).map((l) => <li key={`${l.order_number}-${l.load_number}-${l.date}`}>{l.date === today ? "Today" : "Tomorrow"}: {l.order_number} load {l.load_number}</li>)}
+                </ul>
+                {loadsSoon.length > 8 && <p className="mt-1">and {loadsSoon.length - 8} more.</p>}
+                <p className="mt-1">Dispatch sees the change right away and must move these loads to another truck.</p>
+              </>
+            )}
+          </div>
+        )}
+        {!goingOut && openWork.length > 0 && (
+          <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900" data-testid="return-open-work-warning">
+            <p className="font-semibold">{openWork.length === 1 ? "1 work order is still open" : `${openWork.length} work orders are still open`} on this {label.toLowerCase()}:</p>
+            <ul className="mt-1 list-disc pl-5">
+              {openWork.slice(0, 6).map((w) => <li key={w.id}>{w.number}: {w.title}</li>)}
+            </ul>
+            <p className="mt-1">Make sure that work does not keep it off the road before returning it.</p>
+          </div>
+        )}
         {goingOut ? (
           <div className="space-y-3">
             <Field label="Reason" htmlFor="oos-reason" required error={errors.reason} hint="e.g. Brake repair, failed inspection, flat tire">

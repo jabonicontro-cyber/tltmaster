@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { excelSerialText, looksLikeXlsx, readXlsx, rowsToCsv, sheetRows, XLSX_MAX_ROWS, XlsxError } from "@/lib/files/xlsx";
 import { readSheet } from "@/lib/platform/imports";
 import {
-  canSeePitCosts, differenceText, guessPitMapping, layoutOf, mappingFromLayout, parsePitPrice, parsePitQuantity, parsePitTime, pitKey,
+  canSeePitCosts, differenceText, guessPitMapping, materialDiffers, pitFiguresDiffer, pitQuantity, pitReasonText, layoutOf, mappingFromLayout, parsePitPrice, parsePitQuantity, parsePitTime, pitKey,
   pitMappingProblems, pitTruckKey, preparePitRows, PIT_SUGGEST_TOLERANCE,
 } from "@/lib/tickets/pit";
 
@@ -123,6 +123,10 @@ describe("pit ticket columns and rows", () => {
     expect(layout).toEqual({ Tkt: "ticket_number", Veh: "truck", Wt: "quantity", U: "unit", Day: "date" });
     // Next month's file has the columns in another order (and one renamed in capitals).
     expect(mappingFromLayout(["day", "VEH", "Tkt", "Wt", "U", "Extra"], layout, true)).toEqual(["date", "truck", "ticket_number", "quantity", "unit", ""]);
+    // Columns the remembered layout does not place are still matched by their names (owner walkthrough 2026-11-29:
+    // "Unit" and "Material" stayed empty); a field the layout already placed is never given twice.
+    expect(mappingFromLayout(["Tkt", "Veh", "Net Tons", "Unit", "Day", "Material", "Wt"], layout, true))
+      .toEqual(["ticket_number", "truck", "", "unit", "date", "material", "quantity"]);
     expect(pitMappingProblems(["ticket_number", "truck", "quantity", "", "date"])).toEqual(['Choose the column for "Unit".']);
     expect(pitMappingProblems(["ticket_number", "truck", "quantity", "unit", "date", "date"])).toEqual(['Two columns are set to "Date". Choose one.']);
   });
@@ -177,6 +181,13 @@ describe("pit ticket columns and rows", () => {
   it("words a difference with the pit's figure first", () => {
     expect(differenceText({ quantity: "22.400", unit_code: "ton" }, { quantity: 21.4, unit_code: "ton", entered_by_driver: true })).toBe("Pit says 22.4 t, driver entered 21.4 t");
     expect(differenceText({ quantity: 1, unit_code: "load" }, { quantity: 22, unit_code: "ton" })).toBe("Pit says 1 load, ticket says 22 t (different units: nothing is converted)");
+    // Plurals (walkthrough 2026-11-29: "2 load").
+    expect(pitQuantity(2, "load")).toBe("2 loads");
+    expect(pitQuantity("1.000", "load")).toBe("1 load");
+    expect(pitQuantity(3, "cu_yd")).toBe("3 yd");
+    expect(pitQuantity(4, null, "pallets")).toBe("4 pallets");
+    expect(pitFiguresDiffer({ quantity: "2.000", unit_code: "load" }, { quantity: 2, unit_code: "load" })).toBe(false);
+    expect(pitFiguresDiffer({ quantity: 2, unit_code: "load" }, { quantity: 1, unit_code: "load" })).toBe(true);
     expect(differenceText({ quantity: 5, unit_code: null, unit_text: "pallets" }, { quantity: 5, unit_code: "each" })).toMatch(/^Pit says 5 pallets, ticket says 5 each \(the pit's unit is not one of yours/);
   });
 
@@ -184,5 +195,24 @@ describe("pit ticket columns and rows", () => {
     expect(canSeePitCosts({ permissions: ["costs.view"] })).toBe(true);
     expect(canSeePitCosts({ permissions: ["billing.view"] })).toBe(false);
     expect(canSeePitCosts({ permissions: ["tickets.review", "billing.manage", "costs.manage"] })).toBe(false);
+  });
+});
+
+describe("why a ticket is suggested, and the material hint (walkthrough 2026-11-29)", () => {
+  it("never claims more than was found", () => {
+    expect(pitReasonText("same_number_other_pit", "Asphalt Plant 2")).toBe("Same number, but this order loads at Asphalt Plant 2");
+    expect(pitReasonText("same_number_other_pit", null)).toBe("Same number, but this order loads at another pit");
+    expect(pitReasonText("same_number_other_day")).toBe("Same number, but delivered on another day");
+    expect(pitReasonText("same_number_many")).toMatch(/^Same number, but more than one of your tickets for this load has it/);
+    expect(pitReasonText("same_truck_day")).toBe("Same truck, same day, similar quantity. Suggestion only");
+    for (const r of ["same_number_other_pit", "same_number_other_day", "same_truck_day", "same_number"]) expect(pitReasonText(r)).not.toMatch(/more than one/);
+  });
+
+  it("warns when the pit's material is not what the order carries, and stays quiet when either is unknown", () => {
+    expect(materialDiffers("#57 Stone", ["Linehaul, Fowler → Remington"])).toBe(true);
+    expect(materialDiffers("#57 stone", ["57 Stone, washed"])).toBe(false);
+    expect(materialDiffers("Pea Gravel", ["Fill sand", "Pea gravel"])).toBe(false);
+    expect(materialDiffers("", ["Fill sand"])).toBe(false);
+    expect(materialDiffers("Fill sand", [])).toBe(false);
   });
 });

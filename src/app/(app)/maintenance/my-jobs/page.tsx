@@ -18,6 +18,8 @@ import { pushAllowed } from "@/lib/push";
 import { pushPlatforms } from "@/server/push";
 import { BackFromShopPrompt } from "@/components/fleet/shop-decisions";
 import { unitsBackFromShop } from "@/server/data/fleet";
+import { reportsWithoutWorkOrder } from "@/server/data/field-reports";
+import { DriverReportCard } from "@/components/maintenance/driver-report-card";
 
 export const metadata = { title: "My jobs" };
 
@@ -28,11 +30,14 @@ export const metadata = { title: "My jobs" };
 export default async function MyJobsPage() {
   const access = await requirePagePermission("maintenance.view");
   const manage = can(access, "maintenance.manage");
-  const [jobs, shiftOffers, backFromShop] = await Promise.all([
+  const [jobs, shiftOffers, backFromShop, reports, { timezone }] = await Promise.all([
     listMyJobs(access.userId),
     myShiftOffers("shop").catch(() => null),
     // A unit parked by hand whose shop work is all done (20261120015300): the same prompt as Maintenance and Dispatch.
     can(access, "fleet.view") ? unitsBackFromShop() : Promise.resolve([]),
+    // Breakdowns and defects drivers reported that have no work order yet (walkthrough 2026-11-29).
+    manage && can(access, "field_reports.view") ? reportsWithoutWorkOrder().catch(() => []) : Promise.resolve([]),
+    businessToday(),
   ]);
   // Parts used on each of my jobs (UX20); the cost only for people who see maintenance costs.
   const [parts, onOrder, { today }] = await Promise.all([
@@ -73,10 +78,19 @@ export default async function MyJobsPage() {
           ) : (
             <EmptyState title="No jobs for you right now" description="When you are added to a work order, or take one below, it shows here." />
           )}
+          {reports.length > 0 && (
+            <section aria-label="Reports from drivers">
+              <h2 className="mt-6 mb-1 text-sm font-semibold text-ink">Reports from drivers</h2>
+              <p className="mb-2 text-xs text-muted">Breakdowns and problems drivers reported that have no work order yet. Breakdowns first, then the newest.</p>
+              <ul className="space-y-3">
+                {reports.map((r) => <DriverReportCard key={r.id} report={r} timezone={timezone} />)}
+              </ul>
+            </section>
+          )}
           {manage && jobs.unled.length > 0 && (
             <>
               <h2 className="mt-6 mb-1 text-sm font-semibold text-ink">Needs a mechanic</h2>
-              <p className="mb-2 text-xs text-muted">Nobody leads these yet, new driver reports included. Safety-critical first, then the most urgent, then the oldest.</p>
+              <p className="mb-2 text-xs text-muted">Work orders nobody leads yet, those made from driver reports included. Safety-critical first, then the most urgent, then the oldest.</p>
               <ul className="space-y-3" aria-label="Needs a mechanic">
                 {jobs.unled.map((j) => <OpenJobCard key={j.id} job={j} me={access.userId} />)}
               </ul>

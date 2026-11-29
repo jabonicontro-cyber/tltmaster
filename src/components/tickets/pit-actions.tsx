@@ -30,11 +30,28 @@ function useRun() {
 
 const Err = ({ error }: { error: string | null }) => (error ? <p role="alert" className="w-full text-sm text-critical">{error}</p> : null);
 
-export function ConfirmMatch({ pitId, ticketId, ticketNumber }: { pitId: string; ticketId: string; ticketNumber: string }) {
+/**
+ * Confirm a pair. When the figures differ, the first press shows the difference where the person is looking and asks
+ * again (walkthrough 2026-11-29: a pair with other quantities was confirmed without a word).
+ */
+export function ConfirmMatch({ pitId, ticketId, ticketNumber, differs, label = "Confirm match" }: { pitId: string; ticketId: string; ticketNumber: string; differs?: string; label?: string }) {
   const { busy, error, run } = useRun();
+  const [asking, setAsking] = useState(false);
+  if (asking && differs) {
+    return (
+      <div className="w-full space-y-2 rounded-control border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="alert">
+        <p><span className="font-semibold">The quantities differ.</span> {differs}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => run(confirmPitMatch(pitId, ticketId), () => setAsking(false))} loading={busy} disabled={busy} aria-label={`Confirm anyway: this is ticket ${ticketNumber}`}>Confirm anyway</Button>
+          <Button size="sm" variant="ghost" onClick={() => setAsking(false)} disabled={busy}>Cancel</Button>
+        </div>
+        <Err error={error} />
+      </div>
+    );
+  }
   return (
     <>
-      <Button size="sm" onClick={() => run(confirmPitMatch(pitId, ticketId))} loading={busy} disabled={busy} aria-label={`Confirm: this is ticket ${ticketNumber}`}>Confirm match</Button>
+      <Button size="sm" onClick={() => (differs ? setAsking(true) : run(confirmPitMatch(pitId, ticketId)))} loading={busy} disabled={busy} aria-label={`${label === "Confirm match" ? "Confirm" : label}: this is ticket ${ticketNumber}`}>{label}</Button>
       <Err error={error} />
     </>
   );

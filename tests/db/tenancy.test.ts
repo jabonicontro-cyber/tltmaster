@@ -550,6 +550,8 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "private.cost_line_check", "private.order_rate_date", "private.fuel_price_at", "private.truck_mpg_at", "private.profit_load_rows",
   "public.material_prices", "public.cost_warnings", "public.orders_below_markup", "public.set_material_cost", "public.remove_material_cost",
   "public.set_markup", "public.set_fuel_price", "public.set_truck_mpg", "public.fuel_cost_status", "public.profit_loads", "public.demo_cost_samples",
+  // Owner walkthrough fixes (20261120027200): demo_material_samples is the demo owner only (demo_owner_company).
+  "public.demo_material_samples",
   // Repeat an order and standing jobs (RO1, 20261120025100): require_company(); orders.create or orders.edit and Orders
   // switched on; the source order is read in the caller's company under the dispatch-base rule; every draft goes through
   // save_order_draft (its permission, credit hold, tax and price rules). prepare_standing_jobs acts on the caller's own

@@ -53,7 +53,7 @@ export interface TodayFigures {
    */
   profit: Shown<{ from: string; profitCents: number; marginBp: number | null; complete: number; loads: number }>;
   /** Time off waiting for this person's decision (time_off.approve). */
-  timeOff: Array<{ id: string; name: string; when: string }> | null;
+  timeOff: Array<{ id: string; name: string; when: string; what: string }> | null;
   /** What this person may do from Today (the server actions and the database check again). */
   can: { acknowledgeUrgent: boolean; markReportSeen: boolean };
 }

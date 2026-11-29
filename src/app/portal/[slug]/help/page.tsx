@@ -32,7 +32,7 @@ export default async function PortalHelp({ params, searchParams }: { params: Pro
   // W1: the general answers follow what this portal shows (its switches); signed out, only what the public card says.
   const company = gate.kind === "customer" ? gate.context : gate.company;
   const known = gate.kind === "customer" ? gate.context.features : company ? { orders: company.features.orders, quotes: company.features.quotes, documents: company.features.documents, support: company.features.support } : {};
-  const general = portalGeneralHelp(known, portalWords(company?.industry).say).filter(match);
+  const general = portalGeneralHelp(known, portalWords(company?.industry).say, { phone: company?.contact_phone, hours: company?.hours }).filter(match);
   const categories = [...new Set(own.map((a) => a.category))];
 
   return (
@@ -60,15 +60,18 @@ export default async function PortalHelp({ params, searchParams }: { params: Pro
         </section>
       ))}
 
-      <section aria-labelledby="general-help" className="space-y-3">
-        <h2 id="general-help" className="text-sm font-semibold text-muted">Using This Portal</h2>
-        {general.map((a) => (
-          <details key={a.id} className="rounded-panel border border-line/70 bg-card shadow-card p-4">
-            <summary className="cursor-pointer font-semibold text-ink">{a.title}</summary>
-            <p className="mt-3 text-sm whitespace-pre-line text-ink">{a.body}</p>
-          </details>
-        ))}
-      </section>
+      {/* The heading only above articles: a search with no general match shows no empty section (walkthrough 2026-11-29). */}
+      {general.length > 0 && (
+        <section aria-labelledby="general-help" className="space-y-3">
+          <h2 id="general-help" className="text-sm font-semibold text-muted">Using This Portal</h2>
+          {general.map((a) => (
+            <details key={a.id} className="rounded-panel border border-line/70 bg-card shadow-card p-4">
+              <summary className="cursor-pointer font-semibold text-ink">{a.title}</summary>
+              <p className="mt-3 text-sm whitespace-pre-line text-ink">{a.body}</p>
+            </details>
+          ))}
+        </section>
+      )}
 
       {own.length + general.length === 0 ? <p className="text-sm text-muted">Nothing matches “{q}”.</p> : null}
 

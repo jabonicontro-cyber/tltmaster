@@ -1,6 +1,6 @@
 // Closed days (CD1, owner decisions 2026-11-28): the app's mirror of the database rules (migration 20261120026200).
 import { describe, expect, it } from "vitest";
-import { affectedLine, closedDayHold, defaultTicked, closedDayLabels, closedDayMessage, closureOn, holdClosedDayLoads, isClosedDayError, openSuggestions, shortDay, type ClosedDay } from "@/lib/closed-days";
+import { affectedLine, closedDayHold, defaultTicked, holidayRows, closedDayLabels, closedDayMessage, closureOn, holdClosedDayLoads, isClosedDayError, openSuggestions, shortDay, type ClosedDay } from "@/lib/closed-days";
 import { closedDayWorkText, exceptionAction, exceptionTitle, KIND_LABELS, type ExceptionItem } from "@/lib/command-center/rules";
 import { KIND_MODULE, kindShown } from "@/lib/command-center/modules";
 import { standingJobDays } from "@/lib/orders/standing-jobs";
@@ -114,6 +114,23 @@ describe("closed days: Command Center and Settings words", () => {
     const list = keys.map((key, i) => ({ key, name: key, day: days[i], observed: null, closed: key === "labor_day" ? "Labor Day" : null, observed_closed: null }));
     expect([...defaultTicked(list, "2027-01-02")].sort()).toEqual(["christmas_day", "independence_day", "memorial_day", "thanksgiving"]);
     expect([...defaultTicked(list, "2026-12-01")]).toContain("new_years_day");
+  });
+
+  it("ticks the observed weekday, not the weekend date, lists past holidays apart and a shared day once (owner walkthrough 2026-11-29)", () => {
+    const list = [
+      { key: "new_years_day", name: "New Year's Day", day: "2027-01-01", observed: null, closed: null, observed_closed: null },
+      { key: "independence_day", name: "Independence Day", day: "2027-07-04", observed: "2027-07-05", closed: null, observed_closed: null },
+      { key: "christmas_eve", name: "Christmas Eve", day: "2027-12-24", observed: null, closed: null, observed_closed: null },
+      { key: "christmas_day", name: "Christmas Day", day: "2027-12-25", observed: "2027-12-24", closed: null, observed_closed: null },
+    ];
+    expect([...defaultTicked(list, "2027-03-01")].sort()).toEqual(["christmas_day:observed", "independence_day:observed"]);
+    const rows = holidayRows(list, "2027-03-01");
+    expect(rows.past.map((r) => r.key)).toEqual(["new_years_day"]);
+    expect(rows.upcoming.map((r) => [r.key, r.also])).toEqual([["independence_day", null], ["christmas_day", "Christmas Eve"]]);
+    // Fri Dec 24 is listed once.
+    expect(rows.upcoming.flatMap((r) => [r.day, r.observed]).filter((d) => d === "2027-12-24")).toHaveLength(1);
+    // A holiday whose observed day is still ahead stays upcoming.
+    expect(holidayRows(list, "2027-07-05").upcoming.map((r) => r.key)).toContain("independence_day");
   });
 
   it("has the permission with plain words", () => {

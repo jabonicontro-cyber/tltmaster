@@ -41,6 +41,7 @@ import { canConfirmPrices } from "@/lib/permissions";
 import { OrderDocuments } from "@/components/orders/order-documents";
 import { getOrderDocuments, getOrderStops } from "@/server/data/orders";
 import { getUserNames } from "@/server/data/quotes";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Order billing" };
 
@@ -237,7 +238,7 @@ export default async function OrderBillingPage({ params, searchParams }: { param
                             {lt.map((t) => (
                               <li key={t.id} className="flex flex-wrap items-center gap-1.5 text-sm">
                                 <Link href={`/tickets/${t.id}`} className="font-semibold tabular hover:underline">{t.ticket_number}</Link>
-                                <span className="tabular">{qty(t.quantity)} {t.unit_code}</span>
+                                <span className="tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</span>
                                 <TicketStatusBadge status={t.status} />
                               </li>
                             ))}
@@ -302,7 +303,7 @@ export default async function OrderBillingPage({ params, searchParams }: { param
                       <span className="text-muted">{l.line_no}.</span> {l.description}
                       {l.pending_count > 0 && <div className="text-xs text-muted">{l.pending_count} ticket(s) not accepted yet</div>}
                     </Td>
-                    <Td align="right" className="tabular">{qty(l.ordered_quantity)} {l.unit_code}</Td>
+                    <Td align="right" className="tabular">{formatUnitQuantity(l.ordered_quantity, l.unit_code)}</Td>
                     <Td align="right" className="tabular">{l.delivered_quantity !== null ? `${qty(l.delivered_quantity)} ${l.unit_code}` : l.live_count ? `in ${(l.ticket_units ?? []).join(", ")}` : "–"}</Td>
                     <Td className="hidden sm:table-cell text-sm">
                       {QUANTITY_CHECK_LABELS[l.quantity_check]}

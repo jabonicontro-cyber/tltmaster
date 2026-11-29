@@ -34,6 +34,7 @@ import { facesForUsers } from "@/server/data/faces";
 import { getUserNames } from "@/server/data/quotes";
 import { fieldReportPhotos } from "@/server/data/field-reports";
 import { businessToday } from "@/server/data/settings";
+import { LiveTotalTime, RunningTimerBadge } from "@/components/maintenance/running-time";
 
 export const metadata = { title: "Work order" };
 
@@ -42,7 +43,7 @@ const EVENT_LABELS: Record<string, string> = {
   scheduled: "Scheduled", rescheduled: "Rescheduled", unscheduled: "Schedule removed", canceled: "Canceled",
   inspection_started: "Inspection started", inspection_failed: "Inspection failed", cleared: "Cleared for service",
   restricted: "Unit restricted", returned_to_service: "Unit returned to service",
-  crew: "Crew", time: "Labor time", task: "Checklist", triage: "What to check",
+  crew: "Crew", time: "Labor time", task: "Checklist", triage: "What's wrong",
 };
 
 type Tab = "tasks" | "labor" | "order" | "parts" | "costs" | "triage" | "activity";
@@ -88,6 +89,8 @@ export default async function WorkOrderPage({ params, searchParams }: { params: 
     : canCosts && costs ? costs.filter((c) => c.kind === "part").length : null;
   const estimate = "estimated_hours" in wo ? (wo as { estimated_hours: number | null }).estimated_hours : null;
   const doneTasks = crew.tasks.filter((t) => t.status === "done").length;
+  // Timers running on this job right now (anyone's), oldest first: shown in the header and the totals, not only on Labor.
+  const runningStarts = crew.installed ? crew.time.filter((t) => !t.voided && !t.endedAt).map((t) => t.startedAt).sort() : [];
   // The latest annual inspection recorded from this work order (its history note), if any.
   const inspectionNote = [...events].reverse().find((e) => e.note.startsWith("Annual inspection recorded"))?.note ?? null;
   // Parts used and returned to stock (20261120012600): how many of each use can still go back.
@@ -97,11 +100,12 @@ export default async function WorkOrderPage({ params, searchParams }: { params: 
   const showTriage = triage.installed && Boolean(triage.triage || ["reported", "triaged"].includes(wo.status));
   // The sections as tabs; the default is the one the job needs now.
   const tabs: Array<{ key: Tab; label: string; count?: number }> = [
-    ...(showTriage ? [{ key: "triage" as const, label: "What to check" }] : []),
+    ...(showTriage ? [{ key: "triage" as const, label: "What's wrong" }] : []),
     { key: "tasks", label: "Checklist", count: crew.installed ? crew.tasks.length : undefined },
     { key: "labor", label: "Labor" },
     ...(onOrder.installed ? [{ key: "order" as const, label: "Parts on order", count: onOrder.rows.filter((r) => r.status === "waiting").length }] : []),
-    ...(stock.installed ? [{ key: "parts" as const, label: "Parts used", count: partsUsed.filter((m) => m.kind === "used").length }] : []),
+    // The same net count as the totals (returns taken off), so the tab never disagrees with "Parts used" (walkthrough 2026-11-29).
+    ...(stock.installed ? [{ key: "parts" as const, label: "Parts used", count: partsCount ?? 0 }] : []),
     ...(canCosts && costs ? [{ key: "costs" as const, label: "Parts and costs", count: costs.length }] : []),
     { key: "activity", label: "Activity", count: events.length },
   ];
@@ -122,7 +126,9 @@ export default async function WorkOrderPage({ params, searchParams }: { params: 
           <CopyReference value={wo.number} label="work order number" />
           <UrgencyBadge urgency={wo.urgency} />
           {wo.safety_critical && <SafetyBadge />}
-          {wo.clearance_status && <Badge tone={wo.clearance_status === "cleared" ? "green" : wo.clearance_status === "failed" ? "red" : "amber"}>{CLEARANCE_STATUSES[wo.clearance_status]}</Badge>}
+          {runningStarts.length > 0 && <RunningTimerBadge startedAt={runningStarts[0]} count={runningStarts.length} />}
+          {/* The clearance pill only when it adds something: "Awaiting inspection" is already the status pill. */}
+          {wo.clearance_status && !(wo.status === "awaiting_inspection" && wo.clearance_status === "awaiting") && <Badge tone={wo.clearance_status === "cleared" ? "green" : wo.clearance_status === "failed" ? "red" : "amber"}>{CLEARANCE_STATUSES[wo.clearance_status]}</Badge>}
         </>}
         actions={editable && <ButtonLink href={`/maintenance/work-orders/${wo.id}/edit`} variant="secondary" icon={<Pencil className="size-4" />}>Edit</ButtonLink>}
       />
@@ -221,11 +227,11 @@ export default async function WorkOrderPage({ params, searchParams }: { params: 
               {[
                 ["Checklist", crew.installed ? `${doneTasks}/${crew.tasks.length}` : "–"],
                 ["Parts used", partsCount !== null ? String(partsCount) : "–"],
-                ["Time", crew.installed ? `${Math.floor(crew.totalMinutes / 60)}:${String(crew.totalMinutes % 60).padStart(2, "0")}` : fmtNum(wo.labor_hours, " h")],
+                ["Time", crew.installed ? <LiveTotalTime key="t" recordedMinutes={crew.totalMinutes} runningStarts={runningStarts} /> : fmtNum(wo.labor_hours, " h")],
                 // Only for people who see maintenance costs; no cost lines yet is said plainly, never shown as $0.
                 ...(canCosts && costs ? [["Total cost", costs.length ? fmtMoney(total) : "Not counted yet"]] : []),
               ].map(([label, value]) => (
-                <div key={label} className="border-line/70 px-2 py-3 [&:not(:first-child)]:border-l">
+                <div key={String(label)} className="border-line/70 px-2 py-3 [&:not(:first-child)]:border-l">
                   <dt className="text-xs text-muted">{label}</dt>
                   <dd className="mt-0.5 text-sm font-semibold tabular text-ink">{value}</dd>
                 </div>

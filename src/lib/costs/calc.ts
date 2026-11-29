@@ -74,6 +74,21 @@ export interface CostDetail {
   markupScope: string | null;
   /** The cost in effect when the line's rate was set, when that was before today's cost. */
   costThenCents: number | null;
+  /** The pickup location whose cost was used (its name), when the cost is one location's. */
+  costPlace?: string | null;
+}
+
+/**
+ * Which cost a calculated price used, in plain words (owner walkthrough 2026-11-29): "at North Pit", "at North Pit, the
+ * only pit with a cost", or "for every pickup location". Empty when there is no cost.
+ */
+export function costPlaceLabel(detail: Pick<CostDetail, "costBasis" | "costPlace">): string {
+  switch (detail.costBasis) {
+    case "pit": return detail.costPlace ? `at ${detail.costPlace}` : "at the order's pickup location";
+    case "only_pit": return detail.costPlace ? `at ${detail.costPlace}, the only pit with a cost` : "at the only pit with a cost";
+    case "all_pits": return "for every pickup location";
+    default: return "";
+  }
 }
 
 /** A material line's calculated price, and with Costs and profit what is behind it (src/server/data/costs.ts priceLines). */
@@ -146,6 +161,13 @@ export interface ProfitLoad {
   hired: boolean;
   driverName: string | null;
   materials: string | null;
+  /**
+   * How many loads this row is: a ticket written in loads counts as that many (a 12-load ticket is 12 loads); otherwise
+   * 1 (20261120027200). Time, fixed cost per load and fuel already cover all of them; `hours` and `miles` are one trip's.
+   */
+  loadCount: number;
+  /** Accepted tickets on this load. */
+  tickets: number;
   revenueCents: number | null;
   materialCostCents: number | null;
   hours: number | null;
@@ -259,7 +281,7 @@ export function groupProfit(loads: ProfitLoad[], by: Exclude<ProfitGroupBy, "loa
     const [key, label] = groupKey(l, by);
     const g = map.get(key) ?? { key, label, loads: 0, incomplete: 0, revenueCents: 0, materialCostCents: 0, timeCostCents: 0, fixedCents: 0, fuelCents: 0, profitCents: 0, marginBp: null };
     if (l.complete) {
-      g.loads += 1;
+      g.loads += l.loadCount;
       g.revenueCents += l.revenueCents ?? 0;
       g.materialCostCents += l.materialCostCents ?? 0;
       g.timeCostCents += l.timeCostCents ?? 0;
@@ -267,7 +289,7 @@ export function groupProfit(loads: ProfitLoad[], by: Exclude<ProfitGroupBy, "loa
       g.fuelCents += l.fuelCents ?? 0;
       g.profitCents += l.profitCents ?? 0;
     } else {
-      g.incomplete += 1;
+      g.incomplete += l.loadCount;
     }
     map.set(key, g);
   }
@@ -289,12 +311,13 @@ export function sortLoadsByMargin(loads: ProfitLoad[]): ProfitLoad[] {
   });
 }
 
-/** The period's totals: complete loads only, with the count left out. */
+/** The period's totals: complete loads only, with the count left out. Loads are counted by loadCount. */
 export function profitTotals(loads: ProfitLoad[]): { loads: number; complete: number; revenueCents: number; costCents: number; profitCents: number; marginBp: number | null } {
   const done = loads.filter((l) => l.complete);
   const revenue = done.reduce((s, l) => s + (l.revenueCents ?? 0), 0);
   const profit = done.reduce((s, l) => s + (l.profitCents ?? 0), 0);
-  return { loads: loads.length, complete: done.length, revenueCents: revenue, costCents: revenue - profit, profitCents: profit, marginBp: done.length ? marginBp(revenue, revenue - profit) : null };
+  const count = (ls: ProfitLoad[]) => Math.round(ls.reduce((s, l) => s + l.loadCount, 0) * 1000) / 1000;
+  return { loads: count(loads), complete: count(done), revenueCents: revenue, costCents: revenue - profit, profitCents: profit, marginBp: done.length ? marginBp(revenue, revenue - profit) : null };
 }
 
 /** A row of public.profit_loads (bigint and numeric columns arrive as strings) as a ProfitLoad. */
@@ -312,6 +335,8 @@ export function toProfitLoad(r: Record<string, unknown>): ProfitLoad {
     hired: Boolean(r.hired),
     driverName: s(r.driver_name),
     materials: s(r.materials),
+    loadCount: n(r.load_count) ?? 1,
+    tickets: n(r.tickets) ?? 1,
     revenueCents: n(r.revenue_cents),
     materialCostCents: n(r.material_cost_cents),
     hours: n(r.hours),

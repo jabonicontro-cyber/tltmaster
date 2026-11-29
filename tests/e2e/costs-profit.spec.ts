@@ -48,7 +48,7 @@ test("costs and markup fill a calculated price; only the owner sees what is behi
   await line.getByLabel("Material").selectOption({ label: name });
   await line.getByLabel("Quantity").fill("20");
   await expect(line.getByLabel(/Rate/)).toHaveValue("12.50");
-  await expect(line.getByTestId("calculated-price")).toHaveText("Calculated price: cost $10.00 + 25% markup");
+  await expect(line.getByTestId("calculated-price")).toHaveText("Calculated price: cost $10.00 for every pickup location + 25% markup");
   // Below the markup: the owner is told by how much; the line still saves.
   await line.getByLabel(/Rate/).fill("11.00");
   await expect(line.getByTestId("cost-warning")).toContainText("Below your markup: cost + markup is $12.50/ton; margin 9.1% (markup 25%).");

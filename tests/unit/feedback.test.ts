@@ -51,6 +51,11 @@ describe("context attached to a report", () => {
     expect(feedbackPage("/a b")).toBe("");
     expect(feedbackPage(42)).toBe("");
     expect(feedbackPage(`/${"x".repeat(300)}`)).toBe(`/${"x".repeat(199)}`);
+    // The open tab only (walkthrough 2026-11-29); never another query value.
+    expect(feedbackPage("/settings?tab=invoicing")).toBe("/settings?tab=invoicing");
+    expect(feedbackPage("/tickets/pit?state=suggested&pit=5f12bc3c#x")).toBe("/tickets/pit?state=suggested");
+    expect(feedbackPage("/customers?q=Jane%20Doe&tab=Jane%20Doe")).toBe("/customers");
+    expect(feedbackPage("/billing?view=Exceptions")).toBe("/billing");
   });
 
   it("app mode from the screen width; the version is a short commit or 'local'", () => {

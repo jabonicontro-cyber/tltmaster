@@ -36,7 +36,7 @@ async function enroll(s: Session, owner: string, customerId: string) {
   return user;
 }
 
-type State = { enabled: boolean; days?: Array<{ day: string; open: boolean; loads?: number }>; requests?: Array<{ id: string; status: string; loads: number; decision_note: string; order_number: string | null }> };
+type State = { enabled: boolean; days?: Array<{ day: string; open: boolean; loads?: number; offered?: boolean }>; requests?: Array<{ id: string; status: string; loads: number; decision_note: string; order_number: string | null }> };
 const state = async (s: Session, user: string, slug: string) => {
   await asWithEmail(s, user);
   return (await s.query<{ r: State }>("select public.portal_booking_state($1) r", [slug])).rows[0].r;
@@ -72,8 +72,10 @@ describe("customer self-booking", () => {
       const st = await state(s, alice, slug);
       expect(st.enabled).toBe(true);
       const d = st.days!.find((x) => x.day === day)!;
-      expect(d).toEqual({ day, open: true, closed: null }); // no counts are shown to customers; closed: a closed day's name (CD1)
-      expect(st.days!.find((x) => x.day === inDays(today, 3))!.open).toBe(false); // no capacity opened
+      // No counts are shown to customers; closed: a closed day's name (CD1); offered: the company offers loads that day
+      // (20261120026900), so the portal can tell "full" from "not available".
+      expect(d).toEqual({ day, open: true, closed: null, offered: true });
+      expect(st.days!.find((x) => x.day === inDays(today, 3))).toMatchObject({ open: false, offered: false }); // no capacity opened
       expect(st.days!.some((x) => x.day === today)).toBe(false); // min 1 day ahead
 
       // Too many loads, a closed day, a past day and missing material are refused.
@@ -84,8 +86,8 @@ describe("customer self-booking", () => {
 
       const r1 = (await request(s, slug, { day, loads: 3, material: "Base rock", time_window: "morning" })).rows[0].r;
       await request(s, slug, { day, loads: 2, material: "Sand" });
-      // The day is now full for everyone.
-      expect((await state(s, alice, slug)).days!.find((x) => x.day === day)!.open).toBe(false);
+      // The day is now full for everyone: still offered, so the portal says "full", not "not available".
+      expect((await state(s, alice, slug)).days!.find((x) => x.day === day)).toMatchObject({ open: false, offered: true });
       expect((await pgError(request(s, slug, { day, loads: 1, material: "Gravel" }))).message).toMatch(/does not have room/);
 
       // Withdrawing frees the loads again.

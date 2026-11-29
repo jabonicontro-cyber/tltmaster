@@ -42,14 +42,27 @@ export const isFeedbackKind = (v: unknown): v is FeedbackKind => typeof v === "s
 export const isFeedbackStatus = (v: unknown): v is FeedbackStatus => typeof v === "string" && (FEEDBACK_STATUSES as readonly string[]).includes(v);
 export const isFeedbackFilter = (v: unknown): v is FeedbackFilter => typeof v === "string" && FEEDBACK_FILTERS.some((f) => f.key === v);
 
+/** Query keys that only ever name an open tab or list ("?tab=invoicing", "?view=exceptions", "?state=suggested"). */
+const TAB_KEYS = ["tab", "view", "state", "show"] as const;
+
 /**
- * The page the person was on, as a path only: no query or fragment (they can hold names, phone numbers or search
- * words), and nothing unusual. The database applies the same rule again.
+ * The page the person was on: the path, plus the open tab when the address names one (walkthrough 2026-11-29: "the
+ * report should say which tab"). Nothing else from the query or fragment is kept (it can hold names, phone numbers or
+ * search words), only a tab name of plain lowercase letters, digits, "_" or "-", and nothing unusual. The database
+ * applies the same rule again (feedback_submit, 20261120027000).
  */
 export function feedbackPage(path: unknown): string {
   if (typeof path !== "string") return "";
-  const p = path.split(/[?#]/)[0].slice(0, 200);
-  return /^\/[A-Za-z0-9/_.~%-]{0,199}$/.test(p) ? p : "";
+  const [beforeHash] = path.split("#");
+  const [rawPath, query = ""] = beforeHash.split("?");
+  const p = rawPath.slice(0, 200);
+  if (!/^\/[A-Za-z0-9/_.~%-]{0,199}$/.test(p)) return "";
+  const params = new URLSearchParams(query);
+  for (const key of TAB_KEYS) {
+    const value = params.get(key);
+    if (value && /^[a-z][a-z0-9_-]{0,39}$/.test(value)) return `${p}?${key}=${value}`;
+  }
+  return p;
 }
 
 /** Phone below 768 px wide (the app's phone layout), otherwise computer or tablet; the store app is decided by the server. */

@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { plural } from "@/lib/plural";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
@@ -7,8 +7,8 @@ import { Notice } from "@/components/ui/states";
 import { addDays } from "@/lib/dates";
 import { addTrucks, baselineFrom, rateChange } from "@/lib/insights/what-if";
 import { formatCents } from "@/lib/money";
-import { can, canSeeCosts } from "@/lib/permissions";
-import { requireAccess } from "@/server/auth";
+import { canSeeCosts } from "@/lib/permissions";
+import { requirePagePermission } from "@/server/auth";
 import { businessToday } from "@/server/data/settings";
 import { createClient } from "@/server/supabase/server";
 
@@ -22,8 +22,8 @@ const signed = (c: number) => `${c >= 0 ? "+" : "−"}${formatCents(Math.abs(c))
  * own last 90 days. Estimates from averages, labelled; nothing is changed.
  */
 export default async function WhatIfPage({ searchParams }: { searchParams: Promise<{ trucks?: string; customer?: string; pct?: string }> }) {
-  const access = await requireAccess();
-  if (!can(access, "billing.view")) redirect("/reports");
+  // Opened by its address without the permission: the normal "not permitted" page, not a silent bounce to Reports.
+  const access = await requirePagePermission("billing.view");
   const sp = await searchParams;
   const trucks = Math.max(0, Math.min(10, Math.round(Number(sp.trucks ?? 1)) || 0));
   const pct = Math.max(-30, Math.min(30, Number(sp.pct ?? 5) || 0));
@@ -83,7 +83,7 @@ export default async function WhatIfPage({ searchParams }: { searchParams: Promi
                     <dt className="text-muted">Per month, if they order the same</dt>
                     <dd className="text-2xl font-semibold tabular">{rate === null ? "–" : signed(rate)}</dd>
                   </dl>
-                  <p className="text-xs text-muted">From {formatCents(chosen.revenue_cents)} of delivered work for {chosen.name} on {chosen.loads} loads in the last 90 days. A price change can also change how much they order.</p>
+                  <p className="text-xs text-muted">From {formatCents(chosen.revenue_cents)} of delivered work for {chosen.name} on {plural(chosen.loads, "load")} in the last 90 days. A price change can also change how much they order.</p>
                 </>
               ) : <Notice title="No priced deliveries yet">Customer revenue appears once delivered loads have accepted, priced tickets.</Notice>}
             </CardBody>

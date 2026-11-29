@@ -14,10 +14,12 @@ import { MistakeReports } from "@/components/tickets/mistake-reports";
 import { mistakesForTicket } from "@/server/data/ticket-mistakes";
 import { PitRowItem } from "@/components/tickets/pit-rows";
 import { pitDifferences } from "@/server/data/pit-tickets";
+import { ticketPrintDetails } from "@/server/data/ticket-pads";
 import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
+import { unitWord } from "@/lib/units";
 import { can } from "@/lib/permissions";
 import { OVER_ORDER, reviewReasonLabel, TICKET_STATUS_LABELS } from "@/lib/tickets/rules";
 import { requirePagePermission } from "@/server/auth";
@@ -36,6 +38,7 @@ import { cn } from "@/lib/cn";
 import { ReturnLink } from "@/components/ui/return-link";
 import { returnTarget, withReturn } from "@/lib/safe-redirect";
 import { getSay } from "@/server/industry";
+import { formatUnitQuantity } from "@/lib/units";
 
 export async function generateMetadata() {
   return { title: (await getSay())("Delivery ticket") };
@@ -78,9 +81,11 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
     ? { label: DONE_LABELS[sp.done as keyof typeof DONE_LABELS], id: sp.doneId, number: sp.doneNo, flagged: sp.done === "flagged" }
     : null;
   const { ticket: t, revisions, events, units, people, photos, names } = detail;
-  const [{ timezone }, mistakes, pitDiffs] = await Promise.all([
+  const [{ timezone }, mistakes, printDetails, pitDiffs] = await Promise.all([
     businessToday(),
     mistakesForTicket(t.ticket_number),
+    // The matched pit ticket, as the printed copy shows it (owner walkthrough 2026-11-29); only for pit readers.
+    ticketPrintDetails(t.id).catch(() => null),
     // The pit's own ticket says another quantity (PT1): a review reason for reviewers, the pit's figure first.
     can(access, "tickets.review") && t.status !== "voided" && t.status !== "superseded" ? pitDifferences(t.ticket_number) : Promise.resolve([]),
   ]);
@@ -90,8 +95,18 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const reviewer = can(access, "tickets.review") && t.status !== "voided" && t.status !== "superseded" && photos.length > 0;
   const readGate = reviewer ? await capabilityGate("ticket_reading", access).catch(() => null) : null;
   const who = (uid: string | null) => (uid ? people[uid] ?? "Former user" : "System");
-  const unitLabel = (code: string | null) => units.find((u) => u.code === code)?.label.toLowerCase() ?? code ?? "";
+  // The unit next to a quantity, matched to the number ("1 load", "11 loads"; walkthrough 2026-11-29: "1 loads").
+  const unitLabel = (code: string | null, quantity: number | string | null = 2) => unitWord(units.find((u) => u.code === code)?.label ?? code, quantity);
   const current = revisions.find((r) => r.status !== "superseded");
+  // A correction's pad number change (TKP1): the database records the other fields' changes; the pad number is compared
+  // between the revision a correction made and the one before it (walkthrough 2026-11-29: it was missing from History).
+  const padChange = (revision: unknown) => {
+    const n = Number(revision);
+    const now = revisions.find((r) => r.revision === n);
+    const before = revisions.find((r) => r.revision === n - 1);
+    if (!now || !before || (now.pad_number ?? null) === (before.pad_number ?? null)) return null;
+    return { from: before.pad_number ? String(before.pad_number) : "–", to: now.pad_number ? String(now.pad_number) : "–" };
+  };
   const s = t.snapshot;
   const live = t.status !== "voided" && t.status !== "superseded";
   const progress = context.line ? lineProgress(context.line, context.lineTickets, t.id) : null;
@@ -250,17 +265,20 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             <CardBody>
               <DescriptionList
                 items={[
-                  { label: "Delivered", value: <span className="text-lg font-black tabular">{trimNumber(t.quantity)} {unitLabel(t.unit_code)}</span> },
+                  { label: "Delivered", value: <span className="text-lg font-black tabular">{trimNumber(t.quantity)} {unitLabel(t.unit_code, t.quantity)}</span> },
                   { label: s.time_entered === false ? "Delivered on" : "Delivered at", value: s.time_entered === false ? `${formatDate(s.load_date)} (time not entered)` : formatDateTime(t.delivered_at, timezone) },
                   { label: "Material / line", value: s.line_description + (s.line_unit_code && s.line_unit_code !== t.unit_code ? ` (order line in ${unitLabel(s.line_unit_code)})` : "") },
                   { label: say("Paper / scale ticket #"), value: t.external_reference },
                   // The company's own printed blank ticket (TKP1), kept apart from the pit's scale number.
                   { label: "Pad ticket #", value: t.pad_number ? String(t.pad_number) : "" },
+                  ...(printDetails?.pitShown && printDetails.pitTicketNumber
+                    ? [{ label: "Pit ticket", value: <Link href="/tickets/pit?state=matched" className="font-semibold text-brand-fg hover:underline">{printDetails.pitTicketNumber} (matched)</Link> }]
+                    : []),
                   s.without_dispatch
                     ? { label: "Job", value: `${s.order_number} · entered without dispatch` }
                     : {
                         label: "Planned for this load",
-                        value: `${formatDate(s.load_date)}${s.planned_quantity !== null ? ` · ${trimNumber(s.planned_quantity)} ${unitLabel(s.planned_unit_code)} (plan only)` : ""}`,
+                        value: `${formatDate(s.load_date)}${s.planned_quantity !== null ? ` · ${trimNumber(s.planned_quantity)} ${unitLabel(s.planned_unit_code, s.planned_quantity)} (plan only)` : ""}`,
                       },
                   {
                     label: "Truck · driver",
@@ -280,21 +298,21 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             <CardBody className="space-y-4">
               {progress ? (
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4" aria-label="Order line progress">
-                  <div><dt className="text-muted">Ordered</dt><dd className="font-semibold tabular">{progress.ordered} {unitLabel(progress.unit)}</dd></div>
-                  <div><dt className="text-muted">{say("Verified on other tickets")}</dt><dd className="font-semibold tabular">{progress.verifiedOthers} {unitLabel(progress.unit)}</dd></div>
+                  <div><dt className="text-muted">Ordered</dt><dd className="font-semibold tabular">{progress.ordered} {unitLabel(progress.unit, progress.ordered)}</dd></div>
+                  <div><dt className="text-muted">{say("Verified on other tickets")}</dt><dd className="font-semibold tabular">{progress.verifiedOthers} {unitLabel(progress.unit, progress.verifiedOthers)}</dd></div>
                   <div><dt className="text-muted">{say("This ticket")}</dt><dd className="font-semibold tabular">{progress.thisTicket ?? `other unit (${unitLabel(t.unit_code)})`}</dd></div>
                   <div>
                     <dt className="text-muted">Remaining after this</dt>
                     <dd className={cn("font-semibold tabular", progress.over && "text-brand-fg")}>{progress.over ? `${progress.remainingAfterThis.replace("-", "")} over the order` : progress.remainingAfterThis}</dd>
                   </div>
-                  {progress.pendingOthers !== "0" && <div className="col-span-2 sm:col-span-4 text-muted">Also waiting for review on this line: {progress.pendingOthers} {unitLabel(progress.unit)}.</div>}
+                  {progress.pendingOthers !== "0" && <div className="col-span-2 sm:col-span-4 text-muted">Also waiting for review on this line: {progress.pendingOthers} {unitLabel(progress.unit, progress.pendingOthers)}.</div>}
                   {progress.otherUnitTickets > 0 && <div className="col-span-2 sm:col-span-4 text-muted">{progress.otherUnitTickets} ticket(s) on this line are in another unit and are not added.</div>}
                 </dl>
               ) : (
                 <p className="text-sm text-muted">The order line could not be loaded.</p>
               )}
               <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
-                {context.line && <div><dt className="inline text-muted">Order price (as accepted): </dt><dd className="inline tabular">{formatCents(context.line.unit_rate_cents)} per {unitLabel(context.line.unit_code).replace(/s$/, "")}: not changed by tickets</dd></div>}
+                {context.line && <div><dt className="inline text-muted">Order price (as accepted): </dt><dd className="inline tabular">{formatCents(context.line.unit_rate_cents)} per {unitLabel(context.line.unit_code, 1)}: not changed by tickets</dd></div>}
                 {context.order && <div><dt className="inline text-muted">Customer PO: </dt><dd className="inline">{context.order.customer_po || "none on the order"}</dd></div>}
                 {context.order && <div><dt className="inline text-muted">Site: </dt><dd className="inline">{[context.order.site_label, context.order.site_city].filter(Boolean).join(", ") || "–"}</dd></div>}
                 {!s.without_dispatch && <div>
@@ -308,7 +326,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                   <dt className="inline text-muted">{say("Other tickets on this load:")}</dt>
                   <dd className="inline">
                     {loadTickets.length === 0 ? "none" : loadTickets.map((x, i) => (
-                      <span key={x.id}>{i > 0 ? ", " : ""}<Link href={`/tickets/${x.id}`} className="font-semibold underline">{x.ticket_number}</Link> ({TICKET_STATUS_LABELS[x.status].toLowerCase()}, {trimNumber(x.quantity)} {unitLabel(x.unit_code)})</span>
+                      <span key={x.id}>{i > 0 ? ", " : ""}<Link href={`/tickets/${x.id}`} className="font-semibold underline">{x.ticket_number}</Link> ({TICKET_STATUS_LABELS[x.status].toLowerCase()}, {trimNumber(x.quantity)} {unitLabel(x.unit_code, x.quantity)})</span>
                     ))}
                   </dd>
                 </div>
@@ -389,7 +407,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                           <Link href={`/tickets/${r.id}`} className="font-semibold hover:underline">{r.revision}</Link>
                           {r.id === t.id && <span className="ml-1 text-xs text-muted">(viewing)</span>}
                         </Td>
-                        <Td className="tabular">{trimNumber(r.quantity)} {r.unit_code}</Td>
+                        <Td className="tabular">{formatUnitQuantity(r.quantity, r.unit_code)}</Td>
                         <Td className="hidden sm:table-cell">{formatDateTime(r.delivered_at, timezone)}</Td>
                         <Td className="hidden md:table-cell">{r.external_reference || "–"}</Td>
                         <Td><TicketStatusBadge status={r.status} /></Td>
@@ -414,6 +432,12 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                   <span className="font-normal text-muted"> · {TICKET_STATUS_LABELS[e.to_status]}</span>
                 </p>
                 {e.note && <p className="text-sm">{e.note}</p>}
+                {e.action === "corrected" && padChange(e.details.revision) && (
+                  <p className="text-sm">
+                    <span className="text-muted">Pad ticket #:</span>{" "}
+                    <span className="line-through decoration-muted">{padChange(e.details.revision)!.from}</span> → {padChange(e.details.revision)!.to}
+                  </p>
+                )}
                 {e.details.changes &&
                   Object.entries(e.details.changes).map(([k, c]) => (
                     <p key={k} className="text-sm">

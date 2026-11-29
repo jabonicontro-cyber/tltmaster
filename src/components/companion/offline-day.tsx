@@ -6,6 +6,9 @@ import { FieldReportForm } from "@/components/driver/field-report-form";
 import { TicketMistakeForm } from "@/components/driver/ticket-mistake-form";
 import { StopButtons } from "@/components/driver/stop-buttons";
 import { InspectionForm } from "@/components/fleet/inspection-form";
+import { TavironEmblem } from "@/components/layout/brand";
+import { brandingStyle } from "@/lib/branding";
+import { cn } from "@/lib/cn";
 import { rawStored, readDay, readOutbox, sentSummary } from "@/lib/offline/store";
 import { OutboxList, useOutbox, useOutboxFlush } from "./offline-support";
 
@@ -17,6 +20,42 @@ const fmtTime = (hhmm: string) => {
   return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(Date.UTC(2000, 0, 1, h, m));
 };
 
+/** The phone's saved day, read in the browser (undefined while rendering on the server, null when none is kept). */
+function useSavedDay() {
+  const raw = useSyncExternalStore(() => () => undefined, () => rawStored("day") ?? "", () => undefined);
+  // eslint-disable-next-line react-hooks/purity -- the age check needs the current time when the saved day is read
+  return useMemo(() => (raw === undefined ? undefined : raw ? readDay(Date.now()) : null), [raw]);
+}
+
+/**
+ * The load whose form was asked for when the signal dropped: the service worker shows this page under the address that
+ * failed, so "Enter delivery ticket" (/driver/assignments/{id}/ticket) opens that ticket form here directly (driver
+ * walkthrough 2026-11-29). Only an id of a load saved on this phone is ever used.
+ */
+function requestedForm(kind: "ticket" | "report"): string | null {
+  if (typeof window === "undefined") return null;
+  const m = window.location.pathname.match(/^\/driver\/assignments\/([0-9a-f-]{36})\/(ticket|report)\/?$/i);
+  return m && m[2] === kind ? m[1].toLowerCase() : null;
+}
+
+/**
+ * The whole offline page: the company's name and colour when this phone kept them with the day (the logo needs
+ * signal); otherwise the neutral default look. Nothing here comes from the network.
+ */
+export function OfflineScreen() {
+  const day = useSavedDay();
+  const brand = day?.brand;
+  const style = brand?.color ? brandingStyle({ logo: "", color: brand.color, sidebarColor: "" }) : {};
+  return (
+    <main id="main" className="app-root flex min-h-dvh flex-col items-center justify-center gap-5 bg-surface px-6 py-8 text-center" style={style}>
+      {brand?.name ? <p className="text-lg font-bold text-ink" data-testid="offline-company">{brand.name}</p> : <TavironEmblem className="size-12" />}
+      <h1 className="text-2xl font-bold text-ink">No connection</h1>
+      <OfflineDay />
+      <a href="/dashboard" className={cn("inline-flex min-h-12 items-center rounded-xl px-6 text-base font-semibold text-white", brand?.color ? "bg-brand" : "bg-action")}>Try again</a>
+    </main>
+  );
+}
+
 /**
  * The offline page's content (B133): today's loads as last read from Taviron on this phone, plainly marked with the
  * time they were read, and the forms that can be saved on the phone (ticket without photos, inspection, Arrived/Left).
@@ -24,12 +63,11 @@ const fmtTime = (hhmm: string) => {
  */
 export function OfflineDay() {
   // undefined while rendering on the server (the page itself holds nothing); the phone's saved day once in the browser.
-  const raw = useSyncExternalStore(() => () => undefined, () => rawStored("day") ?? "", () => undefined);
-  // eslint-disable-next-line react-hooks/purity -- the age check needs the current time when the saved day is read
-  const day = useMemo(() => (raw === undefined ? undefined : raw ? readDay(Date.now()) : null), [raw]);
-  const [ticketFor, setTicketFor] = useState<string | null>(null);
+  const day = useSavedDay();
+  // The ticket or report form asked for when the signal dropped opens directly (it shows only for a saved load).
+  const [ticketFor, setTicketFor] = useState<string | null>(() => requestedForm("ticket"));
   // A problem report without signal (walkthrough P1): a breakdown where there is no coverage waits on the phone too.
-  const [reportFor, setReportFor] = useState<string | null>(null);
+  const [reportFor, setReportFor] = useState<string | null>(() => requestedForm("report"));
   // "Mistake on my ticket" without signal (TM1): the ticket chosen, waiting on the phone like a report.
   const [mistakeFor, setMistakeFor] = useState<{ id: string; number: string } | null>(null);
   const items = useOutbox(day?.userId ?? null);
@@ -91,7 +129,7 @@ export function OfflineDay() {
     );
   }
   const saved = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: day.timezone }).format(new Date(day.savedAt));
-  const editing = day.loads.find((l) => l.assignmentId === ticketFor);
+  const editing = day.loads.find((l) => l.assignmentId === ticketFor && l.canSubmitTicket);
   const reporting = day.loads.find((l) => l.assignmentId === reportFor);
   return (
     <div className="w-full max-w-xl space-y-4 text-left">
@@ -132,11 +170,17 @@ export function OfflineDay() {
         </section>
       ) : (
         <>
+          {/* Folded, as on My Day: the long list no longer pushes the loads down (driver walkthrough 2026-11-29). */}
           {day.inspectionTrucks.length > 0 && (
-            <section aria-label="Inspection" className="rounded-panel bg-card p-4 ring-1 ring-line" onInputCapture={markBusy} onClickCapture={markBusy}>
-              <h2 className="mb-3 text-lg font-bold">Inspection</h2>
-              <InspectionForm trucks={day.inspectionTrucks} queue={{ userId: day.userId, day: day.today }} />
-            </section>
+            <details aria-label="Inspection" className="rounded-panel bg-card ring-1 ring-line" onInputCapture={markBusy} onClickCapture={markBusy}>
+              <summary className="flex min-h-14 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-base font-semibold text-ink">
+                <span>{day.inspectionTrucks.some((t) => t.pending.includes("pre_trip")) ? `Pre-trip inspection: ${day.inspectionTrucks.filter((t) => t.pending.includes("pre_trip")).map((t) => t.label).join(", ")}` : "Post-trip inspection"}</span>
+                <span className="text-sm font-medium text-brand-fg">Open</span>
+              </summary>
+              <div className="border-t border-line px-4 pt-3 pb-4">
+                <InspectionForm trucks={day.inspectionTrucks} queue={{ userId: day.userId, day: day.today }} />
+              </div>
+            </details>
           )}
           <section aria-label="Saved loads">
             <h2 className="mb-2 text-lg font-bold">Today</h2>

@@ -449,6 +449,85 @@ describe("profit per load", () => {
   });
 });
 
+describe("profit per load counts loads (owner walkthrough 2026-11-29, 20261120027200)", () => {
+  it("a ticket written in loads is that many loads: time, cost per load and fuel for each, and the summary counts them", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const today = await businessToday(s);
+      const yesterday = addDays(today, -1);
+      const ids = await sampleIds(s);
+      const f = await fleet(s, owner, yesterday);
+      const pit = await location(s, "Load-count Pit (test)", 40, -88);
+      await s.asAdmin();
+      const site = (await s.query<{ id: string }>("insert into public.customer_sites (company_id, customer_id, label, line1, latitude, longitude) values ($1, $2, 'Load-count site (test)', '2 Count Rd', 41, -88) returning id", [TOP_LINE, ids.customerId])).rows[0].id;
+      await s.query("update public.company_settings set yard_latitude = 40, yard_longitude = -88 where company_id = $1", [TOP_LINE]);
+      await s.query("delete from public.fuel_price_entries where company_id = $1", [TOP_LINE]);
+      await s.as(owner);
+      const draft = (await s.query<{ r: { order_id: string } }>("select public.save_order_draft($1::jsonb) as r", [JSON.stringify({
+        site_line1: "2 Count Rd (test)", customer_id: ids.customerId, order_date: addDays(today, -2),
+        lines: [{ kind: "hauling", calc_method: "per_unit", description: "Haul per load (test)", unit_code: "load", quantity: "13", unit_rate_cents: 64000 }],
+      })])).rows[0].r;
+      const orderId = draft.order_id;
+      await s.query("select public.set_order_status($1, 'confirmed', '')", [orderId]);
+      await s.query("select public.update_order_schedule($1, null, $2::jsonb)", [orderId, JSON.stringify({ scheduled_start: addDays(today, -2), scheduled_end: addDays(today, 2) })]);
+      await s.query("select public.set_order_status($1, 'scheduled', '')", [orderId]);
+      await s.asAdmin();
+      await s.query("update public.orders set site_id = $2, pickup_location_id = $3 where id = $1", [orderId, site, pit]);
+      const line = (await s.query<{ id: string }>("select id from public.order_lines where order_id = $1", [orderId])).rows[0].id;
+      await s.as(owner);
+      await s.query("select public.set_cost_rates(6000, 3000, 1500)");
+      await s.query("select public.set_fuel_price(4000, $1, '')", [addDays(today, -30)]);
+      await s.query("select public.set_truck_mpg($1, 6.91)", [f.t1]);
+      const ticket = async (start: string, end: string, quantity: string) => {
+        const load = await planLoad(s, orderId, yesterday, start, end, { planned_quantity: quantity, unit_code: "load" });
+        await assign(s, load.load_id, f.t1, null, f.d1);
+        await s.as(owner);
+        const t = (await s.query<{ r: { ticket_id: string } }>("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
+          load_id: load.load_id, order_line_id: line, delivered_date: yesterday, delivered_time: end, quantity, unit_code: "load", external_reference: `LC-${randomUUID().slice(0, 8)}`,
+        })])).rows[0].r;
+        await s.query("select public.review_delivery_ticket($1, 'accept', '')", [t.ticket_id]);
+      };
+      await ticket("06:00", "07:00", "12"); // one ticket for 12 loads on a one-hour trip
+      await ticket("15:00", "16:00", "1"); // one load
+      type Row = { load_count: string; tickets: number; revenue_cents: string; hours: string; time_cost_cents: string; fixed_cents: string; miles: string; fuel_cents: string; profit_cents: string; margin_bp: number; complete: boolean };
+      const rows = (await s.query<Row>("select * from public.profit_loads($1, $1) where order_id = $2 order by load_count desc", [yesterday, orderId])).rows;
+      expect(rows.map((r) => Number(r.load_count))).toEqual([12, 1]);
+      const [many, one] = rows;
+      expect(many).toMatchObject({ tickets: 1, complete: true });
+      expect(Number(many.revenue_cents)).toBe(12 * 64000);
+      expect(Number(one.revenue_cents)).toBe(64000);
+      // Per load: 1 h × ($60 + $30), $15 fixed, the trip's miles' fuel. Twelve loads cost twelve times as much.
+      expect(Number(one.time_cost_cents)).toBe(9000);
+      expect(Number(many.hours)).toBe(Number(one.hours));
+      expect(Number(many.time_cost_cents)).toBe(12 * 9000);
+      expect(Number(many.fixed_cents)).toBe(12 * 1500);
+      expect(Number(many.fuel_cents)).toBe(Math.round(Number(many.miles) * 12 * 400 / 6.91));
+      // So the 12-load ticket's margin is in line with a single load's, not 98%.
+      expect(Math.abs(many.margin_bp - one.margin_bp)).toBeLessThan(800);
+      expect(Number(many.profit_cents)).toBe(12 * 64000 - 12 * 9000 - 12 * 1500 - Number(many.fuel_cents));
+
+      // The summary counts 13 loads, so the cost per load divides by 13.
+      const sum = (await s.query<{ r: { loads: number; loads_costed: number; cost_cents: number; hours: number; by_customer: Array<{ loads: number }> } }>("select public.report_profit($1, $1) r", [yesterday])).rows[0].r;
+      const before = (await s.query<{ n: string }>("select coalesce(sum(load_count), 0) n from public.profit_loads($1, $1) where order_id <> $2 and complete", [yesterday, orderId])).rows[0].n;
+      expect(sum.loads_costed).toBe(Number(before) + 13);
+
+      // Without costs.view it stays refused.
+      await s.as(await s.createUser("dispatcher"));
+      expect((await pgError(s.query("select * from public.profit_loads($1, $1)", [yesterday]))).code).toBe("42501");
+      expect((await pgError(s.query("select public.report_profit($1, $1)", [yesterday]))).code).toBe("42501");
+    });
+  });
+});
+
+describe("demo material samples (20261120027200)", () => {
+  it("are refused for a real company", async () => {
+    await withSession(async (s) => {
+      await s.as(await s.createUser("owner"));
+      expect((await pgError(s.query("select public.demo_material_samples()"))).code).toBe("42501");
+    });
+  });
+});
+
 describe("demo samples", () => {
   it("are refused for a real company", async () => {
     await withSession(async (s) => {

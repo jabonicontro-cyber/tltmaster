@@ -143,7 +143,7 @@ test("close the day: open items listed with fixes, carried over with a note, clo
   await shot(page, "command-center-close-today");
 
   // Settings → Company → End of day: the owner's times.
-  await page.goto("/settings?tab=company#close-out");
+  await page.goto("/settings?tab=end-of-day");
   const settings = page.getByRole("region", { name: "End of day" });
   await expect(settings.getByLabel("Close the day by")).toHaveValue("23:59");
   await settings.scrollIntoViewIfNeeded();

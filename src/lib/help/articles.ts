@@ -825,7 +825,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       },
       {
         problem: "“Truck has an open safety-critical work order. It returns to service only after an authorized inspection clears it.”",
-        fix: "Choose another truck, or have the inspection recorded in Maintenance → Inspections.",
+        fix: "Choose another truck, or have the inspection recorded in Maintenance → Return-to-service checks.",
       },
       { problem: "“A tractor needs a trailer for this load.”", fix: "Choose a trailer, or use a dump truck." },
       { problem: "“On hold: loads cannot be assigned until the hold is released.”", fix: "Release the hold on the order first." },
@@ -1231,7 +1231,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     troubleshooting: [
       {
         problem: "“Truck … has an open safety-critical work order (…). It returns to service only after an authorized inspection clears it in Maintenance.”",
-        fix: "An authorized person records the inspection in Maintenance → Inspections; that returns the truck to service.",
+        fix: "An authorized person records the inspection in Maintenance → Return-to-service checks; that returns the truck to service.",
       },
       { problem: "“Enter a reason for taking the equipment out of service.”", fix: "Add a short reason before confirming." },
       { problem: "“The expected return date cannot be in the past.”", fix: "Choose today or a later date, or leave it empty." },
@@ -1386,7 +1386,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "**Suggested shop order**: open work ranked by fixed rules (safety, urgency, downtime, due dates and parts).",
       "**Out of service** with downtime and possible replacement trucks.",
       "**Scheduled in the next 7 days** and **Technician workload**.",
-      "Tabs for **Overview**, **Work orders**, **Preventive** and **Inspections**.",
+      "Tabs for **Overview**, **Work orders**, **Preventive** and **Return-to-service checks**.",
     ],
     tasks: [
       {
@@ -1419,7 +1419,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     whatYouSee: [
       "A list of work orders with filters for **Status**, **Truck**, **Category**, **Urgency** and **Mechanic**.",
       "On a work order: **The job**, **Findings and labor**, **Parts, labor and costs** (with cost access), **Linked** records and **History**.",
-      "Status buttons such as **Mark triaged**, **Mark scheduled**, **Start this job**, **Waiting for parts**, **Send for inspection**, **Mark completed**, **Close** and **Cancel work order**. **Waiting for parts** offers the parts already on order; **Part is in** / **Parts are in** marks them received.",
+      "Status buttons such as **Mark as reviewed**, **Mark scheduled**, **Start this job**, **Waiting for parts**, **Send for inspection**, **Mark completed**, **Close** and **Cancel work order**. **Waiting for parts** offers the parts already on order; **Part is in** / **Parts are in** marks them received.",
       "Finishing a job with checklist steps not ticked or parts still on order shows a warning first; you can finish them first, or complete it (or send it for inspection) anyway when the work is really done.",
       "Drivers of the truck see scheduled shop appointments on My Day.",
     ],
@@ -1441,7 +1441,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         title: "Finish a safety-critical repair",
         steps: [
           "When the repair is done, select **Send for inspection**.",
-          "An authorized person records the result under **Inspections**.",
+          "An authorized person records the result under **Return-to-service checks**.",
         ],
       },
       {
@@ -1537,7 +1537,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   },
   {
     id: "maintenance-clearance",
-    title: "Inspections (waiting for an authorized inspection)",
+    title: "Return-to-service checks (waiting for an authorized inspection)",
     summary: "Record the inspection that returns a vehicle to service after a safety-critical repair.",
     category: "maintenance",
     routes: ["/maintenance/clearance"],
@@ -1552,7 +1552,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         title: "Clear a vehicle for service",
         steps: [
-          "Open **Inspections** and select **Start inspection** on the work order.",
+          "Open **Return-to-service checks** and select **Start inspection** on the work order.",
           "Select **Passed, clear for service**, add **Inspection notes (optional)**, and confirm with **Clear for service**.",
         ],
       },
@@ -2019,7 +2019,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: "offline",
     title: "Working without signal",
-    summary: "When the phone has no signal, the driver still sees today's loads as last loaded and can save tickets (with their photos), problem reports, inspections and arrival and departure times; they send by themselves when signal returns.",
+    summary: "When the phone has no signal, the driver still sees today's loads as last loaded and can save tickets (with their photos), problem reports, inspections, arrival and departure times and yard tank fills; they send by themselves when signal returns.",
     category: "dispatch",
     routes: ["/driver"],
     permissions: ["driver.portal"],
@@ -2027,9 +2027,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     whatYouSee: [
       "With no signal, the app opens on **Your day as of …**: today's loads as they were when you last had signal. It may be out of date. Check with dispatch before acting on it.",
       "**Waiting to send** on My Day: what is saved on your phone and not yet with the office.",
+      "Tapped **Enter delivery ticket** just as the signal dropped? That load's ticket form opens straight away on the no-signal page.",
     ],
     tasks: [
       { title: "Send a ticket without signal", steps: ["Fill in the ticket as usual, photo included, and tap **Send ticket**.", "It says **Saved on this phone, not sent yet**. Keep the paper ticket; it sends by itself when you have signal."] },
+      { title: "Record a yard tank fill without signal", steps: ["Tap **Filled from yard tank**, type the gallons from the pump display and tap **Save fill**.", "It says **Saved on this phone, not sent yet**. It sends by itself when you have signal, and the form then says **Sent to the office**."] },
       { title: "If something was not accepted", steps: ["It stays under **Waiting to send** with the reason.", "Tell the office what it was, then tap **Delete**."] },
     ],
     prerequisites: ["Open My Day once with signal each day, so today's loads are saved on the phone."],
@@ -2039,8 +2041,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
     next: ["my-day", "inspections"],
     related: [],
-    reviewed: "2026-11-17",
-    limitations: ["Messages, fuel and trip sheets still need signal.", "Not tested on every phone yet."],
+    reviewed: "2026-11-29",
+    limitations: ["Messages, fuel bought at a station (**Record fuel**) and trip sheets still need signal.", "Not tested on every phone yet."],
   },
   {
     id: "phone-setup",
@@ -2141,16 +2143,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
     audience: "Drivers inspect the truck they drive today; the office sees every inspection and the trucks still missing a pre-trip.",
     whatYouSee: [
       "On **My Day**, drivers see **Pre-trip inspection** until it is done, then **Post-trip inspection**.",
-      "**Inspections** (Fleet): trucks working today without a pre-trip, defects of the last 14 days with their work orders, and every inspection.",
+      "**Driver inspections** (Fleet): trucks working today without a pre-trip, defects of the last 14 days with their work orders, and every inspection.",
       "On the dispatch board for today: a note naming trucks without a pre-trip. They are never blocked.",
     ],
     tasks: [
       { title: "Do a pre-trip inspection (driver)", steps: ["On My Day, mark each item **OK** or **Defect**; for a defect, say what is wrong.", "Select **Mark the rest OK** when everything else is fine, then **Save inspection**."] },
-      { title: "Follow up a defect", steps: ["Open **Fleet → Inspections** and select the work order next to the defect.", "A safety defect (brakes, steering, lights, tires, wheels, coupling) has taken the truck out of service; the shop clears it as for any safety work order."] },
+      { title: "Follow up a defect", steps: ["Open **Fleet → Driver inspections** and select the work order next to the defect.", "A safety defect (brakes, steering, lights, tires, wheels, coupling) has taken the truck out of service; the shop clears it as for any safety work order."] },
     ],
     prerequisites: ["A driver can inspect only a truck they drive today or their own truck."],
     troubleshooting: [
-      { problem: "A truck shows as missing a pre-trip but the driver did one.", fix: "It was recorded for a different truck. The office can record one for today on Fleet → Inspections." },
+      { problem: "A truck shows as missing a pre-trip but the driver did one.", fix: "It was recorded for a different truck. The office can record one for today on Fleet → Driver inspections." },
     ],
     next: ["fuel-ifta"],
     related: [],
@@ -2281,8 +2283,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     permissions: ["billing.view"],
     audience: "Office and billing staff, owners.",
     whatYouSee: [
-      "Views: **All orders**, **Missing tickets**, **Tickets to review**, **Exceptions**, **Ready to bill** and **Handed off**.",
-      "Each order's status: Missing documentation, Tickets need review, Blocked: exceptions, Work not completed, Ready to bill or Handed off.",
+      "Views: **All orders**, **Missing tickets**, **Tickets to review**, **Differences to check**, **Ready to bill** and **Handed off**.",
+      "Each order's status: Missing documentation, Tickets need review, Held: differences to check, Work not completed, Ready to bill or Handed off.",
       "On an order: **Order lines** (ordered against delivered, plus charges billed per occurrence such as a lumper or truck ordered not used, and the tax), **Loads**, exceptions, an **Invoice draft** preview and **Billing history**.",
       "Handoff batches with **Download file (CSV)**.",
       "Until your company answers **Who sends your invoices: Taviron or QuickBooks?**, Billing shows that question at the top (the owner or the office answers it once).",
@@ -2292,7 +2294,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         title: "Acknowledge billing exceptions",
         steps: [
-          "Open the order from **Exceptions**.",
+          "Open the order from **Differences to check**.",
           "Review the differences (for example delivered differs from ordered, or customer PO missing).",
           "Select **Acknowledge**, enter the **Reason** and confirm. Tickets and prices are not changed.",
         ],

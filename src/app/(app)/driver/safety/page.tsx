@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { CheckCircle2 } from "lucide-react";
+import { buttonClasses } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Notice } from "@/components/ui/states";
@@ -8,6 +10,8 @@ import { clockNow, INCIDENT_KINDS, INCIDENT_STATUSES, STATUS_TONE } from "@/lib/
 import { requirePagePermission } from "@/server/auth";
 import { myReports, reportOptions } from "@/server/data/safety";
 import { businessToday } from "@/server/data/settings";
+import { loadDriverHome } from "@/server/data/driver";
+import { todayInOrder } from "@/lib/driver/my-day";
 
 export const metadata = { title: "Report a safety incident" };
 
@@ -18,24 +22,41 @@ export const metadata = { title: "Report a safety incident" };
 export default async function DriverSafetyPage({ searchParams }: { searchParams: Promise<{ sent?: string }> }) {
   await requirePagePermission("driver.portal");
   const sp = await searchParams;
-  const [{ today, timezone }, mine, options] = await Promise.all([businessToday(), myReports(), reportOptions().catch(() => ({ trucks: [], drivers: [] }))]);
+  const [{ today, timezone }, mine, options, home] = await Promise.all([businessToday(), myReports(), reportOptions().catch(() => ({ trucks: [], drivers: [] })), loadDriverHome()]);
+  // The driver's truck today, chosen to start with (driver walkthrough 2026-11-29): the first of today's loads without
+  // a ticket, else today's first load. Nothing is chosen without a load today.
+  const todays = home.ok ? todayInOrder(home.data.assignments, home.data.today) : [];
+  const todaysTruck = (todays.find((a) => a.tickets.length === 0 && a.truck) ?? todays.find((a) => a.truck))?.truck ?? null;
+  const defaultTruckId = options.trucks.find((t) => t.label === todaysTruck)?.value ?? "";
+  // After sending, the form closes and says what was sent (it no longer opens a blank form again).
+  const sent = sp.sent ? (mine ?? []).find((r) => r.id === sp.sent) ?? null : null;
   return (
     <div className="mx-auto max-w-xl space-y-5">
       <div>
-        <Link href="/driver" className="text-sm font-semibold text-brand-fg hover:underline">← My Day</Link>
+        <Link href="/driver" className="-ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-base font-semibold text-brand-fg hover:underline">← My Day</Link>
         <h1 className="mt-1 text-[1.75rem] leading-tight font-semibold tracking-[-0.03em]">Report a safety incident</h1>
         <p className="text-sm text-muted">Only when you are parked and safe. If anyone is hurt, call 911 first.</p>
       </div>
-      {sp.sent && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200">Report sent. The office will follow up.</p>}
       {mine === null ? (
         <Notice title="Not available yet">Safety reports need a database update that has not been installed yet. Call the office to report it.</Notice>
       ) : (
         <>
-          <Card>
-            <CardBody>
-              <IncidentReportForm today={today} now={clockNow(timezone)} trucks={options.trucks} drivers={[]} chooseDriver={false} done="/driver/safety?sent=1" />
-            </CardBody>
-          </Card>
+          {sp.sent ? (
+            <div role="status" className="space-y-3 rounded-panel bg-green-50 px-4 py-4 text-green-900 ring-1 ring-green-200" data-testid="safety-sent">
+              <p className="flex gap-2 text-lg font-bold"><CheckCircle2 className="mt-0.5 size-6 shrink-0" aria-hidden />{sent ? `Report ${sent.number} sent` : "Report sent"}</p>
+              <p className="text-base">{sent ? `${INCIDENT_KINDS[sent.kind]}, ${formatDateTime(sent.occurred_at, timezone)}. ` : ""}The office will follow up. You see its status below.</p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Link href="/driver" className={buttonClasses("primary", "md", "min-h-12 justify-center text-base")}>Back to My Day</Link>
+                <Link href="/driver/safety" className={buttonClasses("secondary", "md", "min-h-12 justify-center text-base")}>Report another incident</Link>
+              </div>
+            </div>
+          ) : (
+            <Card>
+              <CardBody>
+                <IncidentReportForm today={today} now={clockNow(timezone)} trucks={options.trucks} drivers={[]} chooseDriver={false} done="/driver/safety?sent={id}" phone defaultTruckId={defaultTruckId} />
+              </CardBody>
+            </Card>
+          )}
           {mine.length > 0 && (
             <Card>
               <CardHeader title="My reports" description="The office investigates each report; you see its status here." />

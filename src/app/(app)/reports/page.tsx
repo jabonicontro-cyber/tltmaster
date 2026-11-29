@@ -1,3 +1,4 @@
+import { plural } from "@/lib/plural";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, CircleDollarSign, Ticket, Timer, Truck } from "lucide-react";
@@ -13,7 +14,8 @@ import { addDays, formatDate, isIsoDate } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
 import { requireAccess } from "@/server/auth";
-import { can, canManageCosts, canSeeCosts, canSeeSalesTotals } from "@/lib/permissions";
+import { can, canManageCosts, canSeeCosts, canSeeSalesTotals, type Access } from "@/lib/permissions";
+import { narrowOperationsReport } from "@/lib/reports/narrow";
 import { ProfitSection, type ProfitReport } from "@/components/reports/profit-section";
 import { QuoteOutcomesSection } from "@/components/reports/quote-outcomes";
 import { loadQuoteOutcomes } from "@/server/data/quote-outcomes";
@@ -25,6 +27,7 @@ import { createClient } from "@/server/supabase/server";
 import { baseSummary, listBases, type BaseSummary, type DispatchBase } from "@/server/data/bases";
 import { getSay } from "@/server/industry";
 import { getModulesOff } from "@/server/modules";
+import { formatUnitQuantity } from "@/lib/units";
 export const metadata = { title: "Reports" };
 
 interface Ranked { name: string | null; tickets: number; value_cents: number; quantity?: number; unit?: string }
@@ -131,9 +134,10 @@ function RankList({ title, rows, empty }: { title: string; rows: Array<{ name: s
   );
 }
 
-async function run(supabase: Awaited<ReturnType<typeof createClient>>, from: string, to: string) {
+async function run(supabase: Awaited<ReturnType<typeof createClient>>, from: string, to: string, access: Access) {
   const { data, error } = await supabase.rpc("report_operations", { p_from: from, p_to: to });
-  return { r: (data as Report | null) ?? null, error };
+  // Narrowed to the person's permissions (a role preview's included): money only with billing access.
+  return { r: data ? narrowOperationsReport(data as Report, access) : null, error };
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ days?: string; from?: string; to?: string }> }) {
@@ -152,24 +156,32 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const slices: Array<{ from: string; to: string }> = [];
   for (let d = from; d <= to; d = addDays(d, size)) slices.push({ from: d, to: addDays(d, size - 1) < to ? addDays(d, size - 1) : to });
   const supabase = await createClient();
-  const [main, previous, ...series] = await Promise.all([
-    run(supabase, from, to),
-    run(supabase, addDays(from, -length), addDays(from, -1)),
-    ...(length <= 366 ? slices.map((x) => run(supabase, x.from, x.to)) : []),
+  // Every independent read starts at once (owner walkthrough 2026-11-29: 3.4 to 3.9 s of server time when the sections
+  // below waited for each other one by one). The same functions and arguments as before, so every figure is unchanged.
+  const reportsP = Promise.all([
+    run(supabase, from, to, access),
+    run(supabase, addDays(from, -length), addDays(from, -1), access),
+    ...(length <= 366 ? slices.map((x) => run(supabase, x.from, x.to, access)) : []),
   ]);
+  const basesP = listBases();
+  // By base: only when the company has more than one base.
+  const byBaseP = basesP.then((b) => (b && b.length > 1 ? baseSummary(from, to) : []));
+  // Workflow modules (MOD1): sections about switched-off areas are left out.
+  const offP = getModulesOff();
+  // Quote win/loss (B95) for people who can see quotes, while Quotes is switched on; a failure leaves the rest standing.
+  const quoteOutcomesP = can(access, "quotes.view")
+    ? offP.then((o) => (o.includes("quotes") ? null : loadQuoteOutcomes(from, to, timezone).catch(() => null)))
+    : Promise.resolve(null);
+  // Driver scorecard (B96): every driver, for people with dispatch or employee access (the database checks it again).
+  const scorecardP = can(access, "dispatch.view") || can(access, "employees.view") ? loadScorecard(from, to).catch(() => null) : Promise.resolve(null);
+  // Profit per load (B104; material and fuel since FIN1) only with Costs and profit (owner 2026-11-28).
+  const profitP = canSeeCosts(access)
+    ? Promise.resolve(supabase.rpc("report_profit", { p_from: from, p_to: to })).then((x) => (x.error ? null : (x.data as ProfitReport)))
+    : Promise.resolve(null);
+  const [[main, previous, ...series], bases, off, quoteOutcomes, scorecard, profit, byBase] = await Promise.all([reportsP, basesP, offP, quoteOutcomesP, scorecardP, profitP, byBaseP]);
   const { r, error } = main;
   const prev = previous.r;
-  const bases = await listBases();
-  // Quote win/loss (B95) for people who can see quotes; a failure leaves the rest of the report standing.
-  // Workflow modules (MOD1): sections about switched-off areas are left out.
-  const off = await getModulesOff();
   const dispatchOn = !off.includes("dispatch");
-  const quoteOutcomes = can(access, "quotes.view") && !off.includes("quotes") ? await loadQuoteOutcomes(from, to, timezone).catch(() => null) : null;
-  // Driver scorecard (B96): every driver, for people with dispatch or employee access (the database checks it again).
-  const scorecard = can(access, "dispatch.view") || can(access, "employees.view") ? await loadScorecard(from, to).catch(() => null) : null;
-  // Profit per load (B104; material and fuel since FIN1) only with Costs and profit (owner 2026-11-28).
-  const profit = canSeeCosts(access) ? await supabase.rpc("report_profit", { p_from: from, p_to: to }).then((x) => (x.error ? null : (x.data as ProfitReport))) : null;
-  const byBase = bases && bases.length > 1 ? await baseSummary(from, to) : [];
   const short = (d: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`));
   const trend = series.map((x, i) => ({
     label: short(slices[i].from),
@@ -186,7 +198,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title="Reports"
         description={`Measured from your own records, ${formatDate(from)} – ${formatDate(to)}. Nothing here is estimated; where data is missing, the report says so.`}
-        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}<ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
+        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}{(can(access, "orders.view") || can(access, "billing.view")) && <ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>}{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
       />
       <form className="mb-6 flex flex-wrap items-end gap-x-3 gap-y-4" aria-label="Period">
         <nav aria-label="Periods" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">
@@ -290,7 +302,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                       {r.value.by_line.slice(0, 6).map((l, i) => (
                         <li key={`${l.name}-${i}`} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 text-sm">
                           <span className="size-2.5 rounded-full" style={{ background: SERIES[i % SERIES.length] }} aria-hidden />
-                          <span className="truncate">{l.name ?? "Not recorded"} <span className="text-xs text-muted">· {l.quantity !== undefined ? `${trimNumber(l.quantity)} ${l.unit ?? ""}` : say(`${l.tickets} tickets`)}</span></span>
+                          <span className="truncate">{l.name ?? "Not recorded"} <span className="text-xs text-muted">· {l.quantity !== undefined ? formatUnitQuantity(l.quantity, l.unit) : say(plural(l.tickets, "ticket"))}</span></span>
                           <span className="font-semibold tabular">{formatCents(l.value_cents)}</span>
                         </li>
                       ))}

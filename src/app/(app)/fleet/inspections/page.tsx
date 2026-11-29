@@ -13,7 +13,7 @@ import { truckOptions } from "@/server/data/fleet";
 import { loadInspections } from "@/server/data/inspections";
 import { businessToday } from "@/server/data/settings";
 
-export const metadata = { title: "Inspections" };
+export const metadata = { title: "Driver inspections" };
 
 const DAYS = 14;
 
@@ -29,7 +29,7 @@ export default async function InspectionsPage() {
   const header = (
     <>
       <PageHeader title="Fleet" description="Trucks, trailers and drivers, with what makes each one ready (or not ready) for work." />
-      <FleetNav active="Inspections" />
+      <FleetNav active="Driver inspections" />
     </>
   );
   if (!data.installed) return <>{header}<Notice title="Not available yet">Inspections need a database update that has not been installed yet.</Notice></>;
@@ -83,12 +83,12 @@ export default async function InspectionsPage() {
       <Card>
         <CardHeader title={`All inspections: last ${DAYS} days`} />
         {data.rows.length === 0 ? <CardBody><EmptyState title="No inspections yet" description="Drivers record pre-trip and post-trip inspections on My Day." /></CardBody> : (
-          <ul className="divide-y divide-line border-t border-line" aria-label="Inspections">
+          <ul className="divide-y divide-line border-t border-line" aria-label="Driver inspections">
             {data.rows.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-sm sm:px-6">
                 <span className="w-24 text-muted">{formatDate(r.inspected_on)}</span>
                 <span className="font-semibold">Truck {r.truck?.unit_number ?? "–"}</span>
-                <span className="min-w-0 flex-1 text-muted">{KIND_LABEL[r.kind]}{r.driver ? ` · ${r.driver.name}` : " · Office"}{r.odometer !== null ? ` · ${r.odometer.toLocaleString("en-US")} mi` : ""}</span>
+                <span className="min-w-0 flex-1 text-muted">{KIND_LABEL[r.kind]}{r.driver ? ` · ${r.driver.name}` : " · Entered by the office"}{r.odometer !== null ? ` · ${r.odometer.toLocaleString("en-US")} mi` : ""}</span>
                 {r.defect_count === 0 ? <Badge tone="green">No defects</Badge> : <Badge tone={r.safety_defect ? "critical" : "amber"}>{r.defect_count} defect{r.defect_count > 1 ? "s" : ""}</Badge>}
               </li>
             ))}

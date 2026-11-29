@@ -6,6 +6,7 @@ import { loadAssignmentForm, loadDriverHome } from "@/server/data/driver";
 import { stopTimesForLoads } from "@/server/data/wait-times";
 import { createClient } from "@/server/supabase/server";
 import { getWords } from "@/server/industry";
+import { getSettings } from "@/server/data/settings";
 
 /**
  * Offline driver app (B133): today's loads for the phone to keep, read through the driver's own session and the same
@@ -26,6 +27,9 @@ export async function loadOfflineDay(): Promise<DaySnapshot | null> {
     // Truck-day jobs (UX11): one ticket per trip (SCAN1 load matching); none before 20261120008600.
     (async () => { const r = await (await createClient()).rpc("driver_truck_days"); return new Set((r.error ? [] : ((r.data ?? []) as Array<{ load_id: string }>)).map((t) => t.load_id)); })(),
   ]);
+  // The company's name and colour for the offline page; a colour only when it is a valid one (the branding rules).
+  const settings = await getSettings().catch(() => null);
+  const color = settings && /^#[0-9a-f]{6}$/i.test(settings.brand_color ?? "") ? settings.brand_color : "";
   const units = forms.find((f) => f?.ok)?.ok ? (forms.find((f) => f?.ok) as { ok: true; data: { units: DaySnapshot["units"] } }).data.units : [];
   return {
     userId: access.userId,
@@ -34,6 +38,7 @@ export async function loadOfflineDay(): Promise<DaySnapshot | null> {
     timezone: h.timezone,
     enterLabel: (await getWords()).enter,
     driverName: h.driver.name,
+    brand: { name: (settings?.company_name ?? "").trim().slice(0, 80), color },
     units,
     loads: todays.map((a, i) => {
       const f = forms[i];

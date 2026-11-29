@@ -48,6 +48,8 @@ export interface GettingStartedFacts {
   myTimerStopped?: boolean | null;
   /** The person's first load today on My Day, if any (the "open today's load" step links to it). */
   todayLoadAnchor?: string | null;
+  /** The driver recorded an arrival or sent a ticket for a load today (they opened today's load). */
+  myLoadWorkedToday?: boolean | null;
 }
 
 export interface GettingStartedItem {
@@ -105,7 +107,8 @@ export function gettingStartedItems(role: ChecklistRole, f: GettingStartedFacts,
       break;
     case "driver":
       add(can("driver.portal"), { key: "pretrip", label: "Do your pre-trip inspection", hint: "Before you drive: check every item. A problem goes straight to the shop.", href: "/driver#pre-trip", done: tick(f.myInspection) });
-      add(can("driver.portal"), { key: "load", label: "Open today's load", hint: f.todayLoadAnchor ? undefined : "No load today yet: it appears on My Day as soon as dispatch assigns one.", href: `/driver${f.todayLoadAnchor ? `#${f.todayLoadAnchor}` : "#today-loads"}`, done: null });
+      // An arrival or a ticket today ticks it (driver walkthrough 2026-11-29); else it ticks on this device once opened.
+      add(can("driver.portal"), { key: "load", label: "Open today's load", hint: f.todayLoadAnchor ? undefined : "No load today yet: it appears on My Day as soon as dispatch assigns one.", href: `/driver${f.todayLoadAnchor ? `#${f.todayLoadAnchor}` : "#today-loads"}`, done: f.myLoadWorkedToday ? true : null });
       add(can("driver.portal"), { key: "ticket", label: "Send the ticket for a delivered load", href: "/driver#today-loads", done: tick(f.myTicket) });
       break;
     case "mechanic":

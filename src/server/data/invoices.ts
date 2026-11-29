@@ -1,4 +1,5 @@
 import "server-only";
+import { customerFacingCompanyName } from "@/server/data/company-name";
 import { moneyOwed, overdueNeverSent, type InvoiceLite, type InvoiceStatus, type MoneyOwed, type PaymentMethod } from "@/lib/billing/invoices";
 import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
@@ -168,7 +169,8 @@ export async function invoiceSender(inv: Invoice): Promise<{ name: string; addre
     ? [e.address_line1, e.address_line2, city(e.city, e.region, e.postal_code)].filter((l) => l && l.trim())
     : [s.address_line1, s.address_line2, city(s.city, s.state, s.postal_code)].filter((l): l is string => Boolean(l && l.trim()));
   return {
-    name: e?.name || s.company_name || "Company",
+    // A billing business's own name, else the company's name as the app shows it (customerFacingCompanyName).
+    name: e?.name || (await customerFacingCompanyName(s.company_name)) || "Company",
     addressLines,
     contactLine: [e?.phone || s.phone, e?.email || s.email].filter(Boolean).join(" · "),
     logo: /^data:image\/(png|jpeg);base64,/.test(s.brand_logo ?? "") ? (s.brand_logo as string) : "",

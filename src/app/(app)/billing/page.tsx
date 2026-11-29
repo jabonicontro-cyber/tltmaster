@@ -25,7 +25,6 @@ import {
 import { QBO_SUPPORT_SEND_MESSAGE } from "@/lib/accounting/qbo";
 import { cn } from "@/lib/cn";
 import { formatDate, formatDateTime, isIsoDate } from "@/lib/dates";
-import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
 import { formatTime } from "@/lib/orders/schedule";
 import { can } from "@/lib/permissions";
@@ -39,6 +38,7 @@ import { hrefShown } from "@/lib/modules";
 import { getModulesOff } from "@/server/modules";
 import { createInvoice } from "./invoices/actions";
 import { getSay } from "@/server/industry";
+import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Billing" };
 
@@ -137,9 +137,9 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           )}
           {view === "exceptions" && (
             <>
-              <FilterSelect name="kind" label="Exception" value={filters.kind} options={[{ value: "", label: "All exceptions" }, ...EXCEPTION_KINDS.map((k) => ({ value: k, label: say(EXCEPTION_LABELS[k]) }))]} />
+              <FilterSelect name="kind" label="Difference" value={filters.kind} options={[{ value: "", label: "All differences" }, ...EXCEPTION_KINDS.map((k) => ({ value: k, label: say(EXCEPTION_LABELS[k]) }))]} />
               {/* "Orders blocked from billing" (Command Center, briefing) opens this view with readiness=blocked (WK1). */}
-              <FilterSelect name="readiness" label="Orders" value={filters.readiness === "blocked" ? "blocked" : ""} options={[{ value: "", label: "All with exceptions" }, { value: "blocked", label: say("Blocked from billing only") }]} />
+              <FilterSelect name="readiness" label="Orders" value={filters.readiness === "blocked" ? "blocked" : ""} options={[{ value: "", label: "All with differences" }, { value: "blocked", label: say("Blocked from billing only") }]} />
             </>
           )}
         </FilterBar>
@@ -282,7 +282,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                         <div className="text-sm text-muted">{t.snapshot.customer_name}</div>
                       </Td>
                       <Td>
-                        <div className="font-semibold tabular">{trimNumber(t.quantity)} {t.unit_code}</div>
+                        <div className="font-semibold tabular">{formatUnitQuantity(t.quantity, t.unit_code)}</div>
                         <div className="text-sm text-muted">{formatDateTime(t.delivered_at, board.timezone)}</div>
                       </Td>
                       <Td>
@@ -304,14 +304,14 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               <p className="border-b border-line bg-surface px-5 py-3 text-sm sm:px-6" data-testid="blocked-only">
                 <span className="font-semibold text-ink">{board.counts.blocked} {board.counts.blocked === 1 ? "order is" : "orders are"} blocked from billing:</span>{" "}
                 {say("every ticket is in and reviewed, and only the differences below wait to be acknowledged.")}{" "}
-                <Link href={`/billing?view=exceptions${filters.customer ? `&customer=${filters.customer}` : ""}`} className="font-semibold text-brand-fg underline-offset-2 hover:underline">Show all {board.counts.exceptions} orders with exceptions</Link>
+                <Link href={`/billing?view=exceptions${filters.customer ? `&customer=${filters.customer}` : ""}`} className="font-semibold text-brand-fg underline-offset-2 hover:underline">Show all {board.counts.exceptions} orders with differences to check</Link>
               </p>
             )}
             <p className="border-b border-line px-5 py-3 text-sm text-muted sm:px-6">{say(QUANTITY_POLICY)}</p>
             {board.groups.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 className="size-6" />} title={filters.readiness === "blocked" ? "No orders blocked from billing" : "No exceptions"} description={say("Quantity differences, units that cannot be compared, lines without tickets, missing POs and zero rates appear here.")} />
+              <EmptyState icon={<CheckCircle2 className="size-6" />} title={filters.readiness === "blocked" ? "No orders blocked from billing" : "No differences to check"} description={say("Quantity differences, units that cannot be compared, lines without tickets, missing POs and zero rates appear here.")} />
             ) : (
-              <ul className="divide-y divide-line" aria-label="Orders with exceptions">
+              <ul className="divide-y divide-line" aria-label="Orders with differences to check">
                 {board.groups.map(({ order: o, exceptions }) => (
                   <li key={o.order_id} className="px-5 py-4 sm:px-6">
                     <div className="mb-2 flex flex-wrap items-start justify-between gap-2">

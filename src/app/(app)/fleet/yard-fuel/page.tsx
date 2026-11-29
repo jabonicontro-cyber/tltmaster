@@ -179,9 +179,9 @@ export default async function YardFuelPage() {
 
           <div className="mb-5 grid grid-cols-1 gap-5">
             <Card>
-              <CardHeader title="Deliveries in" description={money ? "From the supplier's invoice. These give each tank its average cost per gallon. Setting up a tank that already holds fuel? Enter its last delivery, so that fuel has a cost too." : "Gallons delivered. Prices are shown to people with Costs and profit."} />
+              <CardHeader title="Deliveries in" description={money ? "From the supplier's invoice. These give each tank its average cost per gallon. Setting up a tank that already holds fuel? Enter its last delivery, so that fuel has a cost too." : "Gallons delivered into each tank."} />
               {manageCosts && activeTanks.length > 0 && <CardBody className="border-b border-line"><DeliveryForm tanks={tankOptions} today={y.today} /></CardBody>}
-              {y.deliveries.length === 0 ? <CardBody><EmptyState title="No deliveries recorded" description={money ? "Record the next supplier delivery from its invoice." : "Someone with Costs and profit records deliveries from the supplier's invoice."} /></CardBody> : (
+              {y.deliveries.length === 0 ? <CardBody><EmptyState title="No deliveries recorded" description={money ? "Record the next supplier delivery from its invoice." : "The office records deliveries from the supplier's invoice."} /></CardBody> : (
                 <ul className="divide-y divide-line" aria-label="Deliveries">
                   {y.deliveries.slice(0, 40).map((d) => (
                     <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-sm sm:px-6" data-testid="yard-delivery">
@@ -233,7 +233,8 @@ export default async function YardFuelPage() {
           </div>
 
           {fuelTypes && (
-            <Card className="mb-5">
+            <div id="fuel-by-truck" className="mb-5 scroll-mt-24">
+            <Card>
               <CardHeader title="Fuel by truck" description="Diesel or gasoline. Each fuel has its own price for profit: receipts count for their truck's fuel, yard fills for their tank's fuel." />
               <ul className="grid gap-x-6 gap-y-2 border-t border-line px-5 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3" aria-label="Fuel by truck">
                 {trucks.filter((t) => t.active).map((t) => {
@@ -247,6 +248,7 @@ export default async function YardFuelPage() {
                 })}
               </ul>
             </Card>
+            </div>
           )}
 
           <Card>

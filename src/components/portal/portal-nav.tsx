@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { portalWords, type PortalFeatures } from "@/lib/portal";
@@ -21,15 +22,23 @@ export function PortalNav({ slug, features, industry }: { slug: string; features
     { href: `${base}/support`, label: "Support", on: features.support },
     { href: `${base}/help`, label: "Help", on: features.help },
   ].filter((i) => i.on);
-  // Every section stays in view on a phone (UX day-1): the tabs wrap onto a second row instead of scrolling off the
-  // edge, where nothing told a customer that Job sites, Invoices, Support and Help were there.
+  // One row on a phone (portal walkthrough 2026-11-29: wrapped tabs took three rows). The row scrolls sideways; its
+  // right edge fades while more tabs follow, so a customer can tell Job sites, Invoices, Support and Help are there,
+  // and the current tab is scrolled into view. From 640px every tab fits on one line.
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // Only the row scrolls (never the page): centre the current tab in it.
+    const ul = list.current;
+    const el = ul?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (ul && el && ul.scrollWidth > ul.clientWidth) ul.scrollLeft = el.offsetLeft - (ul.clientWidth - el.offsetWidth) / 2;
+  }, [path]);
   return (
     <nav aria-label="Portal" className="mx-auto w-full max-w-5xl px-4">
-      <ul className="flex flex-wrap gap-x-1">
+      <ul ref={list} className="relative -mx-1 flex gap-x-1 overflow-x-auto px-1 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_85%,transparent)] sm:flex-wrap sm:overflow-visible sm:[mask-image:none] [&::-webkit-scrollbar]:hidden">
         {items.map((i) => {
           const active = i.href === base ? path === base : path === i.href || path.startsWith(`${i.href}/`);
           return (
-            <li key={i.href}>
+            <li key={i.href} className="shrink-0">
               <Link
                 href={i.href}
                 aria-current={active ? "page" : undefined}

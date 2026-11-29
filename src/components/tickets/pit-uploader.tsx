@@ -14,7 +14,7 @@ import { formatDate } from "@/lib/dates";
 import { browserInflate, looksLikeXlsx, readXlsx, rowsToCsv, XlsxError } from "@/lib/files/xlsx";
 import { formatCents } from "@/lib/money";
 import { decodeSpreadsheet, notCsvProblem, readSheet, type Sheet } from "@/lib/platform/imports";
-import { mappingFromLayout, PIT_FIELDS, PIT_MAX_BYTES, PIT_MAX_ROWS, pitMappingProblems, preparePitRows, type PitField } from "@/lib/tickets/pit";
+import { guessPitMapping, mappingFromLayout, PIT_FIELDS, PIT_MAX_BYTES, PIT_MAX_ROWS, pitMappingProblems, preparePitRows, type PitField } from "@/lib/tickets/pit";
 
 export interface PitUploaderLocation {
   id: string;
@@ -172,7 +172,7 @@ export function PitUploader({ locations, today, withPrice, initialLocation = "" 
                 </Field>
               ))}
             </div>
-            {!withPrice && <p className="text-sm text-muted">A price column is left out: prices are material costs, recorded only by people who may see costs.</p>}
+            {!withPrice && guessPitMapping(headers, true).includes("price") && <p className="text-sm text-muted">The price column is left out: prices are material costs, recorded only by people who may see costs.</p>}
             {problems.map((p) => <FormError key={p} message={p} />)}
           </CardBody>
         </Card>

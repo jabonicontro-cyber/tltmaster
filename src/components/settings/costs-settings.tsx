@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -21,6 +22,19 @@ import { removeMaterialCost, saveFuelPrice, saveMarkup, saveMaterialCost, saveTr
 // where it is needed, history visible. Only people with Costs and profit reach these pages; costs.manage changes them.
 
 type Option = { id: string; name: string };
+
+/**
+ * A fuel price entry's note in plain words: the demo's sample entries (20261120025420, 20261120026500) carry internal
+ * wording; every other note is shown as typed.
+ */
+export function fuelNoteText(note: string): string {
+  if (/^Sample: back to receipts/i.test(note)) return "sample entry (fictional)";
+  if (/^Sample price \(fictional\)$/i.test(note)) return "sample price (fictional)";
+  return note;
+}
+
+/** Materials & Pricing, with a way back to Settings → Material costs (owner walkthrough 2026-11-29). */
+const MATERIALS_FROM_COSTS = "/materials?from=material-costs";
 
 function useSaved() {
   const router = useRouter();
@@ -78,8 +92,13 @@ export function MaterialCostsPanel({ costs, materials, locations, units, canEdit
       {canEdit && (
         <CardBody className="border-b border-line">
           {materials.length === 0 ? (
-            <EmptyState title="Add your materials first" description="Material costs are entered per material. Add materials in Materials, then come back here." />
+            <EmptyState
+              title="Add your materials first"
+              description={<>Material costs are entered per material. Add them in <Link href={MATERIALS_FROM_COSTS} className="font-semibold text-brand-fg underline">Materials &amp; Pricing</Link>; a link there brings you back here.</>}
+            />
           ) : (
+            <>
+            <p className="mb-3 text-sm text-muted">Material not in the list? Add it in <Link href={MATERIALS_FROM_COSTS} className="font-semibold text-brand-fg underline">Materials &amp; Pricing</Link>, then come back.</p>
             <form onSubmit={onSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-6" noValidate data-guard-unsaved aria-label="Add a material cost">
               <div className="sm:col-span-6"><FormError message={formError} /></div>
               <div className="sm:col-span-2">
@@ -106,7 +125,7 @@ export function MaterialCostsPanel({ costs, materials, locations, units, canEdit
               </div>
               <div className="sm:col-span-2">
                 <Field label="Cost per unit ($)" htmlFor="mc-cost" error={fieldError("cost")} hint="What you pay, not what you charge.">
-                  <Input id="mc-cost" name="cost" inputMode="decimal" placeholder="8.50" />
+                  <Input id="mc-cost" name="cost" inputMode="decimal" placeholder="e.g. 8.50" />
                 </Field>
               </div>
               <div className="sm:col-span-2">
@@ -121,6 +140,7 @@ export function MaterialCostsPanel({ costs, materials, locations, units, canEdit
               </div>
               <div className="sm:col-span-6"><Button type="submit" loading={pending}>Save cost</Button></div>
             </form>
+            </>
           )}
         </CardBody>
       )}
@@ -196,7 +216,7 @@ export function MaterialCostsPanel({ costs, materials, locations, units, canEdit
         }}
       >
         <Field label="Why is it removed?" htmlFor="mc-reason">
-          <Input id="mc-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Typed in the wrong pit" />
+          <Input id="mc-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Typed in the wrong pit" />
         </Field>
       </ConfirmDialog>
     </>
@@ -269,7 +289,7 @@ export function MarkupsPanel({ companyDefault, materials, customers, current, hi
       <CardBody className="border-b border-line">
         <h3 className="mb-1 text-sm font-semibold text-ink">By material</h3>
         <p className="mb-3 text-sm text-muted">Leave empty to use the company default.</p>
-        {materials.length === 0 ? <EmptyState title="No materials yet" description="Add materials in Materials first." /> : (
+        {materials.length === 0 ? <EmptyState title="No materials yet" description={<>Add materials in <Link href="/materials?from=markups" className="font-semibold text-brand-fg underline">Materials &amp; Pricing</Link> first.</>} /> : (
           <ul className="divide-y divide-line/70" aria-label="Markups by material">
             {materials.map((m) => (
               <li key={m.id} className="grid grid-cols-1 items-end gap-2 py-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -316,7 +336,7 @@ export function MarkupsPanel({ companyDefault, materials, customers, current, hi
               </Select>
             </Field>
             <Field label="Markup (%)" htmlFor="mk-customer-markup" error={add.fieldError("markup")}>
-              <Input id="mk-customer-markup" name="markup" inputMode="decimal" placeholder="20" />
+              <Input id="mk-customer-markup" name="markup" inputMode="decimal" placeholder="e.g. 20" />
             </Field>
             <div className="flex items-end"><Button type="submit" variant="secondary" loading={add.pending} disabled={!customerId}>Add customer markup</Button></div>
           </form>
@@ -380,7 +400,7 @@ function TruckMpgForm({ truck, canEdit }: { truck: FuelView["trucks"][number]; c
       }}
     >
       <label htmlFor={`mpg-${truck.id}`} className="sr-only">Typed miles per gallon for truck {truck.unit}</label>
-      <Input id={`mpg-${truck.id}`} value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" className="w-20 text-right tabular" placeholder="6.5" aria-invalid={Boolean(error) || undefined} />
+      <Input id={`mpg-${truck.id}`} value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" className="w-20 text-right tabular" placeholder="e.g. 6.5" aria-invalid={Boolean(error) || undefined} />
       <Button type="submit" size="sm" variant="secondary" loading={pending}>Save</Button>
       {error && <span className="text-sm text-red-700" role="alert">{error}</span>}
     </form>
@@ -410,8 +430,8 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
                 {p.source === "receipts" && `Average of your own ${p.receipts} fuel receipt${p.receipts === 1 ? "" : "s"} over the last 14 days (by gallons).`}
                 {(p.source === "yard" || p.source === "receipts_yard") && `${fuelPriceSourceText(p.source, p.receipts)}.`}
                 {p.source === "unknown" && (p.trucks === 0
-                  ? `None of your trucks run on ${p.type}. Set a truck's fuel in Fleet → Yard fuel.`
-                  : "Not known: no fuel receipts or yard-tank fills with a known cost in the last 14 days. Enter a price below, or record fuel receipts in Fleet → Fuel and yard tank deliveries in Fleet → Yard fuel.")}
+                  ? <>None of your trucks run on {p.type}. Set each truck&apos;s fuel in <Link href="/fleet/yard-fuel#fuel-by-truck" className="font-semibold text-brand-fg underline">Fleet → Yard fuel → Fuel by truck</Link>.</>
+                  : <>Not known: no fuel receipts or yard-tank fills with a known cost in the last 14 days. Enter a price below, or record fuel receipts in <Link href="/fleet/fuel" className="font-semibold text-brand-fg underline">Fleet → Fuel</Link> and yard tank deliveries in <Link href="/fleet/yard-fuel" className="font-semibold text-brand-fg underline">Fleet → Yard fuel</Link>.</>)}
               </p>
             </div>
           ))}
@@ -425,7 +445,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
               </Field>
             )}
             <Field label="Price per gallon ($)" htmlFor="fuel-price-input" error={fieldError("price")} hint="Leave empty to use the average of your receipts and yard-tank fills.">
-              <Input id="fuel-price-input" name="price" inputMode="decimal" placeholder="3.459" />
+              <Input id="fuel-price-input" name="price" inputMode="decimal" placeholder="e.g. 3.459" />
             </Field>
             <Field label="From" htmlFor="fuel-from" error={fieldError("effective_from")}>
               <DateInput id="fuel-from" name="effective_from" defaultValue={today} />
@@ -440,7 +460,7 @@ export function FuelPanel({ fuel, canEdit, today, timeZone }: { fuel: FuelView; 
           <ul className="mt-4 space-y-1 text-sm" aria-label="Fuel price history">
             {fuel.history.map((h) => (
               <li key={h.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
-                <span className="text-ink">{h.type ? `${h.type === "diesel" ? "Diesel" : "Gasoline"} from` : "From"} {formatDate(h.from)}: {h.mills === null ? "your receipts' and yard-tank fills' average" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${h.note}` : ""}</span>
+                <span className="text-ink">{h.type ? `${h.type === "diesel" ? "Diesel" : "Gasoline"} from` : "From"} {formatDate(h.from)}: {h.mills === null ? "back to the average of your fuel receipts and yard-tank fills" : `${fuelPriceLabel(h.mills)} per gallon`}{h.note ? ` · ${fuelNoteText(h.note)}` : ""}</span>
                 <span className="whitespace-nowrap text-muted tabular">{h.enteredBy}, {formatDateTime(h.enteredAt, timeZone)}</span>
               </li>
             ))}

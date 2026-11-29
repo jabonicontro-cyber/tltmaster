@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { formatDate } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
+import { formatUnitQuantity } from "@/lib/units";
 import { formatTime } from "@/lib/orders/schedule";
 import { uuid } from "@/lib/schemas/common";
 import { requirePagePermission } from "@/server/auth";
@@ -20,7 +21,7 @@ import { can } from "@/lib/permissions";
 import { getTicketEntryWithoutDispatch } from "@/server/data/ticket-jobs";
 import { moduleIsOn } from "@/server/modules";
 import { pitForEntry, type PitRow } from "@/server/data/pit-tickets";
-import { pitTruckKey, shortUnit } from "@/lib/tickets/pit";
+import { materialDiffers, pitQuantity, pitTruckKey } from "@/lib/tickets/pit";
 
 /** A pit ticket "hauled but not ticketed" this entry starts from (PT1): its figures fill the form; the office checks them. */
 async function pitPrefill(pitId: string | undefined, canReview: boolean): Promise<PitRow | null> {
@@ -29,12 +30,19 @@ async function pitPrefill(pitId: string | undefined, canReview: boolean): Promis
   return entry && entry.state === "not_ticketed" ? entry.pit : null;
 }
 
-function PitNotice({ pit }: { pit: PitRow }) {
+function PitNotice({ pit, orderMaterials = [] }: { pit: PitRow; orderMaterials?: string[] }) {
+  // Walkthrough 2026-11-29: a pit row of #57 Stone was entered against a linehaul load without a word.
+  const otherMaterial = materialDiffers(pit.material, orderMaterials);
   return (
-    <div className="mb-5">
+    <div className="mb-5 space-y-3">
       <Notice title={`Filled in from pit ticket ${pit.ticket_number} (${pit.location_name})`}>
-        Date, quantity ({trimNumber(Number(pit.quantity))} {shortUnit(pit.unit_code, pit.unit_text)}) and the paper / scale number come from the pit&apos;s file. Check them against the paper ticket before you submit; the ticket then matches the pit ticket by its number.
+        Date, quantity ({pitQuantity(pit.quantity, pit.unit_code, pit.unit_text)}) and the paper / scale number come from the pit&apos;s file. Check them against the paper ticket before you submit; the ticket is then linked to the pit ticket.
       </Notice>
+      {otherMaterial && (
+        <Notice tone="warning" title="The material is different">
+          The pit&apos;s file says {pit.material}; this order carries {orderMaterials.join(", ")}. Check that this is the right load before you submit.
+        </Notice>
+      )}
     </div>
   );
 }
@@ -83,7 +91,7 @@ export default async function NewTicketPage({ searchParams }: { searchParams: Pr
           <DescriptionList
             items={[
               { label: "Planned", value: `${formatDate(load.load_date)}, ${formatTime(load.start_time)} – ${formatTime(load.end_time)}` },
-              { label: "Planned quantity", value: load.planned_quantity !== null ? `${trimNumber(load.planned_quantity)} ${load.unit_code} (plan only)` : "Not planned" },
+              { label: "Planned quantity", value: load.planned_quantity !== null ? `${formatUnitQuantity(load.planned_quantity, load.unit_code)} (plan only)` : "Not planned" },
               { label: say("Job site"), value: [order.site_label || order.site_line1, order.site_city].filter(Boolean).join(", ") },
               { label: "Order", value: <Link href={`/orders/${order.id}`} className="underline">{order.order_number}</Link> },
             ]}
@@ -108,8 +116,9 @@ export default async function NewTicketPage({ searchParams }: { searchParams: Pr
               </Notice>
             </div>
           )}
-          {pit && <PitNotice pit={pit} />}
+          {pit && <PitNotice pit={pit} orderMaterials={lines.map((l) => l.description)} />}
           <TicketForm
+            pitTicketId={pit?.id}
             mode="new"
             loadId={load.id}
             orderId={order.id}

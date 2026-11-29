@@ -7,7 +7,8 @@ import { isOperationalDate, OPERATIONAL_DATE_MESSAGE } from "@/lib/dates";
 
 export const WO_STATUSES = {
   reported: "Reported",
-  triaged: "Triaged",
+  // "Triaged" in the database; "Reviewed" on screen (plain words, mechanic walkthrough 2026-11-29).
+  triaged: "Reviewed",
   scheduled: "Scheduled",
   in_progress: "In progress",
   awaiting_parts: "Awaiting parts",
@@ -68,7 +69,7 @@ export function nextStatuses(status: WoStatus, safetyCritical: boolean): WoStatu
 }
 
 export const STATUS_ACTION_LABELS: Partial<Record<WoStatus, string>> = {
-  triaged: "Mark triaged",
+  triaged: "Mark as reviewed",
   scheduled: "Mark scheduled",
   in_progress: "Start work",
   awaiting_parts: "Waiting for parts",

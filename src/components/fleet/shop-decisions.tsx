@@ -63,7 +63,7 @@ export function BackFromShopPrompt({ units, canReturn, wording = "done" }: { uni
                 ? parkedAfterJobMessage(u.kind, u.unit_number, canReturn)
                 : `All shop work on ${name} is done. Put it back in service?`}</p>
               <p className="text-muted">
-                A person took it out of service{u.out_of_service_reason ? ` (${u.out_of_service_reason})` : ""}, so it does not come back by itself.
+                A person took it out of service, so it does not come back by itself.{u.out_of_service_reason ? ` Reason given: ${u.out_of_service_reason.replace(/[.\s]+$/, "")}.` : ""}
                 {u.work_order_id && u.work_order_number ? <> Last job: <Link href={`/maintenance/work-orders/${u.work_order_id}`} className="underline">{u.work_order_number}</Link>.</> : null}
                 {!canReturn && wording !== "parked" ? " Ask the office or the shop to put it back in service." : ""}
               </p>
