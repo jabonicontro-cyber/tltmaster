@@ -38,13 +38,18 @@ export interface MarkupRow {
   entered_at: string;
 }
 
-export interface FuelPriceRow { id: string; price_mills: number | null; effective_from: string; note: string; entered_by: string | null; entered_at: string }
+export interface FuelPriceRow { id: string; price_mills: number | null; effective_from: string; note: string; entered_by: string | null; entered_at: string; fuel_type?: "diesel" | "gasoline" }
 export interface MpgRow { id: string; truck_id: string; mpg: number | null; entered_by: string | null; entered_at: string }
 
 export interface FuelStatus {
   on: string;
-  price: { price_mills: number | null; source: "entered" | "receipts" | "unknown"; receipts: number; gallons: number | null; entered_from: string | null };
-  trucks: Array<{ truck_id: string; unit_number: string; mpg: number | null; source: "typed" | "receipts" | "unknown"; miles: number | null; gallons: number | null; receipts: number; reason: string | null }>;
+  /** receipts / yard / receipts_yard: the 14-day average of receipts and yard-tank fills (FUEL3, 20261120026500). */
+  price: { price_mills: number | null; source: "entered" | "receipts" | "yard" | "receipts_yard" | "unknown"; receipts: number; gallons: number | null; entered_from: string | null };
+  /** Yard-tank fills with a known cost in the same 14 days; absent before 20261120026500. */
+  yard?: { fills: number; gallons: number };
+  /** The price per fuel type (FUEL3 Q1); absent before 20261120026500 (then `price` is the company's one price). */
+  prices?: Record<"diesel" | "gasoline", FuelStatus["price"] & { trucks: number; yard: { fills: number; gallons: number } }>;
+  trucks: Array<{ truck_id: string; unit_number: string; fuel_type?: "diesel" | "gasoline"; mpg: number | null; source: "typed" | "receipts" | "yard" | "receipts_yard" | "unknown"; miles: number | null; gallons: number | null; receipts: number; reason: string | null }>;
 }
 
 async function guarded<T>(access: Access, run: () => Promise<{ data: T | null; error: { code?: string; message: string } | null }>): Promise<CostsLoad<T>> {
@@ -93,7 +98,9 @@ export async function fuelHistory(access: Access): Promise<CostsLoad<{ prices: F
   const supabase = await createClient();
   return guarded(access, async () => {
     const [p, m] = await Promise.all([
-      supabase.from("fuel_price_entries").select("id, price_mills, effective_from, note, entered_by, entered_at").order("effective_from", { ascending: false }).order("entered_at", { ascending: false }).limit(50),
+      // fuel_type exists from 20261120026500 (FUEL3); before it, every entry is the company's one price.
+      supabase.from("fuel_price_entries").select("id, price_mills, effective_from, note, entered_by, entered_at, fuel_type").order("effective_from", { ascending: false }).order("entered_at", { ascending: false }).limit(50)
+        .then((r) => (r.error && notInstalled(r.error) ? supabase.from("fuel_price_entries").select("id, price_mills, effective_from, note, entered_by, entered_at").order("effective_from", { ascending: false }).order("entered_at", { ascending: false }).limit(50) : r)),
       supabase.from("truck_mpg_entries").select("id, truck_id, mpg, entered_by, entered_at").order("entered_at", { ascending: false }).limit(200),
     ]);
     const error = p.error ?? m.error;

@@ -7,15 +7,17 @@ import { EmptyState, ErrorState, Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
 import {
-  groupProfit, missingLabel, milesLabel, percentLabel, profitTotals, PROFIT_GROUP_LABELS, PROFIT_GROUPS, sortLoadsByMargin, weekStart,
+  fuelPriceLabel, groupProfit, missingLabel, milesLabel, percentLabel, profitTotals, PROFIT_GROUP_LABELS, PROFIT_GROUPS, sortLoadsByMargin, weekStart,
   type ProfitGroupBy, type ProfitLoad,
 } from "@/lib/costs/calc";
 import { addDays, formatDate } from "@/lib/dates";
+import { fuelPriceShortLabel } from "@/lib/fuel/yard";
 import { formatCents } from "@/lib/money";
 import { canManageCosts } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
 import { ordersBelowMarkup, profitLoads } from "@/server/data/costs";
 import { businessToday } from "@/server/data/settings";
+import { truckFuelTypes } from "@/server/data/yard-fuel";
 
 export const metadata = { title: "Profit" };
 
@@ -47,7 +49,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
   const by: ProfitGroupBy = (PROFIT_GROUPS as readonly string[]).includes(sp.by ?? "") ? (sp.by as ProfitGroupBy) : "load";
   const from = period === "week" ? weekStart(today) : addDays(today, -(Number(period) - 1));
   const to = today;
-  const [loads, below] = await Promise.all([profitLoads(access, from, to), ordersBelowMarkup(access, 20)]);
+  const [loads, below, fuelTypes] = await Promise.all([profitLoads(access, from, to), ordersBelowMarkup(access, 20), truckFuelTypes().catch(() => null)]);
   const href = (p: { period?: string; by?: string }) => {
     const q = new URLSearchParams();
     const pp = p.period ?? period;
@@ -84,7 +86,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
       ) : loads.state !== "ok" ? (
         <ErrorState title="Profit could not be loaded" description="No figures are shown rather than guessed. Try again in a moment." />
       ) : (
-        <ProfitBody loads={loads.data} by={by} href={href} edit={edit} />
+        <ProfitBody loads={loads.data} by={by} href={href} edit={edit} fuelTypes={fuelTypes} />
       )}
 
       {below.state === "ok" && (
@@ -124,7 +126,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
   );
 }
 
-function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: ProfitGroupBy; href: (p: { by?: string }) => string; edit: boolean }) {
+function ProfitBody({ loads, by, href, edit, fuelTypes }: { loads: ProfitLoad[]; by: ProfitGroupBy; href: (p: { by?: string }) => string; edit: boolean; fuelTypes: Map<string, "diesel" | "gasoline"> | null }) {
   const t = profitTotals(loads);
   const incomplete = loads.filter((l) => !l.complete);
   const reasons = new Map<string, number>();
@@ -175,7 +177,7 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
       {loads.length === 0 ? (
         <Card><CardBody><EmptyState title="No delivered loads in this period" description="Profit appears here once tickets for delivered loads are accepted. Choose a longer period above." icon={<TrendingDown />} /></CardBody></Card>
       ) : by === "load" ? (
-        <LoadTable loads={sortLoadsByMargin(loads)} />
+        <LoadTable loads={sortLoadsByMargin(loads)} fuelTypes={fuelTypes} />
       ) : (
         <GroupTable by={by} groups={groupProfit(loads, by)} />
       )}
@@ -183,13 +185,13 @@ function ProfitBody({ loads, by, href, edit }: { loads: ProfitLoad[]; by: Profit
       <p className="text-xs text-muted">
         Revenue: accepted tickets × the agreed rate (actual). Material: delivered quantity × your cost on the delivery day at the order&apos;s pickup location (actual).
         Time: planned hours × your truck and driver rates (estimated). Fixed: your cost per load (estimated). Fuel: miles × the fuel price ÷ the truck&apos;s miles per gallon
-        (estimated); miles are GPS miles when a GPS provider is connected, otherwise straight-line from the pickup to the job site to the truck&apos;s next pickup (or back to the yard after its last load), with no padding.
+        (estimated); the fuel price is your entered price, or the 14-day average of your fuel receipts and yard-tank fills (each fill at its tank&apos;s average cost); miles are GPS miles when a GPS provider is connected, otherwise straight-line from the pickup to the job site to the truck&apos;s next pickup (or back to the yard after its last load), with no padding.
       </p>
     </div>
   );
 }
 
-function LoadTable({ loads }: { loads: ProfitLoad[] }) {
+function LoadTable({ loads, fuelTypes }: { loads: ProfitLoad[]; fuelTypes: Map<string, "diesel" | "gasoline"> | null }) {
   return (
     <Card>
       <CardHeader title="Each load" description="Lowest margin first; incomplete loads after them." />
@@ -220,6 +222,9 @@ function LoadTable({ loads }: { loads: ProfitLoad[] }) {
                 <Td align="right" label="Fuel">
                   <Figure value={money(l.fuelCents)} missing="Not known" />
                   <span className="block max-w-48 text-xs text-muted">{l.miles !== null ? `${l.miles} mi, ${milesLabel(l)}` : milesLabel(l)}</span>
+                  {l.fuelPriceMills !== null && fuelPriceShortLabel(l.fuelPriceSource) && (
+                    <span className="block max-w-48 text-xs text-muted" data-testid="profit-fuel-price">{fuelPriceLabel(l.fuelPriceMills)}/gal{fuelTypes && l.truckId ? ` ${fuelTypes.get(l.truckId) ?? "diesel"}` : ""}, {fuelPriceShortLabel(l.fuelPriceSource)}</span>
+                  )}
                 </Td>
                 <Td align="right" label="Profit" className={cn("font-semibold", (l.profitCents ?? 0) < 0 && "text-critical")}>
                   {l.complete ? <span className="tabular">{formatCents(l.profitCents!)}</span> : <span className="font-normal text-muted">Incomplete</span>}

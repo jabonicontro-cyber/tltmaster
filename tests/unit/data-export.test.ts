@@ -73,7 +73,10 @@ describe("data export helpers", () => {
 
   it("lists every spreadsheet once in the README", () => {
     const text = readme("Demo Co", "2026-11-17", { customers: 3 });
-    for (const s of EXPORT_SHEETS) expect(text).toContain(s.file);
+    // Sheets added by a later database update (`counted`, FUEL3 yard fuel) are listed once the database counts them.
+    for (const s of EXPORT_SHEETS.filter((x) => !x.counted)) expect(text).toContain(s.file);
+    expect(text).not.toContain("yard-fuel-tanks.csv");
+    expect(readme("Demo Co", "2026-11-17", { customers: 3, yard_fuel_tanks: 2 })).toContain("yard-fuel-tanks.csv");
     expect(text).toContain("(3)");
     expect(new Set(EXPORT_SHEETS.map((s) => s.file)).size).toBe(EXPORT_SHEETS.length);
     expect(text).not.toMatch(/—/);

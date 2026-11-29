@@ -191,6 +191,29 @@ export const FEATURES: Feature[] = [
     verified: "2026-11-28",
   },
   {
+    // FUEL3 (owner 2026-11-28). Not published: publishing is the owner's decision, and the database update
+    // (20261120026500) is not on the hosted database yet.
+    id: "yard-fuel-tanks",
+    name: "Yard fuel tanks",
+    category: "fleet",
+    problem: "Diesel is delivered to the yard tank, drivers fill up from it all week, and nobody knows what each truck burned, what it cost, or whether the tank adds up.",
+    how: "The company records its tanks and each supplier delivery from the invoice. Drivers tap Filled from yard tank on My Day (it works without signal), the office corrects what was missed, and a weekly tank reading is compared with what was delivered and pumped.",
+    value: "Every gallon from the yard tank is charged to its truck at the tank's average cost and counts in fuel cost and profit; gaps in the tank are shown, not guessed at.",
+    points: [
+      "Average cost per gallon from the deliveries, charged to each fill",
+      "Fills from My Day in a few taps, also offline",
+      "Weekly tank check: the gap is always shown; over your threshold it goes to Fuel to check",
+      "Fuel prices and costs only for people the owner allows",
+    ],
+    limitations: ["Needs a database update before it can be used", "Readings are entered by hand (gallons or percent full); no tank sensors"],
+    status: "in_demo",
+    published: false,
+    routes: ["/fleet/yard-fuel", "/driver"],
+    screenshots: [],
+    related: ["fuel-ifta", "costs-markup-profit"],
+    verified: "2026-11-29",
+  },
+  {
     id: "parts-inventory",
     name: "Shop parts",
     category: "fleet",

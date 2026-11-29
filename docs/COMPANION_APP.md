@@ -252,6 +252,10 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
   - *Sign-out.* Sign-out removes the saved day, the queue and the photos kept with it. If anything is still waiting, the driver is told how
     many items will be deleted first. Items belong to the person who made them and are never sent under someone
     else's sign-in.
+  - *Yard tank fills (FUEL3, 20261120026500).* "Filled from yard tank" on My Day (tank, truck, gallons from the pump,
+    optional odometer and meter photo) is kept on the phone without signal like a problem report: it keeps the moment it
+    was tapped and its submission key (the outbox id), so a replay records one fill; its meter photo is sent after it.
+    The database accepts a phone fill up to 48 hours after the tap, only for a truck the driver may fuel that day.
   - *Not offline.* Messages, inspection defect photos, fuel and trip sheets, time off and anything for another day
     still need signal. Proof of delivery at a stop (MK2, 2026-11-14) too: without signal nothing is sent, the stop says
     "Not sent: no signal", and the photo waits on that screen (not saved on the phone) to go with Retry or as soon as

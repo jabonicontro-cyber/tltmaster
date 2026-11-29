@@ -16,8 +16,9 @@ import type { Stop } from "@/lib/dispatch/wait-times";
  * mistake: "Mistake on my ticket" (TM1), sent like a problem report, with its one optional photo after it.
  * scan: a ticket photo taken with "Scan ticket" without signal (SCAN1). It is never sent by itself: nothing is saved
  * until the driver confirms, so My Day shows it as "Ticket photo waiting to be checked" until they do.
+  * yard_fill: "Filled from yard tank" (FUEL3), sent with its submission key, its optional meter photo after it.
  */
-export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake" | "scan";
+export type OutboxKind = "ticket" | "inspection" | "stop" | "report" | "mistake" | "scan" | "yard_fill";
 
 export interface OutboxItem {
   /** Also the idempotency key sent with the item. */

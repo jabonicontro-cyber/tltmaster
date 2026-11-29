@@ -89,12 +89,18 @@ export async function CostsTab({ tab, access, today, timeZone }: { tab: CostTab;
   const typed = new Map<string, number | null>();
   for (const e of history.data.mpg) if (!typed.has(e.truck_id)) typed.set(e.truck_id, e.mpg);
   const fuel: FuelView = {
-    price: { mills: status.data.price.price_mills, source: status.data.price.source, receipts: status.data.price.receipts, gallons: status.data.price.gallons, from: status.data.price.entered_from },
+    // One price per fuel type once 20261120026500 is in (FUEL3 Q1); the company's one price before.
+    prices: status.data.prices
+      ? (["diesel", "gasoline"] as const).map((type) => {
+        const p = status.data.prices![type];
+        return { type, trucks: Number(p.trucks), mills: p.price_mills, source: p.source, receipts: p.receipts, gallons: p.gallons, from: p.entered_from };
+      })
+      : [{ type: null, trucks: null, mills: status.data.price.price_mills, source: status.data.price.source, receipts: status.data.price.receipts, gallons: status.data.price.gallons, from: status.data.price.entered_from }],
     trucks: status.data.trucks.map((t) => ({
-      id: t.truck_id, unit: t.unit_number, mpg: t.mpg === null ? null : Number(t.mpg), source: t.source, miles: t.miles === null ? null : Number(t.miles),
+      id: t.truck_id, unit: t.unit_number, fuelType: t.fuel_type ?? null, mpg: t.mpg === null ? null : Number(t.mpg), source: t.source, miles: t.miles === null ? null : Number(t.miles),
       gallons: t.gallons === null ? null : Number(t.gallons), reason: t.reason, typed: typed.get(t.truck_id) ?? null,
     })),
-    history: history.data.prices.map((p) => ({ id: p.id, mills: p.price_mills, from: p.effective_from, note: p.note, enteredBy: nameOf(names, p.entered_by), enteredAt: p.entered_at })),
+    history: history.data.prices.map((p) => ({ id: p.id, mills: p.price_mills, from: p.effective_from, note: p.note, enteredBy: nameOf(names, p.entered_by), enteredAt: p.entered_at, type: status.data.prices ? p.fuel_type ?? "diesel" : null })),
   };
   return <FuelPanel fuel={fuel} canEdit={canEdit} today={today} timeZone={timeZone} />;
 }

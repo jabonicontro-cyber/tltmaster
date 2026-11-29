@@ -84,6 +84,17 @@ async function costSamples(company: string) {
   return { defaults: Number(r.defaults), fuel: Number(r.fuel), mpg: Number(r.mpg), trucks: Number(r.trucks), materialCosts: Number(r.material_costs), pricedMaterials: Number(r.priced) };
 }
 
+/** FUEL3 demo yard fuel samples of a company (20261120026500). */
+async function yardSamples(company: string) {
+  const r = (await q<Record<string, string>>(
+    `select (select count(*) from public.yard_fuel_tanks where company_id = $1) tanks,
+            (select count(*) from public.yard_fuel_deliveries where company_id = $1) deliveries,
+            (select count(*) from public.yard_fuel_fills where company_id = $1) fills,
+            (select count(*) from public.yard_fuel_fills f join public.yard_fuel_fill_costs c on c.id = f.id where f.company_id = $1 and c.cost_cents is null) unpriced,
+            (select count(*) from public.yard_fuel_readings where company_id = $1) readings`, [company])).rows[0];
+  return { tanks: Number(r.tanks), deliveries: Number(r.deliveries), fills: Number(r.fills), unpriced: Number(r.unpriced), readings: Number(r.readings) };
+}
+
 /** A copy of one row (stored columns only), with some values replaced by SQL expressions over the original `o`. */
 async function copyRow(table: string, where: string, params: unknown[], set: Record<string, string>): Promise<string[]> {
   const cols = (await q<{ attname: string }>(
@@ -494,9 +505,26 @@ describe.skipIf(!available)("demo feature samples", () => {
     // gallon for every own truck but one, and material costs when the demo sells priced materials.
     const costs = await costSamples(w.company);
     expect(costs.defaults).toBe(1);
-    expect(costs.fuel).toBe(1);
+    // FUEL3 (20261120026500) adds "back to receipts and yard tank" after FIN1's sample price, so yard fills feed the price.
+    expect(costs.fuel).toBe(2);
     expect(costs.mpg).toBe(Math.max(0, costs.trucks - 1));
     expect(costs.materialCosts > 0).toBe(costs.pricedMaterials > 0);
+    // Yard fuel tanks (FUEL3): a sample diesel tank (and a gas tank only when the demo has a gasoline truck), priced deliveries, fills on the last weekdays charged at the tank's
+    // average cost, weekly readings and exactly one gap on Fuel to check (the owner sees it; the price uses the yard).
+    const yard = await yardSamples(w.company);
+    const gasTrucks = Number((await q<{ n: string }>("select count(*) n from public.trucks where company_id = $1 and active and fuel_type = 'gasoline'", [w.company])).rows[0].n);
+    expect(yard.tanks).toBe(gasTrucks > 0 ? 2 : 1);
+    // Diesel fills go only to diesel trucks.
+    expect((await q("select 1 from public.yard_fuel_fills f join public.yard_fuel_tanks k on k.id = f.tank_id join public.trucks t on t.id = f.truck_id where f.company_id = $1 and k.fuel_type <> t.fuel_type", [w.company])).rowCount).toBe(0);
+    expect(yard.deliveries).toBeGreaterThanOrEqual(2);
+    expect(yard.fills).toBeGreaterThan(10);
+    expect(yard.unpriced).toBe(0);
+    expect(yard.readings).toBeGreaterThanOrEqual(2);
+    const toCheck = (await as(w.owner).rpc("yard_fuel_to_check")).data as { open: number; items: Array<{ gap: number }> };
+    expect(toCheck.open).toBe(1);
+    expect(toCheck.items[0].gap).toBeLessThan(-100);
+    const fuelNow = (await as(w.owner).rpc("fuel_cost_status", {})).data as { price: { source: string; price_mills: number | null } };
+    expect(["yard", "receipts_yard"]).toContain(fuelNow.price.source);
     // Inspections (B132): pre-trips on past weekdays, none today, one minor defect with its inspection work order.
     const insp = await q<{ n: string; today: string; defects: string; wo: string }>(
       `select count(*) n, count(*) filter (where inspected_on = (now() at time zone coalesce((select timezone from public.company_settings where company_id = $1), 'America/Chicago'))::date) today,
@@ -607,6 +635,7 @@ describe.skipIf(!available)("demo feature samples", () => {
     const costsBefore = await costSamples(w.company);
     await ensureFeatureSamples(as(w.owner), todayIn(TZ));
     expect(await costSamples(w.company)).toEqual(costsBefore); // FIN1 cost samples: added once
+    expect(await yardSamples(w.company)).toEqual(yard); // FUEL3: a repeat the same day adds nothing
     const partCostAgain = await q<{ n: string }>("select count(*) n from public.work_order_costs where company_id = $1 and kind = 'part'", [w.company]);
     expect(Number(partCostAgain.rows[0].n)).toBe(1);
     const onceEach = await q<{ price: string; drafts: string; limits: string }>(
@@ -1002,5 +1031,8 @@ describe.skipIf(!available)("demo feature samples", () => {
     // Closed day sample (CD1): refused for a real company, which gets no sample closure.
     expect((await as(w.realOwner).rpc("demo_closed_day_sample")).error?.code).toBe("42501");
     expect((await q("select 1 from public.closed_days where company_id = $1 and is_sample", [TOP_LINE])).rowCount).toBe(0);
+    // Yard fuel samples (FUEL3): refused for a real company, which gets no sample tank.
+    expect((await as(w.realOwner).rpc("demo_yard_fuel_samples")).error?.code).toBe("42501");
+    expect((await q("select 1 from public.yard_fuel_tanks where company_id = $1 and name like '%(sample)'", [TOP_LINE])).rowCount).toBe(0);
   }, 60_000);
 });

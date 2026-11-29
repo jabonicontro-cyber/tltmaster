@@ -3,6 +3,7 @@
 import { toast } from "sonner";
 import { reportTicketMistake, submitDriverTicket, submitFieldReport } from "@/app/(app)/driver/actions";
 import { submitInspection } from "@/app/(app)/fleet/inspections/actions";
+import { recordYardFill } from "@/app/(app)/fleet/yard-fuel/actions";
 import { markStopAt } from "@/app/(app)/reports/wait-times/actions";
 import { dataUrlToBlob } from "@/lib/files/phone-photo";
 import { isNetworkError, photosSent, readPhoto, sentSummary, type OutboxItem, type SendOutcome } from "./store";
@@ -123,6 +124,21 @@ export async function sendQueued(item: OutboxItem, opts: { quiet?: boolean } = {
           const up = await upload("/driver/mistake-photo", { report: rep.data.reportId }, kept.data);
           if (!up.ok && up.network) return { sent: false, network: true };
           if (!up.ok) note = "The photo could not be added: show the paper ticket to the office.";
+          photosSent(item.id, [key], item.payload);
+        }
+      }
+      r = rep;
+    } else if (item.kind === "yard_fill") {
+      // "Filled from yard tank" (FUEL3): the fill keeps the moment it was tapped and its submission key (the item id), so
+      // a retry records nothing twice; then its one kept meter photo (a refused photo never undoes the fill).
+      const rep = await recordYardFill({ ...(p as Parameters<typeof recordYardFill>[0]), submissionKey: item.id, myDay: true });
+      if (rep.ok) {
+        for (const key of item.photos ?? []) {
+          const kept = readPhoto(key, item.userId);
+          if (!kept) continue;
+          const up = await upload("/fleet/yard-fuel/photo", { kind: "fill", id: rep.data.fillId }, kept.data);
+          if (!up.ok && up.network) return { sent: false, network: true };
+          if (!up.ok) note = "The meter photo could not be added.";
           photosSent(item.id, [key], item.payload);
         }
       }

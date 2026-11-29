@@ -218,6 +218,11 @@ export async function ensureFeatureSamples(db: Db, today: string): Promise<Sampl
   // days ago, so open orders priced before show the cost-increase warning), markups, an entered fuel price and typed miles
   // per gallon for all but one truck (its loads read "fuel cost not known"). Each part once per demo.
   note("costs, markups and fuel", await rpcCount(db, "demo_cost_samples"));
+  // Yard fuel tanks (FUEL3, 20261120026500), after the cost samples: a sample diesel and gas tank with priced deliveries,
+  // drivers' fills over the last 19 days (topped up at each Refresh, once per day), weekly tank checks with one gap on
+  // Fuel to check, and the fuel price back to receipts and yard tank after FIN1's sample price (only while that sample
+  // price is the latest entry). Demo companies only (the database refuses a real company).
+  note("yard fuel tanks", await rpcCount(db, "demo_yard_fuel_samples"));
   // Stops (MK2): one of today's assigned orders makes two deliveries from its pickup, with appointment windows and
   // reference numbers, so the order page, the board and the driver's card show stops. Once per demo.
   note("order stops", await orderStopSamples(db, today));
