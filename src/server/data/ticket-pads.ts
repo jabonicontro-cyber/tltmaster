@@ -68,11 +68,14 @@ export async function getPadRange(id: string): Promise<PadRange | null> {
   return { ...r, first_number: Number(r.first_number), last_number: Number(r.last_number) };
 }
 
-/** The company as printed on a ticket: name, phone and logo from Settings (the person's own company). */
+/**
+ * The company as printed on a ticket: the name the app shows for the company (companyName, companies.name: the same
+ * source as the app header and invoices, src/server/data/company-name.ts), phone and logo from Settings.
+ */
 export async function printedCompany(companyId: string | null, fallbackName: string | null): Promise<PrintedCompany> {
   const s = await getSettings().catch(() => null);
   return {
-    name: s?.company_name || fallbackName || "",
+    name: fallbackName?.trim() || s?.company_name || "",
     phone: s?.phone ?? "",
     logoUrl: s?.has_logo && companyId ? `/brand/logo?c=${companyId}&v=${encodeURIComponent(s.updated_at)}` : "",
   };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agingBucket, balanceCents, invoiceState, parseAmountCents, receivablesAging, type InvoiceLite } from "@/lib/billing/invoices";
+import { agingBucket, balanceCents, invoiceState, parseAmountCents, paymentLabel, receivablesAging, type InvoiceLite } from "@/lib/billing/invoices";
 
 const inv = (o: Partial<InvoiceLite>): InvoiceLite => ({ id: "i", status: "issued", customer_id: "c1", customer_name: "Alder Paving", total_cents: 10000, due_date: "2026-10-31", payments: [], ...o });
 
@@ -51,5 +51,15 @@ describe("invoices for several orders (UX10)", () => {
     expect(ordersWord("ORD-1001")).toBe("order");
     expect(ordersWord("ORD-1001, ORD-1002", true)).toBe("Orders");
     expect(defaultInvoiceEmail({ number: "INV-1", order_number: "ORD-1, ORD-2", bill_to: { name: "Acme" } }, "$10.00", "Dec 1", "Co").message).toContain("for orders ORD-1, ORD-2:");
+  });
+});
+
+describe("payment label (walkthrough 2026-11-29: \"Check #CHK 20817\")", () => {
+  it("adds # only before a plain number", () => {
+    expect(paymentLabel("check", "20817")).toBe("Check #20817");
+    expect(paymentLabel("check", "CHK 20817")).toBe("Check CHK 20817");
+    expect(paymentLabel("check", "#20817")).toBe("Check #20817");
+    expect(paymentLabel("ach", "")).toBe("ACH / bank transfer");
+    expect(paymentLabel("weird", null, "payment")).toBe("payment");
   });
 });

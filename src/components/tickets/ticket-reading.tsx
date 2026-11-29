@@ -61,7 +61,7 @@ export function TicketReading({ ticketId, photos, ai, correctHref }: { ticketId:
             <Button variant="secondary" size="sm" onClick={read} loading={busy} disabled={busy || !photoId}>{view ? "Read again" : "Read the photo"}</Button>
           </div>
         ) : (
-          <span className="text-xs font-semibold text-muted">AI: {ai.label}</span>
+          <span className="text-xs font-semibold text-muted">AI reading is off for this company</span>
         )}
       </div>
       {!ai.canRun && (

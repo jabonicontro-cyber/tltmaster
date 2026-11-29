@@ -306,6 +306,10 @@ describe("the pad ticket number on a delivery ticket (owner decision 2026-11-28:
       expect((await row(s, plain.ticket_id)).pad_number).toBeNull();
       // Only digits.
       expect((await pgError(w.submit(w.loads[2], { pad_number: "A12" }))).code).toBe("22023");
+      // Printed numbers have no zeros in front: "01001" is refused, never stored as 1001 (20261120027000).
+      const zero = await pgError(w.submit(w.loads[2], { pad_number: `0${w.pad.first_number}` }));
+      expect(zero.code).toBe("22023");
+      expect(zero.message).toMatch(/no zeros in front/);
     });
   });
 

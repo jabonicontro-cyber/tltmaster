@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
-import { PAYMENT_METHODS, STATE_LABEL, balanceCents, defaultInvoiceEmail, invoiceState, ordersWord, overdueNeverSent, paidCents } from "@/lib/billing/invoices";
+import { STATE_LABEL, paymentLabel, balanceCents, defaultInvoiceEmail, invoiceState, ordersWord, overdueNeverSent, paidCents } from "@/lib/billing/invoices";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { formatCents } from "@/lib/money";
@@ -154,7 +154,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                   {inv.payments.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-sm sm:px-6">
                       <span className={p.voided_at ? "font-semibold tabular line-through" : "font-semibold tabular"}>{formatCents(p.amount_cents)}</span>
-                      <span>{PAYMENT_METHODS[p.method]}{p.reference ? ` #${p.reference}` : ""}</span>
+                      <span>{paymentLabel(p.method, p.reference)}</span>
                       <span className="text-muted">received {formatDate(p.received_on)} · recorded by {p.recorded_by ? names[p.recorded_by] ?? "Former user" : "–"}</span>
                       {p.note && <span className="text-muted">· {p.note}</span>}
                       {p.voided_at ? (

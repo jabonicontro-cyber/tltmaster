@@ -94,7 +94,10 @@ export function timeOfDay(value: string | null | undefined, timeZone: string): s
 export function padNumberError(value: string | null | undefined): string | null {
   const v = (value ?? "").trim();
   if (!v) return null;
-  return /^\d{1,9}$/.test(v) && Number(v) >= 1 ? null : "The pad ticket number is the red number on your printed blank ticket: digits only.";
+  // Printed pad numbers never start with 0 (walkthrough 2026-11-29: "01001" was saved as 1001 without a word). The
+  // database refuses them too (ticket_pad_number_apply, 20261120027000).
+  if (/^0\d*$/.test(v)) return "Pad ticket numbers have no zeros in front: type the red number exactly as printed, for example 1001.";
+  return /^[1-9]\d{0,8}$/.test(v) ? null : "The pad ticket number is the red number on your printed blank ticket: digits only.";
 }
 
 /** Pages a count prints on. */

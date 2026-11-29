@@ -8,7 +8,7 @@ import { LiveFilterForm } from "@/components/ui/live-filter-form";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
-import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/billing/invoices";
+import { paymentLabel } from "@/lib/billing/invoices";
 import { payableCents, ticketState } from "@/lib/billing/ticket-payments";
 import { formatDate } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
@@ -101,7 +101,7 @@ export default async function TicketPaymentsPage({ searchParams }: { searchParam
                   <CardHeader
                     title={applying ? "Apply credit" : `Record a payment from ${customerName ?? "this customer"}`}
                     description={applying
-                      ? `${formatCents(applying.unapplied_cents)} left from the ${PAYMENT_METHODS[applying.method as PaymentMethod] ?? "payment"}${applying.reference ? ` #${applying.reference}` : ""} received ${formatDate(applying.received_on)}.`
+                      ? `${formatCents(applying.unapplied_cents)} left from the ${paymentLabel(applying.method, applying.reference, "payment")} received ${formatDate(applying.received_on)}.`
                       : say("Choose the tickets it pays. A ticket can be paid in part; anything not applied is kept as credit.")}
                     actions={applying ? <ButtonLink href={`/billing/payments?customer=${customerId}`} variant="ghost" size="sm">Record a new payment instead</ButtonLink> : undefined}
                   />
@@ -135,7 +135,7 @@ export default async function TicketPaymentsPage({ searchParams }: { searchParam
                         <div className="min-w-0 flex-1">
                           <p className="flex flex-wrap items-center gap-2">
                             <span className={p.voided ? "font-medium text-muted line-through" : "font-medium tabular-nums text-ink"}>{formatCents(p.amount_cents)}</span>
-                            <span>{PAYMENT_METHODS[p.method as PaymentMethod] ?? p.method}{p.reference ? ` #${p.reference}` : ""}</span>
+                            <span>{paymentLabel(p.method, p.reference, p.method)}</span>
                             <span className="text-muted">received {formatDate(p.received_on)}</span>
                             {p.voided ? <Badge tone="gray">Voided</Badge> : p.unapplied_cents > 0 ? <Badge tone="amber">{formatCents(p.unapplied_cents)} credit</Badge> : <Badge tone="green">Applied</Badge>}
                           </p>

@@ -127,7 +127,7 @@ export function CompanySettingsForm({ settings, canEdit }: { settings: CompanySe
   }, []);
   return (
     <>
-      <CardHeader title="Company" description="Shown on quotes and other documents. Already-sent quotes keep the details they were sent with." />
+      <CardHeader title="Company" description="Shown on quotes; already-sent quotes keep the details they were sent with. Printed tickets, invoices and payment reminders carry the company name shown at the top of the app, with this phone, address and logo." />
       <CardBody>
         <form onSubmit={onSubmit} className="space-y-6" noValidate>
           <FormError message={formError} />

@@ -6,6 +6,17 @@ export type PaymentMethod = "check" | "ach" | "card" | "cash" | "other";
 
 export const PAYMENT_METHODS: Record<PaymentMethod, string> = { check: "Check", ach: "ACH / bank transfer", card: "Card", cash: "Cash", other: "Other" };
 
+/**
+ * A payment as shown: "Check #20817", or "Check CHK 20817" when the reference already carries its own letters or "#"
+ * (walkthrough 2026-11-29: "Check #CHK 20817"). The reference is shown as typed.
+ */
+export function paymentLabel(method: string, reference: string | null | undefined, fallback = "Payment"): string {
+  const name = PAYMENT_METHODS[method as PaymentMethod] ?? fallback;
+  const ref = (reference ?? "").trim();
+  if (!ref) return name;
+  return /^\d/.test(ref) ? `${name} #${ref}` : `${name} ${ref}`;
+}
+
 export interface InvoicePaymentLite { amount_cents: number; voided_at: string | null }
 export interface InvoiceLite {
   id: string;

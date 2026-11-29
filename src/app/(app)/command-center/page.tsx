@@ -529,7 +529,16 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         actions={
           <>
             <RefreshButton />
-            {uses("quotes.edit") && <ButtonLink href="/quotes/new" icon={<Plus className="size-4" />}>New quote</ButtonLink>}
+            {/* The main button is the role's own main work (walkthrough 2026-11-29): the office checks tickets and bills
+                (Billing), others who quote start a quote. A quote stays one click away for the office, as a secondary button. */}
+            {access.role === "office" && uses("billing.view") ? (
+              <>
+                {uses("quotes.edit") && <ButtonLink href="/quotes/new" variant="secondary" icon={<Plus className="size-4" />}>New quote</ButtonLink>}
+                <ButtonLink href="/billing">Open billing</ButtonLink>
+              </>
+            ) : (
+              uses("quotes.edit") && <ButtonLink href="/quotes/new" icon={<Plus className="size-4" />}>New quote</ButtonLink>
+            )}
           </>
         }
       />

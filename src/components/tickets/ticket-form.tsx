@@ -16,6 +16,7 @@ import { trimNumber } from "@/lib/fleet/labels";
 import { quantityError, unitRequiresWhole } from "@/lib/tickets/rules";
 import { adaptWording } from "@/lib/industry";
 import type { UnitRow } from "@/server/data/types";
+import { unitWord } from "@/lib/units";
 import { correctTicket, submitTicket, type TicketInput } from "@/app/(app)/tickets/actions";
 import { correctTicketWithoutDispatch } from "@/app/(app)/tickets/job-actions";
 
@@ -53,9 +54,11 @@ interface Props {
   industry?: string;
   /** A ticket entered without dispatch (MOD1): time, truck and driver are optional. */
   withoutDispatch?: boolean;
+  /** Entered from a pit ticket "hauled but not ticketed" (PT1): the new ticket is linked to it once it is submitted. */
+  pitTicketId?: string;
 }
 
-export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, units, trucks, trailers, drivers, assignment, cancelHref, industry, withoutDispatch = false }: Props) {
+export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, units, trucks, trailers, drivers, assignment, cancelHref, industry, withoutDispatch = false, pitTicketId }: Props) {
   const router = useRouter();
   const say = (text: string) => adaptWording(text, industry);
   const [v, setV] = useState(() => {
@@ -123,7 +126,7 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
     };
     const r =
       mode === "new"
-        ? await submitTicket(input)
+        ? await submitTicket(input, pitTicketId)
         : withoutDispatch
           ? await correctTicketWithoutDispatch(ticketId!, { ...input, externalReference: v.externalReference, notes: v.notes, trailerId: v.trailerId || null, truckId: v.truckId || null, driverId: v.driverId || null, reason })
           : await correctTicket(ticketId!, { ...input, reason });
@@ -174,7 +177,7 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
               {lines.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.description}
-                  {l.quantity !== null ? `, ordered ${trimNumber(l.quantity)} ${unitLabel(l.unit_code).toLowerCase()}` : ""}
+                  {l.quantity !== null ? `, ordered ${trimNumber(l.quantity)} ${unitWord(unitLabel(l.unit_code), l.quantity)}` : ""}
                 </option>
               ))}
             </Select>

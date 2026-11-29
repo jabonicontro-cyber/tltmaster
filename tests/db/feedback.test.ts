@@ -51,6 +51,15 @@ describe("filing a report", () => {
       const odd = await file(s, driver, { page: "javascript:alert(1)", mode: "fridge", kind: "suggestion" });
       await s.asAdmin();
       expect((await s.query("select page, app_mode, kind from public.feedback_reports where id = $1", [odd.id])).rows[0]).toEqual({ page: "", app_mode: "desktop", kind: "suggestion" });
+      // The open tab is kept (a tab name only); any other query value is dropped (20261120027000).
+      const tab = await file(s, driver, { page: "/settings?tab=invoicing" });
+      const other = await file(s, driver, { page: "/customers?tab=Jane%20Doe&q=x" });
+      const view = await file(s, driver, { page: "/billing?view=exceptions&customer=abc" });
+      await s.asAdmin();
+      const pages = (await s.query<{ id: string; page: string }>("select id, page from public.feedback_reports where id = any ($1::uuid[])", [[tab.id, other.id, view.id]])).rows;
+      const pageOf = (id: string) => pages.find((p) => p.id === id)?.page;
+      expect([pageOf(tab.id), pageOf(other.id), pageOf(view.id)]).toEqual(["/settings?tab=invoicing", "/customers", "/billing"]);
+      expect((await pgError(s.query("update public.feedback_reports set page = '/x?q=Jane' where id = $1", [tab.id]))).code).toBe("23514");
     });
   });
 

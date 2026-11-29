@@ -58,7 +58,7 @@ test("orders blocked from billing and missing tickets: the figures match the bil
   await overviewRow(page, "Orders blocked from billing").getByRole("link").click();
   await expect(page).toHaveURL(/\/billing\?view=exceptions&readiness=blocked$/);
   await expect(page.getByTestId("blocked-only")).toContainText(`${blocked} ${blocked === 1 ? "order is" : "orders are"} blocked from billing`);
-  if (blocked > 0) await expect(page.getByRole("list", { name: "Orders with exceptions" }).getByText("Blocked: exceptions")).toHaveCount(blocked);
+  if (blocked > 0) await expect(page.getByRole("list", { name: "Orders with differences to check" }).getByText("Held: differences to check")).toHaveCount(blocked);
 
   // Billing counts missing tickets like the Command Center: loads that ran without a ticket; loads that never got a
   // truck are named apart (Dispatch's).

@@ -6,6 +6,7 @@
 import { can, type Access } from "@/lib/permissions";
 import { parseImportDate } from "@/lib/platform/imports";
 import { trimNumber } from "@/lib/fleet/labels";
+import { formatUnitQuantity } from "@/lib/units";
 
 /** Files: Vercel refuses request bodies over about 4.5 MB; the app keeps uploads at 4 MB (src/lib/files/images.ts). */
 export const PIT_MAX_BYTES = 4 * 1024 * 1024;
@@ -86,8 +87,12 @@ export function mappingFromLayout(headers: string[], layout: Record<string, stri
     const f = saved.get(squash(h)) ?? "";
     return f === "price" && !withPrice ? "" : PIT_FIELD_KEYS.includes(f as PitField) ? f : "";
   });
-  if (!fromLayout.some(Boolean)) return guessPitMapping(headers, withPrice);
-  return fromLayout;
+  const guessed = guessPitMapping(headers, withPrice);
+  if (!fromLayout.some(Boolean)) return guessed;
+  // Fields the remembered layout does not place (a column renamed, or not in the last file) are guessed from the
+  // column names, as for a new pit (owner walkthrough 2026-11-29: "Unit" and "Material" stayed empty).
+  const placed = new Set(fromLayout.filter(Boolean));
+  return fromLayout.map((f, i) => f || (guessed[i] && !placed.has(guessed[i]) ? guessed[i] : ""));
 }
 
 /** What is missing or doubled in the column choices, in plain words (empty when they can be saved). */
@@ -258,8 +263,8 @@ export const PIT_STATE_LABELS: Record<PitState, string> = {
 export const PIT_STATE_HELP: Record<PitState, string> = {
   difference: "The pit's ticket and your ticket have the same number but not the same quantity. Check the scale ticket, then correct your ticket or keep its figure. Nothing changes by itself.",
   not_ticketed: "The pit loaded these trucks but nobody entered a ticket. Create the ticket (it opens the normal ticket entry, filled in from the pit's figures), or mark it Not ours.",
-  suggested: "No ticket has this pit number, but one looks like the same load: same truck, same day, similar quantity. Confirm it if it is, or choose Not this ticket.",
-  matched: "Your ticket has the pit's ticket number (or someone confirmed the pair) and the same quantity.",
+  suggested: "Taviron found a ticket that may be this load, but not for certain: each card says why. Confirm it if it is the same load, or choose Not this ticket.",
+  matched: "Your ticket has the pit's ticket number (or someone confirmed the pair), and the same quantity or a figure the office checked and kept.",
   not_ours: "Marked as not your company's load, with the reason.",
 };
 
@@ -271,9 +276,51 @@ export function shortUnit(code: string | null | undefined, text?: string): strin
   return text || "(no unit)";
 }
 
+/** A quantity as the pit pages show it: "22.4 t", "3 yd", "1 load", "2 loads"; the file's own unit word when it is not one of yours. */
+export function pitQuantity(quantity: number | string, code: string | null | undefined, text?: string): string {
+  const n = Number(quantity);
+  if (code === "ton" || code === "cu_yd") return `${trimNumber(n)} ${shortUnit(code)}`;
+  if (code) return formatUnitQuantity(n, code);
+  return `${trimNumber(n)} ${text || "(no unit)"}`;
+}
+
 /** "Pit says 22.4 t, driver entered 21.4 t": the pit's figure first; "ticket says" when the office entered it. */
 export function differenceText(pit: { quantity: number | string; unit_code: string | null; unit_text?: string }, ticket: { quantity: number | string; unit_code: string | null; entered_by_driver?: boolean }): string {
   const who = ticket.entered_by_driver ? "driver entered" : "ticket says";
   const units = pit.unit_code && ticket.unit_code && pit.unit_code !== ticket.unit_code ? " (different units: nothing is converted)" : !pit.unit_code ? " (the pit's unit is not one of yours: nothing is compared)" : "";
-  return `Pit says ${trimNumber(Number(pit.quantity))} ${shortUnit(pit.unit_code, pit.unit_text)}, ${who} ${trimNumber(Number(ticket.quantity))} ${shortUnit(ticket.unit_code)}${units}`;
+  return `Pit says ${pitQuantity(pit.quantity, pit.unit_code, pit.unit_text)}, ${who} ${pitQuantity(ticket.quantity, ticket.unit_code)}${units}`;
+}
+
+/** The figures differ (quantity, or unit): confirming such a pair puts it under Differences. */
+export function pitFiguresDiffer(pit: { quantity: number | string; unit_code: string | null }, ticket: { quantity: number | string; unit_code: string | null }): boolean {
+  return pit.unit_code !== ticket.unit_code || Number(pit.quantity) !== Number(ticket.quantity);
+}
+
+/** Why a ticket is suggested for a pit ticket, in plain words (never claims more than the database found). */
+export function pitReasonText(reason: string | undefined, pickupName?: string | null): string {
+  switch (reason) {
+    case "same_number_many":
+      return "Same number, but more than one of your tickets for this load has it. Pick the right one";
+    case "same_number_other_pit":
+      return `Same number, but this order loads at ${pickupName || "another pit"}`;
+    case "same_number_other_day":
+      return "Same number, but delivered on another day";
+    case "same_number":
+      return "Same paper number, but not certainly the same load";
+    default:
+      return "Same truck, same day, similar quantity. Suggestion only";
+  }
+}
+
+const materialKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * The pit's material is not what the load's order carries (a hint to check the load, never a block). False when either
+ * side is unknown; a match is either name containing the other, ignoring case, spaces and punctuation.
+ */
+export function materialDiffers(pitMaterial: string | null | undefined, orderMaterials: Array<string | null | undefined>): boolean {
+  const p = materialKey(pitMaterial ?? "");
+  const mine = orderMaterials.map((m) => materialKey(m ?? "")).filter(Boolean);
+  if (!p || mine.length === 0) return false;
+  return !mine.some((m) => m.includes(p) || p.includes(m));
 }
