@@ -188,9 +188,10 @@ export async function listLoadsAwaitingTickets() {
 export async function resourceNames() {
   const supabase = await createClient();
   const [trucks, trailers, drivers] = await Promise.all([
-    supabase.from("trucks").select("id, unit_number"),
-    supabase.from("trailers").select("id, unit_number"),
-    supabase.from("driver_list").select("id, display_name"),
+    // Every row, past the 1000-row page (a company with more trucks saw "–" for some names).
+    allRows<{ id: string; unit_number: string }>(() => supabase.from("trucks").select("id, unit_number").order("id")),
+    allRows<{ id: string; unit_number: string }>(() => supabase.from("trailers").select("id, unit_number").order("id")),
+    allRows<{ id: string; display_name: string }>(() => supabase.from("driver_list").select("id, display_name").order("id")),
   ]);
   return {
     trucks: new Map(((trucks.data ?? []) as Array<{ id: string; unit_number: string }>).map((t) => [t.id, t.unit_number])),
