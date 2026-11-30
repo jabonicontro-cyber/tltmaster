@@ -20,6 +20,7 @@ import { REVIEW_REASON_LABELS, reviewReasonLabel } from "@/lib/tickets/rules";
 import { withReturn } from "@/lib/safe-redirect";
 import { requirePagePermission } from "@/server/auth";
 import { MistakeReports } from "@/components/tickets/mistake-reports";
+import { OfficeScan } from "@/components/tickets/office-scan";
 import { listOpenMistakes } from "@/server/data/ticket-mistakes";
 import { PitRowItem } from "@/components/tickets/pit-rows";
 import { pitDifferences } from "@/server/data/pit-tickets";
@@ -83,6 +84,8 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
         actions={can(access, "tickets.edit") || reviewer ? (
           <>
             {/* Blank numbered pads to print (TKP1): the people who enter tickets. */}
+            {/* Scan ticket (SCAN2): Taviron finds the load for each scanned paper ticket; the person confirms. */}
+            {!withoutDispatch && can(access, "tickets.edit") && <OfficeScan />}
             {can(access, "tickets.edit") && <ButtonLink href="/tickets/pads" variant="secondary" icon={<Printer className="size-4" aria-hidden />}>{say("Print blank tickets")}</ButtonLink>}
             {reviewer && <ButtonLink href="/tickets/pit" variant="secondary" icon={<FileSpreadsheet className="size-4" aria-hidden />}>Pit tickets</ButtonLink>}
             {withoutDispatch && can(access, "tickets.edit") && <ButtonLink href="/tickets/new" icon={<FilePlus2 className="size-4" aria-hidden />}>{words.enter}</ButtonLink>}
