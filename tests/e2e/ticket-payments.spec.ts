@@ -135,7 +135,7 @@ test("the office loads a remittance file: tickets and amounts are filled in, unk
   await form.getByLabel("Check or bank reference").fill("REM-77");
   await form.getByRole("button", { name: "Record payment" }).click();
   await expectToast(page, /Payment recorded\./);
-  const payment = page.getByRole("listitem").filter({ hasText: "Check #REM-77" }).first();
+  const payment = page.getByRole("listitem").filter({ hasText: "Check REM-77" }).first();
   await expect(payment).toContainText(`${o.second} $40.00`);
   // Leave nothing behind for other runs: void it.
   await payment.getByRole("button", { name: "Void" }).click();

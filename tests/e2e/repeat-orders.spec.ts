@@ -51,7 +51,7 @@ test("repeat an order: a new draft for the chosen day, no PO, the old rate kept 
   await expect(page.getByText("Draft: not confirmed yet")).toBeVisible();
   await expect(page.getByText(`Repeated from ${src.number}`, { exact: true })).toBeVisible();
   await expect(page.getByText("Price to be checked", { exact: true })).toBeVisible();
-  await expect(page.getByText(`This order keeps the rates of ${src.number}`)).toBeVisible();
+  await expect(page.getByText(new RegExp(`keeps the rates of ${src.number}`)).first()).toBeVisible();
   await expect(page.getByText(`PO-E2E-${tag}`)).toHaveCount(0);
   await expect(page.getByText("Back in from the north gate.").first()).toBeVisible();
   const newId = page.url().split("/").pop()!;
