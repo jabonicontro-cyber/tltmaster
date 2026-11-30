@@ -65,11 +65,13 @@ export const AI_CAPABILITIES: AiCapability[] = [
   {
     id: "ticket_reading",
     label: "Read a ticket photo",
-    description: "Reads the paper or scale ticket photo on a delivery ticket (ticket number, date, material, quantity, weights and truck) and compares each value with what was entered and with the order. Shown to the reviewer as an AI reading to check; it never changes, accepts or bills a ticket. Drivers' Scan ticket uses the same reading to fill in their ticket, which they check and confirm before anything is saved.",
+    description: "Reads the paper or scale ticket photo on a delivery ticket (ticket number, date, material, quantity, weights and truck) and compares each value with what was entered and with the order. Shown to the reviewer as an AI reading to check; it never changes, accepts or bills a ticket. Scan ticket (drivers on My Day, owners and office on Today and Tickets) uses the same reading to fill in a ticket, which the person checks and confirms before anything is saved.",
     permission: "tickets.review",
     // SCAN1 (owner 2026-11-28): the driver's Scan ticket uses the same reading (same instructions and schema, so the
-    // evaluation evidence still applies). The office's Read the photo still asserts tickets.review itself.
-    anyPermission: ["tickets.review", "driver.portal"],
+    // evaluation evidence still applies). SCAN2 (owner 2026-11-29): owners and office staff who enter tickets
+    // (tickets.edit) scan a stack of paper tickets the same way. The office's Read the photo still asserts
+    // tickets.review itself.
+    anyPermission: ["tickets.review", "driver.portal", "tickets.edit"],
     maxToolKind: "read",
     evalVersion: 1,
     minPassRate: 0.9,

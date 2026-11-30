@@ -6,6 +6,7 @@ import { Freshness } from "@/components/companion/freshness";
 import { RefreshButton } from "@/components/command-center/refresh-button";
 import { daysLateLabel, dollars } from "@/components/command-center/money-owed-tile";
 import { TimeOffDecision } from "@/components/app-mode/today-actions";
+import { OfficeScan } from "@/components/tickets/office-scan";
 import { WebsiteLink } from "@/components/app-mode/website-link";
 import { StatTile, type StatTone } from "@/components/ui/stat-tile";
 import { EmptyState, ErrorState } from "@/components/ui/states";
@@ -15,10 +16,12 @@ import { cn } from "@/lib/cn";
 import { formatDateLong } from "@/lib/dates";
 import { driverReadyCaption } from "@/lib/fleet/readiness";
 import { greeting } from "@/lib/people/greeting";
+import { can } from "@/lib/permissions";
 import { requireAccess } from "@/server/auth";
 import { shownName } from "@/server/data/profile";
 import { loadToday } from "@/server/data/today";
 import { getSay } from "@/server/industry";
+import { moduleIsOn } from "@/server/modules";
 
 export const metadata = { title: "Today" };
 
@@ -30,7 +33,9 @@ export const metadata = { title: "Today" };
  */
 export default async function TodayPage() {
   const access = await requireAccess();
-  const [t, say, name] = await Promise.all([loadToday(access), getSay(), shownName(access)]);
+  const [t, say, name, dispatchOn] = await Promise.all([loadToday(access), getSay(), shownName(access), moduleIsOn("dispatch")]);
+  // Scan ticket (SCAN2): people who enter tickets, while loads are dispatched (the scan matches a load).
+  const scan = can(access, "tickets.edit") && dispatchOn;
   const s = t.summary?.ok ? t.summary.data : null;
   const day = t.loads?.ok ? t.loads.data : null;
   const fleet = t.fleet?.ok ? t.fleet.data : null;
@@ -118,6 +123,12 @@ export default async function TodayPage() {
         </div>
       </div>
 
+      {scan && (
+        <section aria-label="Scan ticket" className="mb-5">
+          <OfficeScan big />
+        </section>
+      )}
+
       {!t.ops && !t.money && !t.profit ? (
         <div className="rounded-panel border border-line/70 bg-card shadow-card">
           <EmptyState
@@ -158,7 +169,7 @@ export default async function TodayPage() {
           )}
 
           <div className="mt-6 rounded-panel border border-line/70 bg-card p-4 shadow-card">
-            <p className="mb-3 text-sm text-muted">{say("Assigning trucks, entering tickets, billing and everything else are on the full website.")}</p>
+            <p className="mb-3 text-sm text-muted">{say(scan ? "Assigning trucks, typing in tickets without a photo, billing and everything else are on the full website." : "Assigning trucks, entering tickets, billing and everything else are on the full website.")}</p>
             <WebsiteLink path="/command-center">Open the full website</WebsiteLink>
           </div>
         </>

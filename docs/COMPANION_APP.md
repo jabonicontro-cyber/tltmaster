@@ -260,6 +260,12 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
     still need signal. Proof of delivery at a stop (MK2, 2026-11-14) too: without signal nothing is sent, the stop says
     "Not sent: no signal", and the photo waits on that screen (not saved on the phone) to go with Retry or as soon as
     the phone is back online; a retry reuses its upload key, so Taviron never keeps a second copy.
+- **Scan ticket on Today (SCAN2, owner 2026-11-29; branch `scan2-office-scan`, not deployed):** owners and office
+  staff (anyone with `tickets.edit`, while Dispatch is on) get a **Scan ticket** button at the top of Today, and the
+  Tickets page has the same button on the full website. Take or choose one photo or several; each is read (docs/AI.md
+  §18, office Scan ticket), Taviron matches the load across the company's drivers and trucks with its reasons, or asks
+  to choose from a short list, and the person taps **Confirm 22.4 tons**. Saved through the normal office entry with
+  the photo; **Next ticket** and **Scan another** go through a stack. Needs signal (no offline queue for the office).
 - **Scan ticket (SCAN1, owner 2026-11-28; branch `scan1-scan-ticket`, not deployed):** a big **Scan ticket** button on
   My Day (shown when a load today takes a ticket) opens the camera in one tap (`src/components/driver/scan-ticket.tsx`).
   - *Reading.* When the AI ticket reading (B84, `ticket_reading`, docs/AI.md §18) is available for the driver, the photo

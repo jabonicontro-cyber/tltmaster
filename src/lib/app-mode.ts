@@ -105,6 +105,8 @@ const APP_PAGES = [
   "/field-reports/photos",
   "/maintenance/photos",
   "/tickets/photos",
+  // Scan ticket on Today (SCAN2): the AI reading of the photo, not a page.
+  "/tickets/scan",
   "/tickets/mistake-photos",
   "/manifest.webmanifest",
   "/sw.js",

@@ -485,3 +485,22 @@ fixed rules and the driver confirms before anything is saved. Gate, budgets, per
 are the driver's own; `AI_SEND_PHOTOS`, the company allowlist and `AI_IN_DEMOS` apply unchanged. Tests:
 `tests/unit/scan-ticket-ai.test.ts` (mocked provider), `tests/unit/scan-match.test.ts`, `tests/e2e/scan-ticket.spec.ts`
 (reading mocked in the browser).
+
+**Owners' and office Scan ticket (SCAN2, 2026-11-30, branch `scan2-office-scan`).** The same capability reads the photos
+an owner or office person takes with **Scan ticket** on the phone's Today screen or the Tickets page, one ticket or a
+stack (`src/components/tickets/office-scan.tsx`). Instructions, schema, input text and `evalVersion` are unchanged, so
+the recorded evidence still applies; `tickets.edit` joins `anyPermission` (`tickets.review`, `driver.portal`,
+`tickets.edit`), nothing else in the capability changes. Reading through `/tickets/scan` (tickets.edit; GET: available?,
+POST: read), the same handler as `/driver/scan` (`src/server/ai/ticket-scan-route.ts`): the person's own gate, budgets,
+per-person limits and usage ledger; `AI_SEND_PHOTOS`, the company allowlist and `AI_IN_DEMOS` apply; only the photo and
+the fixed text are sent, never a name or id. **Taviron, not the AI, picks the load** (`matchOfficeScan`,
+`src/lib/tickets/office-scan-match.ts`, pure): the company's planned loads of today and of the ticket's date with a
+truck and driver, at the person's dispatch bases, without a live ticket; scored by a stop reference equal to the
+ticket number, the truck, the date, the pickup (from the pit's own file, PT1, for ticket reviewers) and the material,
+and the typed delivery time; picked only when it clearly wins, otherwise a short ranked list to choose from. A number
+already on a live ticket (pad, paper / scale, or Taviron's own number) is warned as a possible second copy and needs
+"Yes, this is a separate delivery". The reading only fills in fields labelled "Read by AI"; nothing is saved without
+the person's Confirm, which goes through the normal office entry (`submitTicket`, `submit_delivery_ticket`) with the
+load's own truck and driver, then the normal ticket scan upload for the photo. With AI off the person types the
+numbers and the load is matched from them. Tests: `tests/unit/office-scan-ai.test.ts` (mocked provider),
+`tests/unit/office-scan-match.test.ts`, `tests/e2e/office-scan.spec.ts` (reading mocked in the browser, and AI off).
