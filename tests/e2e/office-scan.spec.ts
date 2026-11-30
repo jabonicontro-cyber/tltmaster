@@ -77,7 +77,7 @@ async function twoLoadsToday(opts: { sameTruck?: boolean } = {}) {
 /** The tickets saved with this paper number: on which load, with which driver, and how many photos. */
 const ticketsWith = (ref: string) => sql(
   `select t.load_id, t.driver_id, t.quantity::float8::text as quantity, t.unit_code, t.status,
-          (select count(*)::int from public.ticket_attachments a where a.ticket_number = t.ticket_number and a.status = 'attached') photos
+          (select count(*)::int from public.ticket_attachments a where a.company_id = t.company_id and a.ticket_number = t.ticket_number and a.status = 'attached') photos
      from public.delivery_tickets t where t.external_reference = $1 and t.status not in ('voided', 'superseded')`, [ref]);
 
 /**
