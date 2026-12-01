@@ -151,12 +151,14 @@ describe("quantity reconciliation", () => {
         (await s.query<Row>("select line_id, quantity_check, delivered_quantity::text as delivered, quantity_difference::text as diff from public.billing_line_status where order_id = $1 order by line_no", [w.order.id])).rows;
       expect((await lines()).map((r) => r.quantity_check)).toEqual(["in_progress", "in_progress"]);
       await complete(s, w.order.id);
-      // Gravel: 18.5 t + 1 load → the load ticket makes the line not comparable. Hauling: no ticket.
+      // Gravel: 18.5 t + 1 load → the load ticket makes the line not comparable. Hauling: no ticket of its own.
       expect(await lines()).toEqual([
         expect.objectContaining({ line_id: w.order.materialLine, quantity_check: "units_differ", diff: null }),
         expect.objectContaining({ line_id: w.order.haulingLine, quantity_check: "no_tickets", delivered: null, diff: null }),
       ]);
-      expect((await exceptions(s, w.order.id)).map((e) => e.kind)).toEqual(["line_no_tickets", "line_units_differ", "load_units_differ"]);
+      // The hauling line follows the order's one material line in the same unit (BILL1), so it is not a "no ticket"
+      // exception: it is billed on the delivered gravel.
+      expect((await exceptions(s, w.order.id)).map((e) => e.kind)).toEqual(["line_units_differ", "load_units_differ"]);
 
       // Replace the load ticket with tons: the line becomes comparable (18.5 + 22.5 = 41 > 40 ordered).
       await review(s, t.ticket_id, "void", "Entered in the wrong unit (test)");
@@ -223,7 +225,7 @@ describe("acknowledging exceptions", () => {
       await review(s, t.ticket_id, "accept");
       await complete(s, w.order.id);
       const before = await orderStatus(s, w.order.id);
-      expect(before).toMatchObject({ readiness: "blocked", exceptions_count: 3 }); // load under, gravel under, hauling no ticket
+      expect(before).toMatchObject({ readiness: "blocked", exceptions_count: 2 }); // load under, gravel under (hauling follows the gravel)
 
       expect((await pgError(acknowledge(s, w.order.id, "0".repeat(32), "x"))).code).toBe("PT409");
       expect((await pgError(acknowledge(s, w.order.id, before.exceptions_fingerprint, "  "))).message).toMatch(/Enter the reason/);
@@ -238,7 +240,7 @@ describe("acknowledging exceptions", () => {
       expect((await pgError(acknowledge(s, w.order.id, before.exceptions_fingerprint, "again"))).code).toBe("PT409");
       const rev = (await s.query<{ exceptions: unknown[] }>("select exceptions from public.billing_reviews where order_id = $1", [w.order.id])).rows;
       expect(rev).toHaveLength(1);
-      expect(rev[0].exceptions).toHaveLength(3);
+      expect(rev[0].exceptions).toHaveLength(2);
       const audit = await s.query("select summary from public.audit_events where entity_id = $1 and action = 'billing.exceptions_acknowledged'", [w.order.id]);
       expect(audit.rowCount).toBe(1);
 

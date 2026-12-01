@@ -7,7 +7,7 @@ import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
 import { invoicesByHandoff, invoicingSettings, type Issuer } from "./invoices";
 import { customerTicketBalances } from "./ticket-payments";
-import { orderLineAmounts, orderTotals } from "./sales-money";
+import { billingCharges, orderLineAmounts, orderTotals } from "./sales-money";
 
 export type BalanceInvoiceRow = Pick<InvoiceLite, "status" | "total_cents" | "payments" | "due_date"> & { id: string; number: string | null; issue_date: string | null; sent_at: string | null };
 
@@ -65,7 +65,9 @@ export async function getCustomerBalance(customerId: string, today: string): Pro
       ])
     : [{ data: [] }, { data: [] }, { data: [] }];
   // Line amounts and order totals through order_line_amounts / order_totals (SEC7, 20261120024700): billing access.
-  const [amounts, totals] = priced.length ? await Promise.all([orderLineAmounts(priced), orderTotals(priced)]) : [new Map<string, number>(), new Map()];
+  const [amounts, totals, charges] = priced.length
+    ? await Promise.all([orderLineAmounts(priced), orderTotals(priced), billingCharges(priced)])
+    : [new Map<string, number>(), new Map(), new Map()];
   // Only amounts actually read (SEC7): an order whose line amounts or total could not be read has no value (null), never
   // one computed on zeros.
   const rawLines = (lines.data ?? []) as Array<Omit<DraftOrderLine, "amount_cents"> & { id: string; order_id: string }>;
@@ -74,16 +76,17 @@ export async function getCustomerBalance(customerId: string, today: string): Pro
   const delivered = inReview.map((o) => {
     const order = orderRows.get(o.order_id);
     const own = rawLines.filter((l) => l.order_id === o.order_id);
-    const readable = Boolean(amounts) && order?.total_cents !== null && order?.total_cents !== undefined && own.every((l) => amounts!.has(l.id));
+    const readable = Boolean(amounts) && Boolean(charges) && order?.total_cents !== null && order?.total_cents !== undefined && own.every((l) => amounts!.has(l.id));
     const value = o.tickets_accepted > 0 && order
       ? readable
         ? buildInvoiceDraft({
             lines: own.map((l) => ({ ...l, amount_cents: amounts!.get(l.id)! })) as DraftOrderLine[],
             tickets: ticketRows.filter((t) => t.order_id === o.order_id),
+            charges: charges!.get(o.order_id) ?? [],
             taxRateBp: order.tax_rate_bp ?? 0,
             orderTotalCents: Number(order.total_cents),
             readiness: null,
-          }).totalCents
+          })?.totalCents ?? null
         : null
       : 0;
     return { order_id: o.order_id, order_number: o.order_number, value_cents: value, tickets_pending: o.tickets_pending };

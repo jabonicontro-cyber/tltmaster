@@ -616,6 +616,10 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // close_out_remind_check uses the caller's current company.
   "private.close_out_scope", "public.close_out_state", "public.close_out_carry", "public.close_out_close", "public.close_out_glance",
   "public.save_close_out_settings", "private.close_out_remind", "public.close_out_remind_cron", "public.close_out_remind_check",
+  // Bill what was delivered (BILL1, 20261120027300; tests/db/bill-delivered.test.ts): billing_charges takes the company
+  // from require_company(), needs billing.view and a base of the caller (my_bases), and reads only that company's orders
+  // through private.billing_line_charges (invoker, not callable by app users).
+  "public.billing_charges",
 ];
 
 /**

@@ -60,13 +60,15 @@ describe("billing handoff file", () => {
     const col = (r: string[], name: (typeof HANDOFF_CSV_COLUMNS)[number]) => r[HANDOFF_CSV_COLUMNS.indexOf(name)];
     expect(rows.slice(1).map((r) => `${col(r, "order_number")}/${col(r, "line_no")}`)).toEqual(["O-2026-0002/1", "O-2026-0002/2", "O-2026-0009/1", "O-2026-0009/2"]);
     const gravel = rows[1];
-    expect(col(gravel, "format")).toBe("tlt-billing-handoff-v1");
+    expect(col(gravel, "format")).toBe("tlt-billing-handoff-v2");
     expect(col(gravel, "batch_reference")).toBe("QB, October");
     expect(col(gravel, "customer_name")).toBe('Prairie View "PV" Landscaping, LLC');
     expect(col(gravel, "ordered_quantity")).toBe("40");
     expect(col(gravel, "delivered_quantity_accepted")).toBe("41.5");
+    // A handoff made before BILL1: it charged the ordered quantity, and the file says so.
+    expect(col(gravel, "billed_quantity")).toBe("40");
     expect(col(gravel, "unit_rate")).toBe("12.50");
-    expect(col(gravel, "line_amount")).toBe("500.00"); // the accepted amount, not recalculated from delivered
+    expect(col(gravel, "line_amount")).toBe("500.00"); // the handed-off amount, never recalculated
     expect(col(gravel, "order_total")).toBe("749.00");
     expect(col(gravel, "ticket_numbers")).toBe("T-2026-00011 T-2026-00012");
     expect(col(gravel, "paper_ticket_numbers")).toBe("SC-2");
@@ -74,6 +76,25 @@ describe("billing handoff file", () => {
     expect(col(hauling, "description")).toBe("Hauling\nper ton");
     expect(col(hauling, "delivered_quantity_accepted")).toBe(""); // no ticket: blank, never zero
     expect(col(hauling, "taxable")).toBe("no");
+  });
+
+  it("shows the quantity each line charges on a handoff billed by the delivered quantity (BILL1)", () => {
+    const s: HandoffSnapshot = {
+      ...snapshot("O-3", { subtotal_cents: 45920, tax_cents: 0, total_cents: 45920 }),
+      billing_rule: "delivered",
+      lines: [
+        { line_id: "m", line_no: 1, kind: "material", calc_method: "per_unit", description: "#53 limestone base", unit_code: "ton", quantity: "22.400", unit_rate_cents: 1450, percent_bp: null, amount_cents: 32480, price_source: "standard", taxable: true, delivered_quantity: "22.400", ordered_quantity: "220.000", ordered_amount_cents: 319000, billed_from: "delivered", follows_line_id: null },
+        { line_id: "h", line_no: 2, kind: "hauling", calc_method: "per_unit", description: "Hauling, pit to job site", unit_code: "ton", quantity: "22.400", unit_rate_cents: 600, percent_bp: null, amount_cents: 13440, price_source: "standard", taxable: false, delivered_quantity: null, ordered_quantity: "220.000", ordered_amount_cents: 132000, billed_from: "follows_material", follows_line_id: "m" },
+      ],
+      tickets: [{ ticket_number: "TKT-1", order_line_id: "m", quantity: "22.400", unit_code: "ton", external_reference: "" }],
+    };
+    const rows = parse(handoffCsv({ batch_number: "B-9", reference: "" }, [s]));
+    const col = (r: string[], name: (typeof HANDOFF_CSV_COLUMNS)[number]) => r[HANDOFF_CSV_COLUMNS.indexOf(name)];
+    expect(rows.slice(1).map((r) => [col(r, "ordered_quantity"), col(r, "delivered_quantity_accepted"), col(r, "billed_quantity"), col(r, "line_amount")])).toEqual([
+      ["220", "22.4", "22.4", "324.80"],
+      ["220", "", "22.4", "134.40"],
+    ]);
+    expect(col(rows[1], "order_total")).toBe("459.20");
   });
 
   it("neutralizes spreadsheet formulas but keeps negative numbers", () => {

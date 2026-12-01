@@ -111,7 +111,7 @@ test("office follows an order from a missing ticket to a billing handoff and bac
   expect(download.suggestedFilename()).toMatch(/^billing-handoff-BIL-\d{4,}\.csv$/);
   const csv = await readFile((await download.path())!, "utf8");
   expect(csv.split("\r\n")[0]).toMatch(/^format,batch_number,batch_reference,order_number/);
-  expect(csv).toContain(`tlt-billing-handoff-v1`);
+  expect(csv).toContain(`tlt-billing-handoff-v2`);
   expect(csv).toContain(f.orderNumber);
   expect(csv).toContain(ticket.ticket_number);
   await page.reload();

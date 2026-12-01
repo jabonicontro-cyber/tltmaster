@@ -8,7 +8,7 @@ import { allRows } from "@/server/data/all-rows";
 import { createClient } from "@/server/supabase/server";
 import { getUserNames } from "./quotes";
 import { businessToday } from "./settings";
-import { orderLineAmounts, orderTotals } from "./sales-money";
+import { billingCharges, orderLineAmounts, orderTotals } from "./sales-money";
 import { resourceNames, type TicketRow } from "./tickets";
 
 type Num = number | string;
@@ -319,7 +319,7 @@ export async function getOrderBilling(orderId: string) {
     supabase.from("order_lines").select("id, line_no, kind, calc_method, description, unit_code, quantity, unit_rate_cents, percent_bp, taxable").eq("order_id", orderId).order("line_no"),
     supabase.from("orders").select("tax_rate_bp, edit_seq").eq("id", orderId).maybeSingle(),
   ]);
-  const [lineAmounts, orderMoney] = await Promise.all([orderLineAmounts([orderId]), orderTotals([orderId])]);
+  const [lineAmounts, orderMoney, charges] = await Promise.all([orderLineAmounts([orderId]), orderTotals([orderId]), billingCharges([orderId])]);
   // "Price to be checked" (M1, 20261120016100): who typed which price; nothing before that update is installed.
   const [checkRes, typedRes] = (status as BillingOrderRow).price_check_pending
     ? await Promise.all([
@@ -335,11 +335,12 @@ export async function getOrderBilling(orderId: string) {
   // draft is shown, never one computed on zeros.
   const draftLines = (orderLines.data ?? []) as Array<Omit<DraftOrderLine, "amount_cents"> & { id: string }>;
   const orderTotal = orderMoney?.get(orderId)?.total_cents ?? (status as BillingOrderRow).total_cents ?? null;
-  const amountsRead = Boolean(lineAmounts) && orderTotal !== null && draftLines.every((l) => lineAmounts!.has(l.id));
+  const amountsRead = Boolean(lineAmounts) && Boolean(charges) && orderTotal !== null && draftLines.every((l) => lineAmounts!.has(l.id));
   const draft = amountsRead
     ? buildInvoiceDraft({
         lines: draftLines.map((l) => ({ ...l, amount_cents: lineAmounts!.get(l.id)! })) as DraftOrderLine[],
         tickets: (tickets.data ?? []) as DraftTicket[],
+        charges: charges!.get(orderId) ?? [],
         taxRateBp: (order.data as { tax_rate_bp: number } | null)?.tax_rate_bp ?? 0,
         orderTotalCents: orderTotal!,
         readiness: (status as BillingOrderRow).readiness,

@@ -33,7 +33,8 @@ export async function buildInvoiceDocument(inv: Invoice): Promise<InvoiceDocumen
     projectName: pdfText(inv.project_name),
     serviceDates: inv.service_start ? (inv.service_end && inv.service_end !== inv.service_start ? `${formatDate(inv.service_start)} – ${formatDate(inv.service_end)}` : formatDate(inv.service_start)) : "",
     lines: inv.lines.map((l, i) => {
-      const qty = l.delivered_quantity ?? l.quantity;
+      // The quantity charged (BILL1): the line's amount is this quantity times its rate.
+      const qty = l.quantity;
       return {
         no: i + 1,
         description: pdfText(l.description),

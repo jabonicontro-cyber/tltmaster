@@ -321,8 +321,8 @@ describe("M1: a price typed with orders.create only", () => {
       expect(st).toMatchObject({ readiness: "blocked", price_check_pending: true });
       expect((await s.query<{ line_no: number; pricing_check: string }>("select line_no, pricing_check from public.billing_line_status where order_id = $1 order by line_no", [o.order_id])).rows)
         .toEqual([{ line_no: 1, pricing_check: "ok" }, { line_no: 2, pricing_check: "manual_price" }]);
-      // Acknowledging every exception does not get around it.
-      expect(st.exceptions_count).toBeGreaterThan(0);
+      // Nothing to acknowledge (the hauling line follows the gravel, BILL1), and acknowledging would not get around it.
+      expect(st.exceptions_count).toBe(0);
       if (st.exceptions_count > 0) await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Checked')", [o.order_id, st.exceptions_fingerprint]);
       expect((await status()).readiness).toBe("blocked");
       const refused = await pgError(s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[o.order_id], randomUUID()]));
