@@ -121,7 +121,7 @@ describe("blank ticket pads (TKP1)", () => {
       await s.query("update public.document_sequences set prefix = '', include_year = false, pad = $2 where company_id = $1 and key = 'ticket'", [TOP_LINE, String(v).length]);
       await s.as(office);
       const t = (await s.query<{ r: { ticket_number: string } }>("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
-        load_id: load.load_id, order_line_id: order.materialLine, delivered_date: today, delivered_time: "08:30", quantity: "10", unit_code: "ton",
+        load_id: load.load_id, order_line_id: order.materialLine, delivered_date: today, delivered_time: "00:30", quantity: "10", unit_code: "ton",
         external_reference: "", notes: "", truck_id: f.t1, trailer_id: null, driver_id: f.d1, submission_key: randomUUID(), confirm_duplicate: true,
       })])).rows[0].r;
       expect(t.ticket_number).toBe(String(v));

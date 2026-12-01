@@ -586,7 +586,7 @@ describe("delete my account: what is erased and what stays", () => {
       await s.query("select public.cancel_order_load($1, 'Customer canceled')", [canceled.load_id]);
       // Delivered: a live ticket on the load (it is done, nothing to reassign).
       await s.query("select public.submit_delivery_ticket($1::jsonb)", [JSON.stringify({
-        load_id: delivered.load_id, order_line_id: order.materialLine, delivered_date: today, delivered_time: "10:30", quantity: "20", unit_code: "ton", external_reference: `DL-${randomUUID().slice(0, 8)}`,
+        load_id: delivered.load_id, order_line_id: order.materialLine, delivered_date: today, delivered_time: "00:30", quantity: "20", unit_code: "ton", external_reference: `DL-${randomUUID().slice(0, 8)}`,
       })]);
 
       // A second real company where the person also drives, with no loads: its owner's notice has no loads sentence.
