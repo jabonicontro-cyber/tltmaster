@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DriverTicketForm } from "@/components/driver/driver-ticket-form";
+import { ScanTicket } from "@/components/driver/scan-ticket";
 import { buttonClasses } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/states";
 import { formatDate } from "@/lib/dates";
@@ -43,6 +44,19 @@ export default async function DriverTicketPage({ params }: { params: Promise<{ i
       {!f.can_submit_ticket ? (
         <ErrorState title="Not yet" description={`${words.single} entry opens on the day of the load.`} action={<Link href="/driver" className={buttonClasses("secondary", "md", "min-h-12")}>Back to My Day</Link>} />
       ) : (
+        <>
+          {/* Scan first (PHONE1, owner 2026-11-30: as little typing as possible): one photo, Taviron fills it in for this
+              load and the driver confirms. Typing stays below for a ticket that cannot be photographed. */}
+          {/* Today's loads only: a scan is matched among today's loads, so an earlier day's ticket is typed. */}
+          {f.load.date === f.today && (
+            <>
+              <div className="mb-6 space-y-2" data-testid="ticket-scan-first">
+                <ScanTicket userId={access.userId} timeZone={f.timezone} enabled preferred={f.assignment_id} label={`Scan the ${words.one}`}
+                  hint={`Take a photo of the paper ${words.one}. Taviron fills it in for this load; you check it and confirm.`} />
+              </div>
+              <h2 className="mb-3 flex items-center gap-3 text-base font-semibold text-muted"><span className="h-px flex-1 bg-line" aria-hidden />Or type it in<span className="h-px flex-1 bg-line" aria-hidden /></h2>
+            </>
+          )}
         <DriverTicketForm
           assignmentId={f.assignment_id}
           loadDate={f.load.date}
@@ -54,6 +68,7 @@ export default async function DriverTicketPage({ params }: { params: Promise<{ i
           planned={{ quantity: f.load.planned_quantity, unit: f.load.unit_code }}
           queue={{ userId: access.userId, label: `Ticket for ${f.order.number} load ${f.load.number}` }}
         />
+        </>
       )}
     </div>
   );

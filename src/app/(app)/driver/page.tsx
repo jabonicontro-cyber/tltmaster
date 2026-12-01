@@ -1,5 +1,6 @@
 import { OfflineSupport } from "@/components/companion/offline-support";
 import { ScanTicket } from "@/components/driver/scan-ticket";
+import { LocationChoice } from "@/components/driver/phone-location";
 import { scanEnabled } from "@/lib/driver/scan-match";
 import { InspectionForm } from "@/components/fleet/inspection-form";
 import { GettingStarted } from "@/components/getting-started/getting-started";
@@ -150,7 +151,7 @@ function AssignmentCard({ a, today, timeZone, past, photos = [], stops, usualWai
   const lastStop = hasRoute && route!.every((r) => r.id) ? `stop:${route![route!.length - 1].id}` : "site";
   const ticketNext = !hasTicket && a.can_submit_ticket && !truckDay && !!stops?.some((s) => s.stop === lastStop && s.departedAt);
   return (
-    <li className={cn("overflow-hidden rounded-panel bg-card shadow-card", restricted ? "ring-2 ring-critical" : past ? "ring-1 ring-brand" : "ring-1 ring-line/60")} aria-label={`Load ${a.load.number}, ${a.order.number}`}>
+    <li id={`load-${a.load.id}`} className={cn("scroll-mt-20 overflow-hidden rounded-panel bg-card shadow-card", restricted ? "ring-2 ring-critical" : past ? "ring-1 ring-brand" : "ring-1 ring-line/60")} aria-label={`Load ${a.load.number}, ${a.order.number}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-4 py-3">
         <p className="text-2xl font-semibold tracking-[-0.03em] tabular">
           {formatTime(a.load.start_time)}<span className="text-base font-semibold text-muted"> – {formatTime(a.load.end_time)}</span>
@@ -383,6 +384,14 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
   const nextLine = day?.text ?? null;
   // Where the line leads: the ticket form once the site is left; today's loads while loads still lack a ticket.
   const nextHref = day?.load && day.step === "ticket" && day.load.can_submit_ticket ? `/driver/assignments/${day.load.assignment_id}/ticket` : day && !day.load && day.withoutTicket > 0 ? "#today-loads" : null;
+  // The next load, shown by itself once one is finished (PHONE1, owner 2026-11-30: "next load shown automatically"):
+  // right after a ticket is sent, or while an earlier load of today is done and the next one is not started yet.
+  const doneToday = today.filter((a) => a.tickets.length > 0 || progress.delivered(a)).length;
+  const upNext = day?.load && day.step === "pickup" && (sp.sent || doneToday > 0) ? day.load : null;
+  const upNextPickup = upNext ? routes[upNext.load.id]?.find((r) => r.kind === "pickup") ?? null : null;
+  const upNextPlace = upNext ? (upNextPickup ? { label: "Pick up at", name: upNextPickup.name, to: directionsUrl({ address: upNextPickup.address || upNextPickup.name }) }
+    : pickups[upNext.load.id] ? { label: "Pick up at", name: pickups[upNext.load.id].name, to: directionsUrl(pickups[upNext.load.id]) }
+    : { label: "Deliver to", name: siteLabel(upNext), to: directionsUrl({ address: [upNext.site.line1, upNext.site.city, upNext.site.state, upNext.site.postal_code].filter(Boolean).join(", ") }) }) : null;
   const shiftToday = shiftLine(shifts?.find((d) => d.date === h.today));
   const shiftTomorrow = shiftLine(shifts?.find((d) => d.date === addDays(h.today, 1)));
   // When this answer was read from Taviron: the phone says so once it may be out of date (docs/COMPANION_APP.md §4).
@@ -426,6 +435,19 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       {sp.sent && (
         <p role="status" data-testid="sent-confirmation" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200">{sp.sent}</p>
       )}
+      {upNext && upNextPlace && (
+        <section aria-label="Next load" data-testid="up-next" className="space-y-2 rounded-panel bg-card p-4 shadow-card ring-2 ring-brand/30">
+          <p className="text-sm font-semibold text-muted">{sp.sent ? "Your next load" : "Up next"}</p>
+          <p className="text-xl font-semibold tracking-[-0.02em] tabular">{formatTime(upNext.load.start_time)} · {upNext.order.customer_name ?? upNext.order.number}</p>
+          <p className="text-[15px]">{upNextPlace.label} <strong>{upNextPlace.name}</strong>{upNext.truck ? <span className="text-muted"> · Truck {upNext.truck}</span> : null}</p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {upNextPlace.to && <a href={upNextPlace.to} target="_blank" rel="noopener noreferrer" className={buttonClasses("primary", "md", "min-h-12 justify-center text-base")}><Navigation className="size-5" aria-hidden /> Navigate</a>}
+            <a href={`#load-${upNext.load.id}`} className={buttonClasses("secondary", "md", "min-h-12 justify-center text-base")}>See the load</a>
+          </div>
+        </section>
+      )}
+      {/* Phone location (PHONE1): asked once; the "Location on" line itself is at the top of every driver page. */}
+      <LocationChoice hasLoadToday={today.length > 0} />
       {sp.saved === "offer_accepted" && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 font-semibold text-green-900 ring-1 ring-green-200">Offer accepted. Dispatch confirms it before the load is yours.</p>}
       {sp.saved === "offer_declined" && <p role="status" className="rounded-xl bg-surface px-4 py-3 font-semibold text-ink ring-1 ring-line">Offer declined.</p>}
       {sp.error && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">{sp.error}</p>}

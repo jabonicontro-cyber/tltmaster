@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Privacy", description: "How Taviron 
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy notice" updated="November 5, 2026">
+    <LegalPage title="Privacy notice" updated="December 1, 2026">
       <h2>This website</h2>
       <p>When you send the demo request or contact form, we store what you enter (name and email, and optionally company, phone, number of trucks and dispatch bases, and message) so the Taviron team can reply and keep track of the conversation.</p>
       <ul>
@@ -19,6 +19,14 @@ export default function PrivacyPage() {
         Companies using Taviron enter their own operational records (customers, orders, loads, delivery tickets, trucks, drivers and users). Each company&apos;s records
         are separated from every other company&apos;s, and are used only to provide the service to that company. Sign-in cookies are used to keep you signed in;
         an early-access cookie remembers that a device was admitted.
+      </p>
+      <h2 id="phone-location">Phone location for drivers</h2>
+      <p>
+        A driver can choose to let Taviron use their phone&apos;s location. It is off until the driver turns it on, and they can turn it off at any time.
+        It is used only while the driver is on a load and Taviron is open on the phone: to record arrival and departure at the pit and the job site, and to
+        show the driver&apos;s company where the truck is, from the first arrival of the working day to the last delivery (never off duty). Only that company
+        sees these positions. They are kept for 90 days; after that only the miles driven each day are kept. When a driver turns it off, everything still
+        works and they record arrival and departure themselves. Separately, the phone&apos;s location is saved once with a delivery ticket as proof of delivery.
       </p>
       <h2 id="ai">Optional AI features</h2>
       <p>
