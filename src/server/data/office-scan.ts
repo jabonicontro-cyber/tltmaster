@@ -129,18 +129,28 @@ async function orderPickups(supabase: Client, orderIds: string[]) {
   return out;
 }
 
+/**
+ * A database pattern for "the same ticket number as `key`" (normalizeRef: letters and digits only, any case): the
+ * characters of the key in order with only separators (spaces, dashes, dots…) around and between them. Exact, so no
+ * row cap can hide the matching ticket behind look-alikes. `key` is already letters and digits only.
+ */
+export function sameRefPattern(key: string): string {
+  const sep = "[^A-Za-z0-9]*";
+  return `^${sep}${key.split("").join(sep)}${sep}$`;
+}
+
 /** Live tickets that already carry the number: the pad number, the paper / scale number, or Taviron's own number. */
 async function existingTickets(supabase: Client, paperKey: string, pad: string): Promise<ExistingTicket[]> {
   const padNo = /^[1-9]\d{0,8}$/.test(pad.trim()) ? pad.trim() : "";
   const ors = [
-    ...(paperKey ? [`external_reference.ilike.${paperKey.split("").join("%")}`, `ticket_number.ilike.${paperKey.split("").join("%")}`] : []),
+    ...(paperKey ? [`external_reference.imatch."${sameRefPattern(paperKey)}"`, `ticket_number.imatch."${sameRefPattern(paperKey)}"`] : []),
     ...(padNo ? [`pad_number.eq.${padNo}`] : []),
   ];
   if (!ors.length) return [];
-  const { data, error } = await supabase.from("delivery_tickets").select("id, ticket_number, external_reference, pad_number, snapshot").not("status", "in", LIVE).or(ors.join(",")).limit(20);
+  const { data, error } = await supabase.from("delivery_tickets").select("id, ticket_number, external_reference, pad_number, snapshot").not("status", "in", LIVE).or(ors.join(",")).limit(200);
   if (error) return [];
   return ((data ?? []) as Array<{ id: string; ticket_number: string; external_reference: string | null; pad_number: number | string | null; snapshot: { order_number?: string; load_number?: number; customer_name?: string } | null }>)
-    // The pattern above is loose (letters in order); keep only exact matches.
+    // The pattern already matches the same number only; the check here keeps the rule in one place (normalizeRef).
     .filter((t) => (padNo && String(t.pad_number ?? "") === padNo) || (paperKey && (normalizeRef(t.external_reference ?? "") === paperKey || normalizeRef(t.ticket_number) === paperKey)))
     .map((t) => ({
       id: t.id, number: t.ticket_number, paper: t.external_reference || null, pad: t.pad_number === null || t.pad_number === undefined ? null : String(t.pad_number),

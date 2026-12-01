@@ -156,6 +156,7 @@ export async function refreshNorthfield(db: Db): Promise<RefreshResult> {
   if (!busy.has(to)) days.push({ date: to, kind: "tomorrow" });
 
   let loads = 0;
+  const usedOn = new Map<string, Set<string>>();
   for (const day of days) {
     const seed = Number(day.date.replaceAll("-", "")) % 97;
     const count = day.kind === "today" ? 3 : 2;
@@ -166,7 +167,7 @@ export async function refreshNorthfield(db: Db): Promise<RefreshResult> {
       const m = MATERIALS.find((x) => x.code === job.code)!;
       const materialId = material.get(job.code);
       if (!customerId || !materialId) continue;
-      const [unit, tr, name] = CREWS[(seed + k) % CREWS.length];
+      const [unit] = CREWS[(seed + k) % CREWS.length];
       const cap = CAPACITY[truckType.get(unit) ?? "tri_axle_dump"];
       const o = (await must("order", db.rpc("save_order_draft", { p_payload: {
         customer_id: customerId, order_date: day.date, project_name: job.project, job_instructions: job.note, site_label: c.site, site_line1: c.line1, site_city: c.city,
@@ -180,9 +181,20 @@ export async function refreshNorthfield(db: Db): Promise<RefreshResult> {
       const loadId = ((await must("load", db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: day.date, start_time: start, end_time: end, planned_quantity: String(cap), unit_code: m.unit } }))) as { load_id: string }).load_id;
       loads++;
       if (day.kind === "tomorrow" && k === 1) continue; // one planned load stays open for the dispatcher
-      if (!truck.has(unit) || !driver.has(name)) continue;
-      const a = await demoAssign(db, { p_load_id: loadId, p_truck_id: truck.get(unit), p_trailer_id: tr ? trailer.get(tr) ?? null : null, p_driver_id: driver.get(name), p_note: "" });
-      if (a.error) continue; // refused by the rules (leave, shop, conflict): stays unassigned
+      // The usual crew first; when the rules refuse it (truck in the shop, driver on leave, a conflict), another crew
+      // with a truck of the same size that is free that day, as a dispatcher would, so every demo day has loads
+      // waiting for their ticket. None left: the load stays unassigned.
+      const used = usedOn.get(day.date) ?? new Set<string>();
+      usedOn.set(day.date, used);
+      const crews = [CREWS[(seed + k) % CREWS.length], ...CREWS.filter((c) => c[0] !== unit && CAPACITY[truckType.get(c[0]) ?? "tri_axle_dump"] === cap)];
+      let crew: (typeof CREWS)[number] | null = null;
+      for (const c of crews) {
+        if (used.has(c[0]) || !truck.has(c[0]) || !driver.has(c[2])) continue;
+        const a = await demoAssign(db, { p_load_id: loadId, p_truck_id: truck.get(c[0]), p_trailer_id: c[1] ? trailer.get(c[1]) ?? null : null, p_driver_id: driver.get(c[2]), p_note: "" });
+        if (!a.error) { crew = c; break; }
+      }
+      if (!crew) continue;
+      used.add(crew[0]);
       const finished = day.kind === "past" || (day.kind === "today" && end <= now);
       if (!finished) continue;
       const qty = (cap - 0.3 + (k % 3) * 0.1).toFixed(2);

@@ -11,12 +11,12 @@ import { isPrintedPadNumber, officeScanData } from "@/server/data/office-scan";
 import type { UnitRow } from "@/server/data/types";
 import { dbErrorMessage, guard, validationFailure } from "@/server/errors";
 import { createClient } from "@/server/supabase/server";
-import { submitTicket } from "./actions";
+import { submitAssignedTicket } from "./actions";
 
 // SCAN2 "Scan ticket" for owners and the office (owner 2026-11-29). Two steps, both tickets.edit on the server:
 // 1. findScanLoad: Taviron's match for what the ticket shows (read by AI or typed), across the company's loads at the
 //    person's dispatch bases. Read only, deterministic (src/lib/tickets/office-scan-match.ts); the AI never names a load.
-// 2. saveScannedTicket: the person's Confirm. Saved through the normal office ticket entry (submitTicket, then the
+// 2. saveScannedTicket: the person's Confirm. Saved through the normal office ticket entry (submitAssignedTicket, then the
 //    database's submit_delivery_ticket checks tickets.edit, the company, the bases and duplicates), with the truck,
 //    trailer and driver of the load's own assignment. The photo is then attached through the normal ticket scan upload.
 
@@ -96,12 +96,12 @@ export async function saveScannedTicket(input: z.input<typeof saveInput>): Promi
     const { data: load, error } = await supabase.from("order_loads").select("id, order_id, status").eq("id", v.loadId).maybeSingle();
     if (error) return fail(dbErrorMessage(error));
     if (!load || load.status !== "planned") return fail("This load is not open for a ticket any more. Choose another load.");
-    const { data: a } = await supabase.from("dispatch_assignments").select("truck_id, trailer_id, driver_id").eq("load_id", v.loadId).eq("status", "active").maybeSingle();
+    const { data: a } = await supabase.from("dispatch_assignments").select("id").eq("load_id", v.loadId).eq("status", "active").maybeSingle();
     if (!a) return fail("This load has no truck and driver any more. Choose another load, or assign it on the dispatch board first.");
-    const r = await submitTicket({
+    // Truck, trailer and driver are left out: the database takes the assignment active at save time.
+    const r = await submitAssignedTicket({
       loadId: v.loadId, orderId: load.order_id as string, orderLineId: v.orderLineId, deliveredDate: v.deliveredDate, deliveredTime: v.deliveredTime,
       quantity: v.quantity, unitCode: v.unitCode, externalReference: v.paper, padNumber: v.pad, notes: v.notes,
-      truckId: a.truck_id as string, trailerId: (a.trailer_id as string | null) ?? null, driverId: a.driver_id as string,
       submissionKey: v.submissionKey, confirmDuplicate: v.confirmDuplicate,
     });
     if (r.ok) revalidatePath("/today");

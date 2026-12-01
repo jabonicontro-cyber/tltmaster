@@ -34,6 +34,8 @@ import { DailySummaryForm } from "@/components/settings/daily-summary-form";
 import { StandingJobsDayForm } from "@/components/settings/standing-jobs-day-form";
 import { IndustryForm } from "@/components/settings/industry-form";
 import { AiAssistantForm } from "@/components/settings/ai-assistant-form";
+import { AiFailures } from "@/components/settings/ai-failures";
+import { recentAiFailures } from "@/server/data/ai-failures";
 import { ModulesForm } from "@/components/settings/modules-form";
 import { modulesOff } from "@/lib/modules";
 import { industryOf } from "@/lib/industry";
@@ -162,7 +164,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   let content: React.ReactNode = null;
 
   if (tab === "company") {
-    const settings = await getSettings();
+    const [settings, aiFailures] = await Promise.all([getSettings(), can(access, "settings.manage") ? recentAiFailures() : Promise.resolve([])]);
     content = (
       <>
         <CompanySettingsForm settings={settings} canEdit={can(access, "settings.manage")} />
@@ -189,6 +191,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               canEdit={can(access, "settings.manage") && !access.support}
               timeZone={timezone}
             />
+          </div>
+        )}
+        {aiFailures.length > 0 && (
+          <div className="border-t border-line">
+            <AiFailures lines={aiFailures} timeZone={timezone} />
           </div>
         )}
       </>

@@ -19,8 +19,7 @@ import { createClient } from "@/server/supabase/server";
 
 const optionalUuid = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.uuid().nullable());
 
-const ticketInput = z
-  .object({
+const ticketBase = z.object({
     loadId: z.uuid("Invalid load."),
     orderLineId: z.uuid("Choose the order line that was delivered."),
     deliveredDate: z.string().refine(isIsoDate, "Enter a valid date."),
@@ -37,17 +36,32 @@ const ticketInput = z
     /** Generated when the form opens: a repeated submit returns the same ticket. */
     submissionKey: optionalUuid,
     confirmDuplicate: z.boolean().default(false),
-  })
-  .superRefine((t, ctx) => {
-    const q = quantityError(t.quantity, t.unitCode);
-    if (q) ctx.addIssue({ code: "custom", message: q, path: ["quantity"] });
-    const pad = padNumberError(t.padNumber);
-    if (pad) ctx.addIssue({ code: "custom", message: pad, path: ["padNumber"] });
-  });
+});
+
+function ticketRules(t: { quantity: string; unitCode: string; padNumber: string }, ctx: z.RefinementCtx) {
+  const q = quantityError(t.quantity, t.unitCode);
+  if (q) ctx.addIssue({ code: "custom", message: q, path: ["quantity"] });
+  const pad = padNumberError(t.padNumber);
+  if (pad) ctx.addIssue({ code: "custom", message: pad, path: ["padNumber"] });
+}
+
+const ticketInput = ticketBase.superRefine(ticketRules);
+/** A ticket for a dispatched load whose truck, trailer and driver come from the load's active assignment, as the database reads it at save time. */
+const assignedTicketInput = ticketBase.omit({ truckId: true, trailerId: true, driverId: true }).superRefine(ticketRules);
 
 export type TicketInput = z.input<typeof ticketInput>;
 
 function toPayload(t: z.output<typeof ticketInput>) {
+  return {
+    ...assignedPayload(t),
+    truck_id: t.truckId,
+    trailer_id: t.trailerId,
+    driver_id: t.driverId,
+  };
+}
+
+/** Without truck, trailer and driver: private.prepare_ticket takes them from the load's active assignment. */
+function assignedPayload(t: z.output<typeof assignedTicketInput>) {
   return {
     load_id: t.loadId,
     order_line_id: t.orderLineId,
@@ -58,9 +72,6 @@ function toPayload(t: z.output<typeof ticketInput>) {
     external_reference: t.externalReference,
     pad_number: t.padNumber,
     notes: t.notes,
-    truck_id: t.truckId,
-    trailer_id: t.trailerId,
-    driver_id: t.driverId,
     submission_key: t.submissionKey,
     confirm_duplicate: t.confirmDuplicate,
   };
@@ -99,6 +110,28 @@ export async function submitTicket(input: TicketInput & { orderId: string }, pit
       await supabase.rpc("pit_ticket_confirm", { p_pit: pitTicketId, p_ticket: r.ticket_id });
       revalidatePath("/tickets/pit");
     }
+    revalidateTickets(input.orderId);
+    return ok(
+      { ticketId: r.ticket_id, ticketNumber: r.ticket_number, status: r.status, created: r.created },
+      r.created ? `Ticket ${r.ticket_number} submitted.` : `Ticket ${r.ticket_number} was already submitted.`,
+    );
+  }) as Promise<Outcome<{ ticketId: string; ticketNumber: string; status: string; created: boolean }>>;
+}
+
+/**
+ * Office Scan ticket (SCAN2): a ticket for a dispatched load without naming its truck, trailer or driver, so the ticket
+ * always carries the assignment active when it is saved (a reassignment between matching and Confirm cannot put the
+ * earlier truck or driver on it).
+ */
+export async function submitAssignedTicket(input: z.input<typeof assignedTicketInput> & { orderId: string }): Promise<Outcome<{ ticketId: string; ticketNumber: string; status: string; created: boolean }>> {
+  return guard(async () => {
+    await assertPermission("tickets.edit");
+    const parsed = assignedTicketInput.safeParse(input);
+    if (!parsed.success) return validationFailure(parsed.error);
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("submit_delivery_ticket", { p_payload: assignedPayload(parsed.data) });
+    if (error) return confirmOrFail(error);
+    const r = data as { ticket_id: string; ticket_number: string; status: string; created: boolean };
     revalidateTickets(input.orderId);
     return ok(
       { ticketId: r.ticket_id, ticketNumber: r.ticket_number, status: r.status, created: r.created },

@@ -256,6 +256,16 @@ function ScanSheet({ shot, position, waiting, native, big, onNext, onStop, onMor
   const ticketNumber = pad.trim() || paper.trim();
   const duplicates = match?.duplicates ?? [];
   const needsSeparate = duplicates.length > 0 || dbDuplicate !== null;
+  // A tick or a database warning answers one number and one list of second copies: when either changes, ask again.
+  const duplicateKey = `${pad.trim()}|${paper.trim()}|${duplicates.map((d) => d.ticket.id).join(",")}`;
+  const [answeredFor, setAnsweredFor] = useState(duplicateKey);
+  if (answeredFor !== duplicateKey) {
+    setAnsweredFor(duplicateKey);
+    setSeparate(false);
+    setDbDuplicate(null);
+  }
+  // The database's own warning is shown unless the same ticket is already listed above it.
+  const dbDuplicateShown = dbDuplicate !== null && !duplicates.some((d) => dbDuplicate.includes(d.ticket.number));
   const current: Record<Field, string> = { paper, pad, truck, quantity, unit: effectiveUnit, date: effectiveDate };
   const values: Partial<Record<Field, string>> = { ...aiValue, ...(readUnit ? { unit: readUnit } : {}) };
   const tag = (f: Field) => {
@@ -380,7 +390,7 @@ function ScanSheet({ shot, position, waiting, native, big, onNext, onStop, onMor
                 {ai === "failed" && <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200" data-testid="office-scan-ai">{aiMessage}</p>}
 
                 {duplicates.map((d) => <p key={d.ticket.id} role="alert" className="rounded-xl bg-amber-50 px-4 py-3 font-semibold text-amber-950 ring-1 ring-amber-300" data-testid="office-scan-duplicate">{d.message}</p>)}
-                {dbDuplicate && !duplicates.length && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 font-semibold text-amber-950 ring-1 ring-amber-300" data-testid="office-scan-duplicate">{dbDuplicate}</p>}
+                {dbDuplicateShown && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 font-semibold text-amber-950 ring-1 ring-amber-300" data-testid="office-scan-duplicate">{dbDuplicate}</p>}
 
                 {/* The load: Taviron's pick with its reasons, or a short list to choose from. Never a silent guess. */}
                 <div className="rounded-2xl bg-card px-4 py-4 ring-1 ring-line" data-testid="office-scan-load" aria-busy={looking}>
