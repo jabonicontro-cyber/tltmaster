@@ -33,6 +33,38 @@ export function annualMonthlyCents(monthlyCents: number): number {
   return Math.round((monthlyCents * (100 - ANNUAL_DISCOUNT_PERCENT)) / 100);
 }
 
+/**
+ * Just over a limit (owner 2026-11-30): a company adds trucks or dispatch bases to its tier instead of jumping to the
+ * next one, and never pays more than the tier that would cover it. Per month, before the annual discount.
+ */
+export const EXTRA_TRUCK_CENTS = 2_000;
+export const EXTRA_BASE_CENTS = 9_900;
+
+export interface Fit {
+  tier: Tier;
+  extraTrucks: number;
+  extraBases: number;
+  /** Standard monthly price: the tier plus its extras. */
+  monthlyCents: number;
+}
+
+/**
+ * The cheapest way to cover `trucks` and `bases`: a tier plus extra trucks and bases where that costs less than the
+ * next tier (ties go to the bigger tier, which needs no extras). null above the largest tier's limits (Custom).
+ */
+export function priceFor(trucks: number, bases: number): Fit | null {
+  const last = TIERS[TIERS.length - 1];
+  if (trucks > last.trucks || bases > last.bases) return null;
+  let best: Fit | null = null;
+  for (const tier of TIERS) {
+    const extraTrucks = Math.max(0, trucks - tier.trucks);
+    const extraBases = Math.max(0, bases - tier.bases);
+    const monthlyCents = tier.monthlyCents + extraTrucks * EXTRA_TRUCK_CENTS + extraBases * EXTRA_BASE_CENTS;
+    if (!best || monthlyCents <= best.monthlyCents) best = { tier, extraTrucks, extraBases, monthlyCents };
+  }
+  return best;
+}
+
 /** The lowest tier that covers both the truck count and the dispatch-base count, or null (Custom). */
 export function tierFor(trucks: number, bases: number): Tier | null {
   return TIERS.find((t) => trucks <= t.trucks && bases <= t.bases) ?? null;

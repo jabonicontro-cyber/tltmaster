@@ -1,11 +1,11 @@
 import type { Faq } from "./faq";
-import { ANNUAL_DISCOUNT_PERCENT, EXTRA_TRAINING_CENTS, usd } from "./pricing";
+import { ANNUAL_DISCOUNT_PERCENT, EXTRA_BASE_CENTS, EXTRA_TRAINING_CENTS, EXTRA_TRUCK_CENTS, usd } from "./pricing";
 
 // Pricing questions, shown on /pricing and /faq (written once here).
 export const PRICING_FAQ: Faq[] = [
   {
     q: "Which tier fits my company?",
-    a: "The lowest tier that covers both your number of hauling trucks and your number of dispatch bases. Trucks are the active, company-managed hauling trucks you track in Taviron, including ones temporarily in the shop, in seasonal storage or in reserve. Pickups and maintenance vehicles don't count. A dispatch base is a location you dispatch from; several yards run as one base count once.",
+    a: "The tier that covers your number of hauling trucks and dispatch bases at the lowest price; just over a limit, you add trucks or bases to a tier instead (see below). Trucks are the active, company-managed hauling trucks you track in Taviron, including ones temporarily in the shop, in seasonal storage or in reserve. Pickups and maintenance vehicles don't count. A dispatch base is a location you dispatch from; several yards run as one base count once.",
   },
   {
     q: "When does billing start?",
@@ -17,7 +17,11 @@ export const PRICING_FAQ: Faq[] = [
   },
   {
     q: "What happens if we grow past our tier?",
-    a: "Going over a tier's truck or dispatch-base limit starts a 30-day grace period, and we email you. If you are still over it after 30 days, your subscription moves to the lowest tier that fits from the next billing date. No plan change happens without notice.",
+    a: "Going over a tier's truck or dispatch-base limit starts a 30-day grace period, and we email you. If you are still over it after 30 days, the extra trucks or bases are added to your tier from the next billing date, or your subscription moves to the next tier when that costs less. No plan change happens without notice.",
+  },
+  {
+    q: "We are just over a tier's limit. Do we pay for the next tier?",
+    a: `No. Add trucks to your tier for ${usd(EXTRA_TRUCK_CENTS)} a truck a month, and dispatch bases for ${usd(EXTRA_BASE_CENTS)} a base a month. You never pay more than the next tier up: once it costs less, that tier applies. For example, 12 trucks on Starter is ${usd(24_900 + 2 * EXTRA_TRUCK_CENTS)} a month, not the Essential price.`,
   },
   {
     q: "Is there a free trial?",

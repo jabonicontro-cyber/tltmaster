@@ -2,7 +2,7 @@ import { siteOpenGraph } from "@/lib/site/og";
 import type { Metadata } from "next";
 import { Check, Info } from "lucide-react";
 import { Container, CtaLink, FinalCta, PageIntro, order } from "@/components/site/ui";
-import { CUSTOM, EXTRA_TRAINING_CENTS, TIERS, annualMonthlyCents, usd } from "@/lib/site/pricing";
+import { CUSTOM, EXTRA_BASE_CENTS, EXTRA_TRAINING_CENTS, EXTRA_TRUCK_CENTS, TIERS, annualMonthlyCents, usd } from "@/lib/site/pricing";
 import { PRICING_FAQ as FAQ, SWITCHING_FAQ } from "@/lib/site/pricing-faq";
 import { FEATURES } from "@/lib/site/features";
 
@@ -79,6 +79,13 @@ export default function PricingPage() {
               </li>
             ))}
           </ul>
+
+          <p className="mt-4 rounded-xl border border-silver/15 bg-navy-2 p-5 text-sm text-silver" data-testid="pricing-extras">
+            <span className="font-semibold text-cloud">Just over a limit?</span> Add trucks to any tier for{" "}
+            <span className="font-semibold text-cloud tabular-nums">{usd(EXTRA_TRUCK_CENTS)}</span> a truck a month
+            {basesPublished ? <>{" "}and dispatch bases for <span className="font-semibold text-cloud tabular-nums">{usd(EXTRA_BASE_CENTS)}</span> a base a month</> : null}.
+            You never pay more than the next tier up.
+          </p>
 
           <div className="mt-4 flex flex-col gap-5 rounded-xl border border-silver/15 bg-navy-2 p-6 md:flex-row md:items-center md:justify-between">
             <div>
