@@ -36,6 +36,8 @@ const findInput = z.object({
 
 export interface ScanLookup {
   today: string;
+  /** The company's time zone, for times that cannot be in the future. */
+  timezone: string;
   match: OfficeScanMatch;
   units: Array<Pick<UnitRow, "code" | "label" | "active">>;
   /** The read number sorted into the pad or the paper / scale field (only when `classify` was sent). */
@@ -65,7 +67,7 @@ export async function findScanLoad(input: z.input<typeof findInput>): Promise<Ac
       facts: { paper: paper || null, pad: pad || null, truck: f.truck || null, material: f.material || null, date: f.date, time: f.time, pit: data.pit },
       existing: data.existing,
     });
-    return ok({ today: data.today, match, units: data.units.map((u) => ({ code: u.code, label: u.label, active: u.active })), classified });
+    return ok({ today: data.today, timezone: data.timezone, match, units: data.units.map((u) => ({ code: u.code, label: u.label, active: u.active })), classified });
   });
 }
 

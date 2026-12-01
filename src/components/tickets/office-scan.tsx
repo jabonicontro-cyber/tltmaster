@@ -249,8 +249,12 @@ function ScanSheet({ shot, position, waiting, native, big, onNext, onStop, onMor
   const readUnit = reading && unitCode(reading.unit) && units.some((u) => u.code === unitCode(reading.unit)) ? unitCode(reading.unit)! : null;
   const effectiveUnit = unit ?? readUnit ?? (line && units.some((u) => u.code === line.unit_code) ? line.unit_code : "");
   const effectiveDate = date ?? load?.date ?? lookup?.today ?? "";
-  // Not on a ticket photo: the load's planned end, said so beside the field until the person changes it.
-  const effectiveTime = time ?? (load ? load.end.slice(0, 5) : "");
+  // Not on a ticket photo: the load's planned end, said so beside the field until the person changes it. A load still
+  // under way today gets the time now instead (a delivery time cannot be in the future).
+  const plannedEnd = load ? load.end.slice(0, 5) : "";
+  const nowHere = lookup?.timezone ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: lookup.timezone }).format(new Date()) : null;
+  const endIsLater = Boolean(plannedEnd && nowHere && effectiveDate === lookup?.today && plannedEnd > nowHere);
+  const effectiveTime = time ?? (endIsLater && nowHere ? nowHere : plannedEnd);
   const unitLabel = (code: string) => SHORT_UNIT[code] ?? units.find((u) => u.code === code)?.label.toLowerCase() ?? code;
   const unitWords = (code: string) => units.find((u) => u.code === code)?.label ?? code;
   const ticketNumber = pad.trim() || paper.trim();
@@ -486,7 +490,7 @@ function ScanSheet({ shot, position, waiting, native, big, onNext, onStop, onMor
                       <div>
                         <label htmlFor="os-time" className="mb-2 block text-base font-bold">Delivery time</label>
                         <input id="os-time" type="time" value={effectiveTime} onChange={(e) => { setTime(e.target.value || null); setErrors((x) => ({ ...x, time: "" })); }} className={field} aria-invalid={Boolean(errors.time)} aria-describedby="os-time-hint" />
-                        <p id="os-time-hint" className={cn("mt-1 text-sm", errors.time ? "font-semibold text-critical" : "text-muted")}>{errors.time || (time === null ? "Set to the load's planned end. Change it to the time on the ticket." : "")}</p>
+                        <p id="os-time-hint" className={cn("mt-1 text-sm", errors.time ? "font-semibold text-critical" : "text-muted")}>{errors.time || (time === null ? (endIsLater ? "Set to now: the load's planned end is still to come. Change it to the time on the ticket." : "Set to the load's planned end. Change it to the time on the ticket.") : "")}</p>
                       </div>
                     </div>
                     {reading?.date && date !== reading.date && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">The photo shows the date {formatDate(reading.date)}. Check the date above.</p>}

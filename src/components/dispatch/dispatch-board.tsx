@@ -932,7 +932,8 @@ function LoadDialog({ order, load, date, today, timeZone, units, closedDays, sta
     return defaultLoadTimes({ date, today, nowMinutes: Number.isFinite(now) ? now : null, windowStart: order.window_start, windowEnd: order.window_end });
   });
   // The unit and load size of a new load start from the order line and the largest truck (only when the unit exists).
-  const prefill = !load && start && units.some((u) => u.code === start.unit) ? start : null;
+  // Both or neither: a unit without a quantity (no truck has a recorded capacity) is refused on save.
+  const prefill = !load && start && start.quantity != null && units.some((u) => u.code === start.unit) ? start : null;
   const [values, setValues] = useState({
     loadDate: load?.load_date ?? date,
     startTime: defaults.start,
