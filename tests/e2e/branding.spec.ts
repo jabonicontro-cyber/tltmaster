@@ -36,3 +36,45 @@ test("an owner's brand color applies to their own company only", async ({ page, 
   await page.getByRole("button", { name: "Save branding" }).click();
   await expectToast(page, "Branding saved.");
 });
+
+// Owner 2026-11-30: a large logo stopped the page with an error, a light logo was barely visible, and there was no way
+// to crop it. Every new logo now opens the editor (trim, crop, background) and is made small enough to save.
+test("a large, light logo is trimmed, given a background and saved", async ({ page }) => {
+  await signIn(page, "owner");
+  await page.goto("/settings?tab=company");
+  // A 2400 x 1600 PNG with random noise (so it does not compress below 1 MB) and a white wordmark in the middle.
+  const png = await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 2400;
+    c.height = 1600;
+    const ctx = c.getContext("2d")!;
+    const img = ctx.createImageData(c.width, c.height);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const inside = (i / 4) % c.width > 700 && (i / 4) % c.width < 1700 && Math.floor(i / 4 / c.width) > 600 && Math.floor(i / 4 / c.width) < 1000;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = inside ? 255 : Math.floor(Math.random() * 255);
+      img.data[i + 3] = inside ? 255 : Math.floor(Math.random() * 40);
+    }
+    ctx.putImageData(img, 0, 0);
+    const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png"));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  expect(png.length).toBeGreaterThan(1_000_000);
+  await page.locator("#brand_logo").setInputFiles({ name: "big-logo.png", mimeType: "image/png", buffer: Buffer.from(png) });
+  const editor = page.getByRole("dialog", { name: "Adjust your logo" });
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Dark" }).click();
+  await editor.getByRole("button", { name: "Use this logo" }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.getByText("Logo adjusted.")).toBeVisible();
+  const size = await page.locator("#brand_logo").evaluate((el) => (el as HTMLInputElement).files?.[0]?.size ?? 0);
+  expect(size).toBeGreaterThan(0);
+  expect(size).toBeLessThanOrEqual(250_000);
+  await page.getByRole("button", { name: "Save branding" }).click();
+  await expectToast(page, "Branding saved.");
+
+  // Back to no logo so other tests see the standard look.
+  await page.goto("/settings?tab=company");
+  await page.getByLabel("Remove the logo (show the Taviron mark instead)").check();
+  await page.getByRole("button", { name: "Save branding" }).click();
+  await expectToast(page, "Branding saved.");
+});
