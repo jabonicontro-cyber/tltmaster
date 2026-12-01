@@ -49,6 +49,16 @@ describe("order progress (dispatch → tickets → billing)", () => {
     expect(orderProgress({ orderId: "o1", orderStatus: "completed", loads: [future], billing: billing("handed_off"), now: NOW })[2].state).toBe("done");
   });
 
+  it("tells people with billing access that readiness has not started, instead of hiding it (walkthrough 2026-11-30)", () => {
+    const draft = orderProgress({ orderId: "o1", orderStatus: "draft", loads: [], billing: null, billingAccess: true, now: NOW });
+    expect(draft[2]).toMatchObject({ state: "not_started", summary: "Not started yet: it starts when the order is scheduled." });
+    expect(draft[2].summary).not.toMatch(/billing access/);
+    const canceled = orderProgress({ orderId: "o1", orderStatus: "canceled", loads: [], billing: null, billingAccess: true, now: NOW });
+    expect(canceled[2]).toMatchObject({ state: "unavailable", summary: "Order canceled." });
+    // Without billing access it stays hidden.
+    expect(orderProgress({ orderId: "o1", orderStatus: "draft", loads: [], billing: null, now: NOW })[2].summary).toMatch(/billing access/);
+  });
+
   it("ignores voided tickets and canceled loads", () => {
     const steps = orderProgress({ orderId: "o1", orderStatus: "in_progress", loads: [load({ tickets: [{ id: "t1", status: "voided" }] }), load({ id: "l2", status: "canceled", assigned: false })], billing: null, now: NOW });
     expect(steps[0].state).toBe("done");

@@ -166,6 +166,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       tickets: loadTickets.filter((t) => t.load_id === l.id).map((t) => ({ id: t.id, status: t.status })),
     })),
     billing: readiness,
+    billingAccess: can(access, "billing.view"),
     now: new Date(),
   });
 

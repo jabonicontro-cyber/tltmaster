@@ -21,11 +21,11 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { unitWord } from "@/lib/units";
 import { can } from "@/lib/permissions";
-import { OVER_ORDER, reviewReasonLabel, TICKET_STATUS_LABELS } from "@/lib/tickets/rules";
+import { FAR_FROM_PLAN, OVER_ORDER, plannedQuantityGap, reviewReasonLabel, TICKET_STATUS_LABELS } from "@/lib/tickets/rules";
 import { requirePagePermission } from "@/server/auth";
 import { createClient } from "@/server/supabase/server";
 import { businessToday } from "@/server/data/settings";
-import { CHECK_FILTERS, getTicket, getTicketContext, queueFilter, reviewQueuePosition } from "@/server/data/tickets";
+import { afterAcceptSteps, CHECK_FILTERS, getTicket, getTicketContext, queueFilter, reviewQueuePosition } from "@/server/data/tickets";
 import { QueueKeys } from "@/components/tickets/queue-keys";
 import { TicketScanUpload } from "@/components/tickets/ticket-scan-upload";
 import { TicketReading } from "@/components/tickets/ticket-reading";
@@ -76,11 +76,17 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const [queue, context] = await Promise.all([filter ? reviewQueuePosition(id, filter) : Promise.resolve(null), getTicketContext(detail.ticket)]);
   const returnTo = returnTarget(back)?.href ?? (filter ? `/tickets?view=check${filter === "all" ? "" : `&show=${filter}`}` : null);
   const queueHref = (ticketId: string) => (returnTo ? withReturn(`/tickets/${ticketId}?queue=${queueKey}`, returnTo) : `/tickets/${ticketId}?queue=${queueKey}`);
+  // Correcting from the queue keeps the reviewer in it (walkthrough 2026-11-30).
+  const queueQuery = filter ? (returnTo ? withReturn(`?queue=${queueKey}`, returnTo) : `?queue=${queueKey}`) : "";
   // The decision just taken on the previous ticket of the queue, shown in the queue bar (not a toast over the buttons).
   const done = sp.done && sp.done in DONE_LABELS && sp.doneId && UUID.test(sp.doneId) && sp.doneNo && /^[A-Za-z0-9-]{1,40}$/.test(sp.doneNo)
     ? { label: DONE_LABELS[sp.done as keyof typeof DONE_LABELS], id: sp.doneId, number: sp.doneNo, flagged: sp.done === "flagged" }
     : null;
   const { ticket: t, revisions, events, units, people, photos, names } = detail;
+  // After an accept (walkthrough 2026-11-30: a dead end): the next ticket to check, the order, and billing when that
+  // order is now ready to bill. Shown on the next ticket's queue bar, or on this ticket when nothing follows in the queue.
+  const after = done && done.label === "Accepted" ? await afterAcceptSteps(done.id, can(access, "billing.view"), filter ?? "all") : null;
+  const nextHref = (ticketId: string) => (filter ? queueHref(ticketId) : `/tickets/${ticketId}?queue=review`);
   const [{ timezone }, mistakes, printDetails, pitDiffs] = await Promise.all([
     businessToday(),
     mistakesForTicket(t.ticket_number),
@@ -114,7 +120,18 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const a = context.assignment;
   const differs = (field: "truck_id" | "trailer_id" | "driver_id") => Boolean(a && (a[field] ?? null) !== (t[field] ?? null));
   // T4: more than the order line asks for is a reason to look before accepting, like the database's own flags.
-  const reasons = [...t.review_reasons, ...(live && t.status !== "accepted" && progress?.over && !t.review_reasons.includes(OVER_ORDER) ? [OVER_ORDER] : [])];
+  // Far from the load's plan, same unit (walkthrough 2026-11-30: 2.24 t on a 22 t load said "Nothing was flagged").
+  // "Less" only when this is the load's only ticket: with several (trips of a truck day) each is a part of the plan.
+  const planGapRaw = live && t.status !== "accepted" && !s.without_dispatch ? plannedQuantityGap(t.quantity, t.unit_code, { quantity: s.planned_quantity, unit: s.planned_unit_code }) : null;
+  const planGap = planGapRaw === "under" && loadTickets.length > 0 ? null : planGapRaw;
+  const planGapText = planGap && s.planned_quantity !== null
+    ? `This is much ${planGap === "under" ? "less" : "more"} than the ${trimNumber(s.planned_quantity)} ${unitLabel(s.planned_unit_code, s.planned_quantity)} planned for the load (${trimNumber(t.quantity)} ${unitLabel(t.unit_code, t.quantity)} on this ticket).`
+    : null;
+  const reasons = [
+    ...t.review_reasons,
+    ...(live && t.status !== "accepted" && progress?.over && !t.review_reasons.includes(OVER_ORDER) ? [OVER_ORDER] : []),
+    ...(planGapText ? [FAR_FROM_PLAN] : []),
+  ];
   // The other ticket(s) a duplicate warning is about, linked inside the warning (T4).
   const sameReference = t.review_reasons.includes("duplicate_external_reference") && t.external_reference
     ? (((await (await createClient()).from("delivery_tickets").select("id, ticket_number").eq("external_reference", t.external_reference).neq("ticket_number", t.ticket_number).not("status", "in", "(voided,superseded)").limit(5)).data ?? []) as Array<{ id: string; ticket_number: string }>)
@@ -130,10 +147,12 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
       {queue && <QueueKeys nextHref={queue.nextId && queue.nextId !== t.id ? queueHref(queue.nextId) : null} prevHref={queue.prevId ? queueHref(queue.prevId) : null} />}
       {queue && (
         <nav aria-label="Review queue" className="mb-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-card px-3 py-2 text-sm">
-          {done && (
+          {done && done.id !== t.id && (
             <span role="status" className="w-full text-sm">
               <strong>{done.label} {done.number}.</strong> {done.flagged ? "It stays in To check, marked Needs review, until an office reviewer corrects, accepts or voids it. " : ""}This is the next ticket.{" "}
               <Link href={queueHref(done.id)} className="font-semibold underline">Back to {done.number}</Link>
+              {after && <>{" · "}<Link href={`/orders/${after.orderId}`} className="font-semibold underline">Back to {after.orderNumber}</Link></>}
+              {after?.readyToBill && <>{" · "}{after.orderNumber} is ready to bill: <Link href={`/billing/orders/${after.orderId}`} className="font-semibold underline">Go to billing</Link></>}
             </span>
           )}
           <span className="font-semibold">
@@ -145,6 +164,17 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
           {queue.nextId && queue.nextId !== t.id && <Link href={queueHref(queue.nextId)} className="underline">Next</Link>}
           <span className="ml-auto hidden text-xs text-muted sm:inline">Keys: J next · K previous · A accept (asks to confirm)</span>
         </nav>
+      )}
+      {done && done.id === t.id && after && (
+        <div role="status" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border border-line bg-card px-3 py-2 text-sm" data-testid="after-accept">
+          <span className="mr-auto">
+            <strong>Accepted {t.ticket_number}.</strong>{" "}
+            {after.readyToBill ? `${after.orderNumber} is now ready to bill.` : after.nextId ? "Next step:" : "Nothing else is waiting to be checked."}
+          </span>
+          {after.nextId && <ButtonLink href={nextHref(after.nextId)} size="sm">Next ticket</ButtonLink>}
+          <ButtonLink href={`/orders/${after.orderId}`} size="sm" variant={after.nextId || after.readyToBill ? "secondary" : "primary"}>Back to {after.orderNumber}</ButtonLink>
+          {after.readyToBill && <ButtonLink href={`/billing/orders/${after.orderId}`} size="sm" variant={after.nextId ? "secondary" : "primary"}>Go to billing</ButtonLink>}
+        </div>
       )}
       <PageHeader
         title={`${words.document} ${t.ticket_number}`}
@@ -171,6 +201,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             <TicketActions
               ticketId={t.id}
               ticketNumber={t.ticket_number}
+              correctHref={`/tickets/${t.id}/correct${queueQuery}`}
               orderId={t.order_id}
               status={t.status}
               permissions={{ edit: can(access, "tickets.edit"), review: can(access, "tickets.review") }}
@@ -231,7 +262,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
                 const linked = t.status !== "accepted" ? others[r] ?? [] : [];
                 return (
                   <li key={r}>
-                    <p className="flex gap-1.5 font-semibold"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {say(reviewReasonLabel(r))}</p>
+                    <p className="flex gap-1.5 font-semibold"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {r === FAR_FROM_PLAN && planGapText ? planGapText : say(reviewReasonLabel(r))}</p>
                     {linked.length > 0 && (
                       <p className="mt-0.5 ml-6 text-sm">
                         {say(linked.length === 1 ? "The other ticket: " : "The other tickets: ")}
@@ -259,7 +290,9 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
       </div>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-        <div className="space-y-5 xl:col-span-2">
+        {/* The paper ticket next to the figures (walkthrough 2026-11-30: the photo was far down the page): on wide screens
+            it heads the right-hand column, on a phone it follows the delivery figures. */}
+        <div className="xl:col-span-2 xl:row-start-1">
           <Card>
             <CardHeader title="Delivery" description={say("As entered from the paper or scale ticket.")} />
             <CardBody>
@@ -292,7 +325,85 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
               />
             </CardBody>
           </Card>
+        </div>
 
+        <div className="space-y-5 self-start xl:col-start-3 xl:row-span-2 xl:row-start-1">
+          <Card>
+            <CardHeader
+              title={say(`Paper ticket photos (${photos.length})`)}
+              description={photos.length ? say("From the driver or the office. Kept with the ticket number through corrections and voids. Each opens a link valid for one minute.") : "No photo or scan is attached yet."}
+            />
+            {live && can(access, "tickets.edit") && (
+              <div className="border-b border-line px-5 py-3 sm:px-6"><TicketScanUpload ticketId={t.id} /></div>
+            )}
+            {photos.length > 0 && (
+              <CardBody>
+                <ul className={cn("grid gap-3", photos.length === 1 ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-2")} aria-label={say("Paper ticket photos")}>
+                  {photos.map((p, i) => {
+                    const rev = revisions.find((r) => r.id === p.ticket_id)?.revision;
+                    return (
+                      <li key={p.id}>
+                        <a href={`/tickets/photos/${p.id}`} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-xl border border-line hover:border-strong">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- served through an authorized, short-lived link */}
+                          <img src={`/tickets/photos/${p.id}`} alt={say(`Paper ticket photo ${i + 1}`)} loading="lazy" className="aspect-[3/4] max-h-[32rem] w-full bg-surface object-contain" />
+                        </a>
+                        <p className="mt-1 text-xs text-muted">
+                          {formatDateTime(p.attached_at, timezone)} · {Math.ceil(p.size_bytes / 1024)} KB{rev && revisions.length > 1 ? ` · revision ${rev}` : ""}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CardBody>
+            )}
+            {readGate && (
+              <TicketReading
+                ticketId={t.id}
+                photos={photos.map((p, i) => ({ id: p.id, label: `Photo ${i + 1}` }))}
+                ai={{ state: readGate.state, label: GATE_LABELS[readGate.state], canRun: readGate.canRun, reasons: can(access, "settings.manage") ? readGate.reasons : null }}
+                correctHref={can(access, "tickets.edit") ? `/tickets/${t.id}/correct` : null}
+              />
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader title="History" description={say("All actions on this ticket number, newest first.")} />
+            <ol className="px-5 py-3 sm:px-6" aria-label={say("Ticket history")}>
+              {events.map((e) => (
+                <li key={e.id} className="relative border-l-2 border-line pb-4 pl-4 last:pb-0">
+                  <span className="absolute top-1 -left-[5px] size-2 rounded-full bg-strong" aria-hidden />
+                  <p className="text-sm font-semibold">
+                    {ACTION_LABELS[e.action]}
+                    {e.action === "corrected" && e.details.revision ? ` → revision ${e.details.revision}` : ""}
+                    <span className="font-normal text-muted"> · {TICKET_STATUS_LABELS[e.to_status]}</span>
+                  </p>
+                  {e.note && <p className="text-sm">{e.note}</p>}
+                  {e.action === "corrected" && padChange(e.details.revision) && (
+                    <p className="text-sm">
+                      <span className="text-muted">Pad ticket #:</span>{" "}
+                      <span className="line-through decoration-muted">{padChange(e.details.revision)!.from}</span> → {padChange(e.details.revision)!.to}
+                    </p>
+                  )}
+                  {e.details.changes &&
+                    Object.entries(e.details.changes).map(([k, c]) => (
+                      <p key={k} className="text-sm">
+                        <span className="text-muted">{say(FIELD_LABELS[k] ?? k)}:</span>{" "}
+                        {k.endsWith("_id") ? "changed" : (
+                          <>
+                            <span className="line-through decoration-muted">{k === "delivered_at" ? formatDateTime(String(c.from), timezone) : String(c.from ?? "–")}</span> →{" "}
+                            {k === "delivered_at" ? formatDateTime(String(c.to), timezone) : String(c.to ?? "–")}
+                          </>
+                        )}
+                      </p>
+                    ))}
+                  <p className="text-xs text-muted">{formatDateTime(e.occurred_at, timezone)} · {who(e.actor_id)}</p>
+                </li>
+              ))}
+            </ol>
+          </Card>
+        </div>
+
+        <div className="space-y-5 xl:col-span-2 xl:row-start-2">
           <Card>
             <CardHeader title="Delivery context" description={say("From the order, the dispatch assignment and the other tickets on this order line. Same unit only. Nothing is converted.")} />
             <CardBody className="space-y-4">
@@ -348,44 +459,6 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             </Card>
           ) : null}
 
-          <Card>
-            <CardHeader
-              title={say(`Paper ticket photos (${photos.length})`)}
-              description={photos.length ? say("From the driver or the office. Kept with the ticket number through corrections and voids. Each opens a link valid for one minute.") : "No photo or scan is attached yet."}
-            />
-            {live && can(access, "tickets.edit") && (
-              <div className="border-b border-line px-5 py-3 sm:px-6"><TicketScanUpload ticketId={t.id} /></div>
-            )}
-            {photos.length > 0 && (
-              <CardBody>
-                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label={say("Paper ticket photos")}>
-                  {photos.map((p, i) => {
-                    const rev = revisions.find((r) => r.id === p.ticket_id)?.revision;
-                    return (
-                      <li key={p.id}>
-                        <a href={`/tickets/photos/${p.id}`} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-xl border border-line hover:border-strong">
-                          {/* eslint-disable-next-line @next/next/no-img-element -- served through an authorized, short-lived link */}
-                          <img src={`/tickets/photos/${p.id}`} alt={say(`Paper ticket photo ${i + 1}`)} loading="lazy" className="aspect-[3/4] w-full bg-surface object-cover" />
-                        </a>
-                        <p className="mt-1 text-xs text-muted">
-                          {formatDateTime(p.attached_at, timezone)} · {Math.ceil(p.size_bytes / 1024)} KB{rev && revisions.length > 1 ? ` · revision ${rev}` : ""}
-                        </p>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </CardBody>
-            )}
-            {readGate && (
-              <TicketReading
-                ticketId={t.id}
-                photos={photos.map((p, i) => ({ id: p.id, label: `Photo ${i + 1}` }))}
-                ai={{ state: readGate.state, label: GATE_LABELS[readGate.state], canRun: readGate.canRun, reasons: can(access, "settings.manage") ? readGate.reasons : null }}
-                correctHref={can(access, "tickets.edit") ? `/tickets/${t.id}/correct` : null}
-              />
-            )}
-          </Card>
-
           {revisions.length > 1 && (
             <Card>
               <CardHeader title="Revisions" description="Every revision is kept. Only the newest is current." />
@@ -419,42 +492,6 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             </Card>
           )}
         </div>
-
-        <Card className="self-start">
-          <CardHeader title="History" description={say("All actions on this ticket number, newest first.")} />
-          <ol className="px-5 py-3 sm:px-6" aria-label={say("Ticket history")}>
-            {events.map((e) => (
-              <li key={e.id} className="relative border-l-2 border-line pb-4 pl-4 last:pb-0">
-                <span className="absolute top-1 -left-[5px] size-2 rounded-full bg-strong" aria-hidden />
-                <p className="text-sm font-semibold">
-                  {ACTION_LABELS[e.action]}
-                  {e.action === "corrected" && e.details.revision ? ` → revision ${e.details.revision}` : ""}
-                  <span className="font-normal text-muted"> · {TICKET_STATUS_LABELS[e.to_status]}</span>
-                </p>
-                {e.note && <p className="text-sm">{e.note}</p>}
-                {e.action === "corrected" && padChange(e.details.revision) && (
-                  <p className="text-sm">
-                    <span className="text-muted">Pad ticket #:</span>{" "}
-                    <span className="line-through decoration-muted">{padChange(e.details.revision)!.from}</span> → {padChange(e.details.revision)!.to}
-                  </p>
-                )}
-                {e.details.changes &&
-                  Object.entries(e.details.changes).map(([k, c]) => (
-                    <p key={k} className="text-sm">
-                      <span className="text-muted">{say(FIELD_LABELS[k] ?? k)}:</span>{" "}
-                      {k.endsWith("_id") ? "changed" : (
-                        <>
-                          <span className="line-through decoration-muted">{k === "delivered_at" ? formatDateTime(String(c.from), timezone) : String(c.from ?? "–")}</span> →{" "}
-                          {k === "delivered_at" ? formatDateTime(String(c.to), timezone) : String(c.to ?? "–")}
-                        </>
-                      )}
-                    </p>
-                  ))}
-                <p className="text-xs text-muted">{formatDateTime(e.occurred_at, timezone)} · {who(e.actor_id)}</p>
-              </li>
-            ))}
-          </ol>
-        </Card>
       </div>
     </>
   );

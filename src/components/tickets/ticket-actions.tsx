@@ -9,10 +9,13 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/form";
 import type { TicketStatus } from "@/lib/tickets/rules";
 import { reviewTicket } from "@/app/(app)/tickets/actions";
+import { acceptedHref } from "@/lib/tickets/after-accept";
 
 interface Props {
   ticketId: string;
   ticketNumber: string;
+  /** The correction page, keeping the review queue when opened from it. */
+  correctHref?: string;
   orderId: string;
   status: TicketStatus;
   permissions: { edit: boolean; review: boolean };
@@ -22,7 +25,7 @@ interface Props {
   caution?: boolean;
 }
 
-export function TicketActions({ ticketId, ticketNumber, orderId, status, permissions, queue, caution = false }: Props) {
+export function TicketActions({ ticketId, ticketNumber, correctHref, orderId, status, permissions, queue, caution = false }: Props) {
   const router = useRouter();
   const [action, setAction] = useState<"accept" | "flag" | "void" | null>(null);
   const [note, setNote] = useState("");
@@ -38,7 +41,7 @@ export function TicketActions({ ticketId, ticketNumber, orderId, status, permiss
         </Button>
       )}
       {canCorrect && (
-        <ButtonLink href={`/tickets/${ticketId}/correct`} variant={caution && canCorrect ? "primary" : "secondary"} icon={<Pencil className="size-4" />}>
+        <ButtonLink href={correctHref ?? `/tickets/${ticketId}/correct`} variant={caution && canCorrect ? "primary" : "secondary"} icon={<Pencil className="size-4" />}>
           Correct
         </ButtonLink>
       )}
@@ -74,6 +77,11 @@ export function TicketActions({ ticketId, ticketNumber, orderId, status, permiss
             // The next ticket says what was done here, in its queue bar, with a link back (a toast would cover its buttons).
             const done = action === "accept" ? "accepted" : action === "flag" ? "flagged" : "voided";
             router.push(`${queue.nextHref}&${new URLSearchParams({ done, doneId: ticketId, doneNo: ticketNumber })}`);
+          } else if (action === "accept") {
+            // Nothing follows in the queue, or opened from elsewhere: this ticket shows the next step (the next ticket to
+            // check, its order, billing when the order is now ready to bill) instead of a dead end (walkthrough 2026-11-30).
+            if (!queue) toast.success(r.message ?? "Saved");
+            router.replace(acceptedHref(window.location.pathname, window.location.search, ticketId, ticketNumber), { scroll: true });
           } else if (queue) {
             toast.success(`${r.message ?? "Saved"} Nothing else is waiting in this list.`);
             router.push(queue.doneHref);

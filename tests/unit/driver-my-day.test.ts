@@ -155,6 +155,13 @@ describe("a ticket quantity far above the plan", () => {
     expect(implausibleQuantity("abc", "ton", { quantity: 15, unit: "ton" })).toBeNull();
     expect(implausibleQuantity("152", "ton", { quantity: 0, unit: "ton" })).toBeNull();
   });
+
+  it("also asks when it is much less than planned, but only for the load's first ticket (walkthrough 2026-11-30)", () => {
+    expect(implausibleQuantity("2.24", "ton", { quantity: "22", unit: "ton" })).toBe("This is much less than the 22 ton planned. Is that right?");
+    expect(implausibleQuantity("11", "ton", { quantity: 22, unit: "ton" })).toBeNull(); // half is not "much less"
+    expect(implausibleQuantity("2.24", "ton", { quantity: 22, unit: "ton" }, { low: false })).toBeNull(); // trips, or a second ticket
+    expect(implausibleQuantity("2.24", "load", { quantity: 22, unit: "ton" })).toBeNull(); // another unit: never compared
+  });
 });
 
 describe("labels", () => {

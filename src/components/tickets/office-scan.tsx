@@ -298,7 +298,7 @@ function ScanSheet({ shot, position, waiting, native, big, onNext, onStop, onMor
     setErrors(e);
     if (Object.keys(e).length) { setFailure("Check the fields marked in red."); return; }
     if (needsSeparate && !separate) { setFailure("Tick \"Yes, this is a separate delivery\", or close without saving."); return; }
-    const odd = load.planned ? implausibleQuantity(quantity, effectiveUnit, load.planned) : null;
+    const odd = load.planned ? implausibleQuantity(quantity, effectiveUnit, load.planned, { low: !needsSeparate }) : null;
     if (odd && !anyway && quantityOk !== `${quantity.trim()}|${effectiveUnit}`) { setCheck(odd); return; }
     if (odd) setQuantityOk(`${quantity.trim()}|${effectiveUnit}`);
     setCheck(null);

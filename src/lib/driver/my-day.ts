@@ -1,6 +1,7 @@
 import { addDays } from "@/lib/dates";
 import { formatTime } from "@/lib/orders/schedule";
 import type { Stop } from "@/lib/dispatch/wait-times";
+import { PLANNED_QUANTITY_LOW } from "@/lib/tickets/rules";
 
 // My Day (src/app/(app)/driver/page.tsx): what comes next, which trucks must not be driven, which pre-trip
 // inspections are still due, and when a ticket quantity looks wrong. Pure, so it is unit tested
@@ -179,13 +180,17 @@ const plain = (n: number) => String(Number(n.toFixed(2)));
 
 /**
  * Before a ticket is sent: a quantity far above the load's planned quantity (more than 3 times, same unit) is asked
- * about in plain words, e.g. "152 ton is about 10× the planned 15 ton. Is that right?". Null when it looks plausible or
- * nothing is known to compare with. The driver can still send it: the office reviews every ticket.
+ * about in plain words, e.g. "152 ton is about 10× the planned 15 ton. Is that right?". So is one much below it (under
+ * PLANNED_QUANTITY_LOW of the plan, the same line ticket review flags; walkthrough 2026-11-30: 2.24 for 22.4), e.g.
+ * "This is much less than the 22 ton planned. Is that right?". Null when it looks plausible or nothing is known to
+ * compare with. The driver can still send it: the office reviews every ticket.
  */
-export function implausibleQuantity(quantity: string, unit: string, planned: { quantity: number | string | null; unit: string | null }): string | null {
+export function implausibleQuantity(quantity: string, unit: string, planned: { quantity: number | string | null; unit: string | null }, opts: { low?: boolean } = {}): string | null {
   const q = Number(quantity.trim());
   const p = planned.quantity === null || planned.quantity === "" ? NaN : Number(planned.quantity);
   if (!Number.isFinite(q) || !Number.isFinite(p) || p <= 0 || !planned.unit || planned.unit !== unit) return null;
+  // Not when the load already has a ticket or is a truck-day of trips: then each ticket is a part of the plan.
+  if (opts.low !== false && q > 0 && q < p * PLANNED_QUANTITY_LOW) return `This is much less than the ${plain(p)} ${unitText(unit)} planned. Is that right?`;
   if (q <= p * 3) return null;
   return `${plain(q)} ${unitText(unit)} is about ${Math.round(q / p)}× the planned ${plain(p)} ${unitText(unit)}. Is that right?`;
 }

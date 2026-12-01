@@ -16,7 +16,7 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
 import { formatTime } from "@/lib/orders/schedule";
 import { can } from "@/lib/permissions";
-import { REVIEW_REASON_LABELS, reviewReasonLabel } from "@/lib/tickets/rules";
+import { FAR_FROM_PLAN, plannedQuantityGap, REVIEW_REASON_LABELS, reviewReasonLabel } from "@/lib/tickets/rules";
 import { withReturn } from "@/lib/safe-redirect";
 import { requirePagePermission } from "@/server/auth";
 import { MistakeReports } from "@/components/tickets/mistake-reports";
@@ -66,8 +66,10 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
   const reason = sp.reason && sp.reason in REVIEW_REASON_LABELS ? sp.reason : "";
   const photoFilter = sp.photo === "with" || sp.photo === "without" ? sp.photo : "";
   const shown = tickets.filter((t) => (!reason || t.review_reasons.includes(reason)) && (!photoFilter || (photoFilter === "with") === Boolean(photos.get(t.ticket_number))));
+  // Far from the load's planned quantity (walkthrough 2026-11-30): said in the list and left out of the batch accept.
+  const farFromPlan = (t: (typeof tickets)[number]) => !t.snapshot.without_dispatch && plannedQuantityGap(t.quantity, t.unit_code, { quantity: t.snapshot.planned_quantity, unit: t.snapshot.planned_unit_code }) !== null;
   const clean = view === "check" && show !== "flagged" && can(access, "tickets.review")
-    ? shown.filter((t) => t.status === "submitted" && t.review_reasons.length === 0).slice(0, 50)
+    ? shown.filter((t) => t.status === "submitted" && t.review_reasons.length === 0 && !farFromPlan(t)).slice(0, 50)
         .map((t) => ({ id: t.id, number: t.ticket_number, summary: `${t.snapshot.order_number} load ${t.snapshot.load_number} · ${trimNumber(t.quantity)} ${t.unit_code} · ${photos.get(t.ticket_number) ? "photo attached" : "no photo"}` }))
     : [];
   const listHref = `/tickets?${new URLSearchParams({ view, ...(view === "check" && show !== "all" ? { show } : {}), ...(sp.q ? { q: sp.q } : {}), ...(reason ? { reason } : {}), ...(photoFilter ? { photo: photoFilter } : {}) })}`;
@@ -249,6 +251,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
                         <TicketStatusBadge status={t.status} />
                         {t.status === "needs_review" && t.review_reasons[0] && <div className="mt-1 max-w-56 text-xs text-muted">{say(reviewReasonLabel(t.review_reasons[0]))}{t.review_reasons.length > 1 ? ` (+${t.review_reasons.length - 1} more)` : ""}</div>}
                         {t.status === "needs_review" && t.review_note && <div className="mt-1 max-w-56 text-xs text-muted">Note: {t.review_note}</div>}
+                        {(t.status === "submitted" || t.status === "needs_review") && farFromPlan(t) && <div className="mt-1 max-w-56 text-xs text-muted">{reviewReasonLabel(FAR_FROM_PLAN)}</div>}
                       </Td>
                     </Tr>
                   ))}

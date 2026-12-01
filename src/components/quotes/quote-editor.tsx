@@ -20,6 +20,7 @@ import { unitSingular } from "@/lib/units";
 import { addDays } from "@/lib/dates";
 import { bpToInput, centsToInput, formatBp, formatCents, parseMoneyToCents, parsePercentToBp, parseQuantityToMilli } from "@/lib/money";
 import { calculateQuote, type CalcLine, type CalcMethod, type ChargeKind } from "@/lib/quotes/calc";
+import { firstInvalidFieldId } from "@/lib/quotes/field-focus";
 import { CHARGE_KIND_LABELS } from "@/lib/schemas/catalog";
 import type { OrderDraftInput } from "@/lib/schemas/order";
 import type { QuoteDraftInput } from "@/lib/schemas/quote";
@@ -186,6 +187,39 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
   const [dirty, setDirty] = useState(false);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
+  // The sticky save bar's height (walkthrough 2026-11-30: it covered the "Below your markup" warning): the page keeps
+  // that much room at the bottom and scrolling stops above it, so nothing is hidden under the bar.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState(0);
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const before = root.style.scrollPaddingBottom;
+    const measure = () => {
+      const h = Math.ceil(bar.getBoundingClientRect().height);
+      setBarHeight(h);
+      root.style.scrollPaddingBottom = `${h + 16}px`;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => { observer.disconnect(); root.style.scrollPaddingBottom = before; };
+  }, []);
+
+  /** After a failed save: bring the first field at fault into view and put the cursor in it; else show the banner. */
+  function showFirstError(errors: Record<string, string>) {
+    setTimeout(() => {
+      const id = firstInvalidFieldId(errors, state.lines.map((l) => l.key));
+      const field = id ? document.getElementById(id) : null;
+      if (field) {
+        field.scrollIntoView({ behavior: "smooth", block: "center" });
+        field.focus({ preventScroll: true });
+      } else {
+        errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 0);
+  }
 
   const activeMaterials = materials.filter((m) => m.active);
   const activeCharges = charges.filter((c) => c.active);
@@ -496,10 +530,12 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
     if (!state.customerId) {
       setFieldErrors({ customerId: "Choose a customer." });
       setFormError("Choose a customer before saving.");
+      showFirstError({ customerId: "Choose a customer." });
       return;
     }
     if (state.lines.length === 0) {
       setFormError("Add at least one line item.");
+      showFirstError({});
       return;
     }
     startSaving(async () => {
@@ -514,13 +550,14 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
         }
       } catch {
         setFormError("The server could not be reached. Nothing was saved. Your changes are still on this page. Try again.");
+        showFirstError({});
         return;
       }
       if (!r.ok) {
         setFormError(r.error);
         setFieldErrors(r.fieldErrors ?? {});
         setConflict(r.error.includes("changed by someone else"));
-        setTimeout(() => errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+        showFirstError(r.fieldErrors ?? {});
         return;
       }
       setDirty(false);
@@ -547,7 +584,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
   const hasCustomer = Boolean(state.customerId && context);
 
   return (
-    <div className="space-y-5 pb-28" data-guard-unsaved>
+    <div className="space-y-5 pb-28" style={barHeight ? { paddingBottom: barHeight + 24 } : undefined} data-guard-unsaved>
       {revisionReason && (
         <Notice title={`Revision ${state.versionNo}`}>
           Reason: {revisionReason}. The previously sent version stays unchanged and can be viewed from the quote page.
@@ -1040,7 +1077,7 @@ export function QuoteEditor({ industry, initial, initialContext, customers: init
       )}
 
       {/* Sticky action bar */}
-      <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-line bg-card/95 px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] backdrop-blur lg:left-68">
+      <div ref={barRef} data-testid="editor-save-bar" className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-line bg-card/95 px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] backdrop-blur lg:left-68">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="text-sm text-muted">
             {dirty ? <span className="font-semibold text-amber-800">Unsaved changes</span> : state.quoteId ? "All changes saved" : `New ${docLabel}: not saved yet`}

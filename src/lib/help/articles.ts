@@ -1604,7 +1604,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       },
       {
         title: "Correct a ticket",
-        steps: ["Open the ticket and select **Correct**.", "Change the figures and enter the **Reason for the correction**.", "Select **Save correction**. Every revision is kept."],
+        steps: ["Open the ticket and select **Correct**.", "Change the figures and enter the **Reason for the correction**.", "Select **Save correction**. Every revision is kept. If you review tickets, **Save correction and accept** saves it and accepts the corrected ticket in one step."],
       },
     ],
     prerequisites: ["Entering and correcting tickets needs the permission to edit tickets."],

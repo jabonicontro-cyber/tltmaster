@@ -101,7 +101,7 @@ test("a paper ticket is received, explained, scanned, corrected and verified; th
     await page.getByRole("link", { name: "Correct" }).click();
     await page.getByLabel(/Paper.*ticket #/i).fill(`TP-${f.id}-paper`);
     await page.getByLabel(/Reason for the correction/i).fill("Number read from the scan (e2e)");
-    await page.getByRole("button", { name: /Save correction/i }).click();
+    await page.getByRole("button", { name: /^Save correction$/i }).click();
     await expect(page.getByText(/Revision 2/).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "Paper ticket photos (1)" })).toBeVisible();
     await page.getByRole("button", { name: /^Accept/ }).click();
@@ -164,6 +164,31 @@ test("clean received tickets are accepted together after confirmation; flagged o
     // Filters: by review reason.
     await page.goto(`/tickets?view=check&show=flagged&reason=missing_external_reference`);
     await expect(page.getByRole("link", { name: f.tickets[2].number, exact: true })).toBeVisible();
+  } finally {
+    await cleanup(f.orderId);
+  }
+});
+
+test("a ticket far below the load's planned quantity is flagged in review and left out of the batch accept (walkthrough 2026-11-30)", async ({ page }) => {
+  const f = await fixture({ withRef: [true] });
+  try {
+    const low = await office(async (q) => {
+      const line = (await q("select id from public.order_lines where order_id = $1", [f.orderId])).rows[0].id as string;
+      const day = (await q("select load_date::text as d from public.order_loads where id = $1", [f.loads[1]])).rows[0].d as string;
+      return (await q("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
+        load_id: f.loads[1], order_line_id: line, delivered_date: day, delivered_time: "07:30", quantity: "2.24", unit_code: "ton", external_reference: `TP-${f.id}-low`,
+      })])).rows[0].r as { ticket_id: string; ticket_number: string };
+    });
+    await signIn(page, "office");
+    await page.goto(`/tickets/${low.ticket_id}?queue=new`);
+    await expect(page.getByRole("list", { name: "Review reasons" })).toContainText(/much less than the 22 .* planned for the load/);
+    await expect(page.getByText(/Nothing was flagged/)).toHaveCount(0);
+
+    await page.goto(`/tickets?view=check&show=new&q=${encodeURIComponent(f.orderNumber)}`);
+    await page.getByRole("button", { name: /Accept clean tickets/ }).click();
+    const list = page.getByRole("dialog").getByRole("group", { name: "Tickets to accept" });
+    await expect(list).toContainText(f.tickets[0].number);
+    await expect(list).not.toContainText(low.ticket_number);
   } finally {
     await cleanup(f.orderId);
   }

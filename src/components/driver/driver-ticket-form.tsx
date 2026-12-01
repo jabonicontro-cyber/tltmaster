@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { TICKET_FIELD_IDS, clearTicketErrors, firstTicketError, preselectedUnit, serverTicketErrors, ticketFormErrors, type TicketErrors, type TicketField } from "@/lib/driver/ticket-form";
+import { TICKET_FIELD_IDS, clearTicketErrors, deliveredLines, firstTicketError, preselectedUnit, serverTicketErrors, ticketFormErrors, type TicketErrors, type TicketField } from "@/lib/driver/ticket-form";
 import { recordTicketLocation, submitDriverTicket } from "@/app/(app)/driver/actions";
 import { announceOutbox, enqueueWithPhotos, readOutbox, removeItem } from "@/lib/offline/store";
 import { sendQueued } from "@/lib/offline/send";
@@ -21,7 +21,8 @@ interface Props {
   assignmentId: string;
   loadDate: string;
   defaultTime: string;
-  lines: Array<{ id: string; description: string; unit_code: string }>;
+  /** The order's per-unit lines; with their kind, hauling lines are left out when a material line exists. */
+  lines: Array<{ id: string; description: string; unit_code: string; kind?: string | null }>;
   units: Array<{ code: string; label: string }>;
   existing: Array<{ number: string }>;
   /** Truck-day job (UX11): one ticket per trip, so earlier tickets are trips, not possible duplicates. */
@@ -42,7 +43,9 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
   const router = useRouter();
   // One key for this form: retries and double taps can never create a second ticket.
   const [submissionKey] = useState(() => crypto.randomUUID());
-  const [lineId, setLineId] = useState(lines.length === 1 ? lines[0].id : "");
+  // What the driver chooses from: the material, not its hauling line (walkthrough 2026-11-30); one line is chosen for them.
+  const offered = deliveredLines(lines);
+  const [lineId, setLineId] = useState(offered.preselected);
   const [quantity, setQuantity] = useState("");
   // The order line's unit until the driver taps another (UX6); null while they have not chosen.
   const [pickedUnit, setPickedUnit] = useState<string | null>(null);
@@ -95,7 +98,7 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
     if (firstTicketError(e)) { showErrors(e); return; }
     setErrors({});
     // A quantity far above the planned one is usually a typo (152 for 15.2): asked in plain words before sending.
-    const odd = planned ? implausibleQuantity(quantity, unit, planned) : null;
+    const odd = planned ? implausibleQuantity(quantity, unit, planned, { low: !perTrip && existing.length === 0 }) : null;
     if (odd && !sendAnyway && quantityOk !== `${quantity.trim()}|${unit}`) { setState({ kind: "check", message: odd }); return; }
     if (odd) setQuantityOk(`${quantity.trim()}|${unit}`);
     setState({ kind: "sending" });
@@ -201,7 +204,7 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
       <fieldset id="d-line" tabIndex={-1} aria-describedby={errors.line ? "d-line-error" : undefined} className="focus:outline-none">
         <legend className="mb-2 text-base font-bold">What did you deliver?</legend>
         <div className="space-y-2">
-          {lines.map((l) => (
+          {offered.lines.map((l) => (
             <Choice key={l.id} name="line" value={l.id} checked={lineId === l.id} onChange={(v) => { setLineId(v); clear("line", ...(pickedUnit ? [] : (["unit"] as const))); }}>{l.description}</Choice>
           ))}
         </div>
