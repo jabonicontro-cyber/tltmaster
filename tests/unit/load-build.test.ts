@@ -133,6 +133,8 @@ describe("the order line loads follow (owner walkthrough 2026-11-30)", () => {
     expect(defaultLoadSize(trucks, "ton", 12)).toBe(12);
     expect(defaultLoadSize(trucks, "cu_yd", 50)).toBeNull();
     expect(defaultLoadSize([], "load", 3)).toBe(1);
+    // A capacity in pounds becomes tons with at most 3 decimals (the most a load's quantity may have), rounded down.
+    expect(defaultLoadSize([truck("P", 45_123, { weight_unit: "lb" })], "ton", null)).toBe(22.561);
   });
   it("board defaults per order: the line's unit and one load's quantity", () => {
     const fleet = [{ id: "A", unit_number: "A", active: true, service_status: "in_service", weight_capacity: "44000", weight_unit: "lb", volume_capacity: null, capacity_verified_at: null }];

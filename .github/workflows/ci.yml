@@ -152,6 +152,13 @@ jobs:
           E2E_BASE_URL=http://localhost:3001 E2E_GATE=on E2E_PUBLIC_SITE=on E2E_EARLY_ACCESS_PASSWORD="$E2E_GATE_PASSWORD" \
             npx playwright test tests/e2e/gate.spec.ts
           node scripts/check-deployment.mjs http://localhost:3001
+      - name: Show failure evidence in the log
+        if: failure()
+        run: |
+          # The artifact below cannot always be downloaded; the page snapshot at each failure and the app's errors are
+          # printed here too.
+          for f in test-results/*/error-context.md; do [ -f "$f" ] && { echo "=== $f"; head -c 12000 "$f"; echo; }; done
+          echo "=== app-3000.log (errors)"; grep -iE "error|exception|⨯" app-3000.log | tail -80 || true
       - name: Keep failure evidence
         if: failure()
         uses: actions/upload-artifact@v5

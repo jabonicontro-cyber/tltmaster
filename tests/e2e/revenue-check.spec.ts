@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import pg from "pg";
 import { asUser } from "./db";
 import { expectToast, signIn, unique } from "./helpers";
 import { USERS } from "./users";
 
 // Revenue check (B110, migration 20261120005100): an order delivered 25 t against 22 t ordered and handed off at 22 t
+// (the old rule, before BILL1)
 // shows as "Billed less than delivered" ($30 at $10/t); the owner marks it fine with a reason, finds it under Checked,
 // and shows it again. Nothing is billed or changed. Fictional data only.
 
@@ -46,13 +48,37 @@ async function handedOff(deliveredTons: string) {
     const st = (await q("select exceptions_fingerprint, readiness from public.billing_order_status where order_id = $1", [o.order_id])).rows[0];
     if (st?.readiness !== "ready" && st?.exceptions_fingerprint) await q("select public.acknowledge_billing_exceptions($1, $2, 'e2e')", [o.order_id, st.exceptions_fingerprint]);
     await q("select public.hand_off_orders($1::uuid[], 'Revenue check e2e', '', $2)", [[o.order_id], randomUUID()]);
-    return o.order_number;
+    return o;
   });
+}
+
+/**
+ * Since BILL1 (owner 2026-11-30) a handoff charges what was delivered, so billing short only exists in handoffs made
+ * under the old rule (the ordered quantity). Rewrite this test's own handoff to that shape, as it is stored on hosted
+ * companies; the triggers that keep handoffs frozen are skipped for this one fixture update only.
+ */
+async function asOldRuleHandoff(orderId: string, orderedTons: number) {
+  const c = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await c.connect();
+  try {
+    await c.query("begin");
+    await c.query("set local session_replication_role = replica");
+    await c.query(
+      `update public.billing_handoff_orders
+          set snapshot = jsonb_set(snapshot, '{lines,0}', ((snapshot -> 'lines' -> 0) - 'billed_from')
+                || jsonb_build_object('quantity', $2::numeric, 'amount_cents', round($2::numeric * ((snapshot -> 'lines' -> 0 ->> 'unit_rate_cents')::numeric))))
+        where order_id = $1 and reverted_at is null`, [orderId, orderedTons]);
+    await c.query("commit");
+  } finally {
+    await c.end();
+  }
 }
 
 test("the owner finds an under-billed order, marks it checked and shows it again", async ({ page }) => {
   test.slow();
-  const orderNumber = await handedOff("25");
+  const handed = await handedOff("25");
+  await asOldRuleHandoff(handed.order_id, 22);
+  const orderNumber = handed.order_number;
   await signIn(page, "owner");
   await page.goto("/billing/leaks");
   const section = page.getByRole("list", { name: "Billed less than delivered" });

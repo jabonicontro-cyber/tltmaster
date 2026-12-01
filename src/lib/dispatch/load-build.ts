@@ -72,7 +72,8 @@ export function defaultLoadSize(trucks: BuildTruck[], unit: BuildUnit, orderedQt
 /** The truck's recorded capacity in the build unit, or null when unknown. */
 export function truckCapacity(t: BuildTruck, unit: BuildUnit): number | null {
   if (unit === "load") return 1;
-  if (unit === "ton" && t.weight_capacity !== null) return t.weight_unit === "lb" ? Number(t.weight_capacity) / 2000 : Number(t.weight_capacity);
+  // Rounded down to 3 decimals, the most a load's quantity may have (a capacity in pounds such as 45,123 lb is 22.5615 t).
+  if (unit === "ton" && t.weight_capacity !== null) return t.weight_unit === "lb" ? Math.floor(Number(t.weight_capacity) / 2) / 1000 : Number(t.weight_capacity);
   if (unit === "cu_yd" && t.volume_capacity !== null) return Number(t.volume_capacity);
   return null;
 }
