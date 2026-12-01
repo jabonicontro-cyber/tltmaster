@@ -624,6 +624,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // the private helpers take the company from those callers; driver_positions_rollup is service role only.
   "public.driver_location_set", "public.load_stop_auto", "public.load_stop_auto_undo", "public.driver_position_record",
   "public.driver_positions_rollup", "public.driver_location_plan", "private.location_sharing", "private.load_areas", "private.location_window",
+  "private.location_off_duty",
 ];
 
 /**

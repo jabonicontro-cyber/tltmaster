@@ -117,11 +117,24 @@ describe("phone location", () => {
       expect((await pgError(s.query("select public.load_stop_auto_undo($1, 'pickup', 'depart')", [w.load]))).message).toMatch(/not recorded automatically/);
 
       // An automatic time taken back with the 10-minute Undo is declined too (trigger).
-      expect((await auto(s, w.load, "site", "arrive", ago(1), SITE)).rows[0].r).toBe("recorded");
+      const autoSite = ago(3);
+      expect((await auto(s, w.load, "site", "arrive", autoSite, SITE)).rows[0].r).toBe("recorded");
       await s.query("select public.load_stop_undo($1, 'site', 'arrive')", [w.load]);
       row = await stopRow(s, w.load, "site");
       expect(row.arrived_at).toBeNull();
       expect(row.arrived_how).toBe("declined");
+      // The cleared automatic time is kept: an Arrived sent later may not be earlier than it (no longer waits).
+      await s.asAdmin();
+      expect(new Date((await s.query<{ t: string }>("select declined_arrived_at t from public.load_stop_times where load_id = $1 and stop = 'site'", [w.load])).rows[0].t).toISOString()).toBe(autoSite);
+      await s.as(w.driverUser);
+      expect((await pgError(s.query("select public.load_stop_mark_at($1, 'site', 'arrive', $2::timestamptz)", [w.load, ago(30)]))).message).toMatch(/earlier than the automatic arrival/);
+      await s.query("select public.load_stop_mark_at($1, 'site', 'arrive', $2::timestamptz)", [w.load, ago(2)]);
+      row = await stopRow(s, w.load, "site");
+      expect(row.arrived_at).not.toBeNull();
+      // The office still corrects freely.
+      await s.as(w.dispatcher);
+      await s.query("select public.load_stop_set($1, 'site', $2::timestamptz, null)", [w.load, ago(40)]);
+      await s.as(w.driverUser);
 
       // Another driver, the dispatcher (not their load), yesterday's load: refused.
       await s.as(w.otherDriverUser);
@@ -173,6 +186,18 @@ describe("phone location", () => {
       expect((await pgError(record(w.load, Array.from({ length: 61 }, (_, i) => pt(i / 10))))).code).toBe("22023");
       expect((await record(w.load, [pt(10), pt(5), pt(25), pt(1, { lat: 95 })])).rows[0].n).toBe(2);
       expect((await record(w.load, [pt(10)])).rows[0].n).toBe(0); // the same point again
+      // Never off duty: the driver's latest hours record of the last 24 hours says off duty, so nothing is stored or
+      // recorded; back on duty, it works again.
+      await s.asAdmin();
+      await s.query("insert into public.driver_hours (company_id, driver_id, as_of, duty_status, source) values ($1, $2, now() - interval '1 minute', 'off_duty', 'manual')", [TOP_LINE, w.driver]);
+      await s.as(w.driverUser);
+      expect((await record(w.load, [pt(3)])).rows[0].n).toBe(0);
+      expect((await s.query<{ p: { window_open: boolean } }>("select public.driver_location_plan() as p")).rows[0].p.window_open).toBe(false);
+      expect((await pgError(auto(s, w.load, "pickup", "depart", ago(2), north(PIT, 600)))).message).toMatch(/off duty/);
+      await s.asAdmin();
+      await s.query("insert into public.driver_hours (company_id, driver_id, as_of, duty_status, source) values ($1, $2, now(), 'on_duty', 'manual')", [TOP_LINE, w.driver]);
+      await s.as(w.driverUser);
+      expect((await record(w.load, [pt(3)])).rows[0].n).toBe(1);
       await s.as(w.otherDriverUser);
       await s.query("select public.driver_location_set(true)");
       expect((await pgError(record(w.load, [pt(1)]))).code).toBe("42501");
@@ -184,7 +209,7 @@ describe("phone location", () => {
       // Read: dispatch yes; the mechanic (fleet.view only) and the driver no; another company no.
       await s.as(w.dispatcher);
       const seen = await s.query<{ n: number }>("select count(*)::int n from public.vehicle_positions where source = 'phone' and driver_id = $1", [w.driver]);
-      expect(seen.rows[0].n).toBe(2);
+      expect(seen.rows[0].n).toBe(3);
       await s.as(w.mechanic);
       expect((await s.query<{ n: number }>("select count(*)::int n from public.vehicle_positions where source = 'phone'")).rows[0].n).toBe(0);
       await s.as(w.driverUser);

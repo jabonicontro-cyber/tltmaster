@@ -24,8 +24,9 @@ export default function PrivacyPage() {
       <p>
         A driver can choose to let Taviron use their phone&apos;s location. It is off until the driver turns it on, and they can turn it off at any time.
         It is used only while the driver is on a load and Taviron is open on the phone: to record arrival and departure at the pit and the job site, and to
-        show the driver&apos;s company where the truck is, from the first arrival of the working day to the last delivery (never off duty). Only that company
-        sees these positions. They are kept for 90 days; after that only the miles driven each day are kept. When a driver turns it off, everything still
+        show the driver&apos;s company where the truck is, from the first arrival of the working day until the day&apos;s last load is finished, never off duty
+        (nothing is recorded while the driver&apos;s hours show them off duty). Only that company sees these positions, and Taviron support during a visit
+        the company allows. They are kept for 90 days; after that only the miles driven each day are kept. When a driver turns it off, everything still
         works and they record arrival and departure themselves. Separately, the phone&apos;s location is saved once with a delivery ticket as proof of delivery.
       </p>
       <h2 id="ai">Optional AI features</h2>

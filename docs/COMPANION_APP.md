@@ -316,7 +316,8 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
     `load_stop_auto`, which calls `load_stop_mark_at` (every check of a tap) and marks the time `location`; the driver
     sees "Arrived at Pit 3, 7:42 AM · Recorded by your phone's location" with **Not right**, and the stop row says
     "(by location)" with **Not right** until the next event. Not right (`load_stop_auto_undo`, today) clears it and the
-    phone does not record it again by itself; a tap still does. Without signal the event waits in the outbox like a tap
+    phone does not record it again by itself; a tap still does, but an Arrived sent later may not be earlier than the
+    one taken back (`declined_arrived_at`), so a wait is never lengthened that way. Without signal the event waits in the outbox like a tap
     (then it shows as a tap). Orders with their own stops (freight) and truck-day jobs are tapped; places without map
     coordinates are tapped.
   - *Driving screen:* while the phone moves (above **4.5 m/s, about 10 mph**, on two fixes; `MOVING_SPEED_MPS`) every
@@ -329,11 +330,14 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
     notifications are the operating system's and are not held back by the page.
   - *Positions for dispatch:* from the first arrival of the day until every load of today is done (Left at its last
     stop, a ticket in, or a truck day released), one position every 30 seconds or 200 m, sent every 2 minutes
-    (`driver_position_record`, the driver's own load, at most 30 minutes old). They go into the one truck position table
+    (`driver_position_record`, the driver's own load, at most 30 minutes old). Never off duty: nothing is stored or
+    recorded automatically while the driver's latest hours record (last 24 hours, entered by hand or from a provider)
+    says off duty; without hours records the working window (first arrival to last load finished) is the limit. They go into the one truck position table
     (`vehicle_positions`, source `phone`, with driver, load and accuracy), read with `dispatch.view` only. After 90 days
     the nightly job keeps only each driver's daily miles per truck (`driver_positions_rollup`, then
     `src/server/location/retention.ts` removes the old phone positions with the service role). Profit miles still use
-    provider feed positions only. A demo company stores no positions (the plan says "This is a demo: positions are not
+    provider feed positions only. The fleet's latest position per truck reads phone positions apart from the others
+    (`latestPositionRows`, `src/server/data/telematics.ts`), so phone positions never push another truck off the list. A demo company stores no positions (the plan says "This is a demo: positions are not
     saved"). Fleet → Locations shows positions only when the company's GPS source is not "off": showing phone positions
     there (and a live map) is a follow-up.
   - *Next load by itself:* after a ticket is sent, or while an earlier load of today is done and the next one has not

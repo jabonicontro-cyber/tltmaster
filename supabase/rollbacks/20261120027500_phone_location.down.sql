@@ -10,6 +10,7 @@ drop function if exists public.driver_position_record(uuid, jsonb);
 drop function if exists public.load_stop_auto_undo(uuid, text, text);
 drop function if exists public.load_stop_auto(uuid, text, text, timestamptz, numeric, numeric, numeric);
 drop function if exists private.location_window(uuid, uuid);
+drop function if exists private.location_off_duty(uuid, uuid);
 drop function if exists private.load_areas(uuid, uuid);
 drop function if exists private.location_sharing(uuid, uuid);
 drop function if exists public.driver_location_set(boolean);
@@ -29,9 +30,46 @@ alter table public.vehicle_positions drop column if exists accuracy_m, drop colu
 alter table public.vehicle_positions drop constraint vehicle_positions_source_check;
 alter table public.vehicle_positions add constraint vehicle_positions_source_check check (source in ('manual', 'feed', 'demo'));
 
+-- load_stop_mark_at as in 20261120008000 (before the column it reads is removed).
+CREATE OR REPLACE FUNCTION public.load_stop_mark_at(p_load uuid, p_stop text, p_event text, p_at timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  v_stop uuid;
+  v_row public.load_stop_times;
+begin
+  if (p_stop not in ('pickup', 'site') and p_stop !~ '^stop:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') or p_event not in ('arrive', 'depart') then
+    raise exception 'Choose the stop and whether you arrived or left.' using errcode = '22023';
+  end if;
+  if p_at is null or p_at > now() + interval '2 minutes' or p_at < now() - interval '16 hours' then
+    raise exception 'That time is too old to record from the phone; tell the office.' using errcode = '22023';
+  end if;
+  select * into r from private.stop_time_writer(p_load);
+  v_stop := private.order_stop_for(r.order_id, p_stop);
+  select * into v_row from public.load_stop_times where load_id = p_load and stop = p_stop;
+  if p_event = 'depart' and v_row.arrived_at is null then
+    raise exception 'Tap Arrived first.' using errcode = '22023';
+  end if;
+  if p_event = 'depart' and p_at < v_row.arrived_at then
+    raise exception 'Left cannot be before Arrived.' using errcode = '22023';
+  end if;
+  insert into public.load_stop_times (company_id, load_id, order_id, order_stop_id, stop, arrived_at, departed_at, source)
+  values (r.company_id, p_load, r.order_id, v_stop, p_stop, case when p_event = 'arrive' then p_at end,
+          null, case when r.own then 'driver' else 'office' end)
+  on conflict (load_id, stop) do update set
+    arrived_at = coalesce(public.load_stop_times.arrived_at, excluded.arrived_at),
+    departed_at = case when p_event = 'depart' then coalesce(public.load_stop_times.departed_at, p_at) else public.load_stop_times.departed_at end,
+    entered_by = auth.uid(), updated_at = now();
+end;
+$function$;
+
 drop trigger if exists stop_time_how on public.load_stop_times;
 drop function if exists private.stop_time_how();
-alter table public.load_stop_times drop column if exists arrived_how, drop column if exists departed_how;
+alter table public.load_stop_times drop column if exists arrived_how, drop column if exists departed_how, drop column if exists declined_arrived_at;
 drop function if exists private.distance_m(numeric, numeric, numeric, numeric);
 drop function if exists private.location_max_accuracy_m();
 drop function if exists private.location_area_radius_m();

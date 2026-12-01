@@ -13,7 +13,8 @@
 --     (private.location_area_radius_m(), 300 m) for Arrived or outside it for Left. The row says how it was recorded
 --     (arrived_how / departed_how = 'location'); in the history as wait_time.automatic.
 --   * The driver corrects an automatic time (load_stop_auto_undo): today, any time, Left before Arrived, never a stop
---     whose detention the office decided. It is then 'declined' and the phone does not record it again by itself; a
+--     whose detention the office decided. The cleared Arrived is kept (declined_arrived_at): load_stop_mark_at then
+--     refuses an Arrived earlier than it (a tap is always now, so it is later anyway). It is then 'declined' and the phone does not record it again by itself; a
 --     tap still records it. Any other change of an automatic time (Undo within 10 minutes, the office's correction)
 --     also turns it to 'declined' (trigger private.stop_time_how).
 --   * Positions (driver_position_record) go into the one truck position table, public.vehicle_positions, with source
@@ -54,7 +55,10 @@ revoke all on function private.distance_m(numeric, numeric, numeric, numeric) fr
 -- -----------------------------------------------------------------------------
 alter table public.load_stop_times
   add column arrived_how text check (arrived_how in ('location', 'declined')),
-  add column departed_how text check (departed_how in ('location', 'declined'));
+  add column departed_how text check (departed_how in ('location', 'declined')),
+  -- The automatic Arrived the driver took back (or that was cleared another way): a later Arrived sent from the phone
+  -- may not be earlier than it (load_stop_mark_at), so a wait cannot be made longer by taking an arrival back.
+  add column declined_arrived_at timestamptz;
 
 -- A time recorded by the phone's location that is changed or cleared another way (Undo, the office's correction, the
 -- driver's own correction) is no longer automatic: 'declined', so the phone does not record it again by itself.
@@ -66,6 +70,9 @@ as $$
 begin
   if new.arrived_at is distinct from old.arrived_at and new.arrived_how is not distinct from old.arrived_how and old.arrived_how is not null then
     new.arrived_how := 'declined';
+  end if;
+  if new.arrived_at is null and old.arrived_at is not null and old.arrived_how = 'location' then
+    new.declined_arrived_at := greatest(old.arrived_at, coalesce(old.declined_arrived_at, old.arrived_at));
   end if;
   if new.departed_at is distinct from old.departed_at and new.departed_how is not distinct from old.departed_how and old.departed_how is not null then
     new.departed_how := 'declined';
@@ -158,8 +165,19 @@ as $$
 $$;
 revoke all on function private.load_areas(uuid, uuid) from public, anon, authenticated;
 
+-- Off duty: the driver's latest hours record of the last 24 hours (driver_hours, hand-entered or from a provider feed)
+-- says off duty. Then the phone's location is not used at all (GPS1: never off duty).
+create or replace function private.location_off_duty(p_company uuid, p_driver uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select h.duty_status = 'off_duty' from public.driver_hours h
+                    where h.company_id = p_company and h.driver_id = p_driver and h.as_of >= now() - interval '24 hours'
+                    order by h.as_of desc, h.id desc limit 1), false)
+$$;
+revoke all on function private.location_off_duty(uuid, uuid) from public, anon, authenticated;
+
 -- The driver's working window today: open from their first arrival anywhere today until every load of today is done
--- (Left at its last stop, a ticket sent, or a truck-day released). first_arrival is null before the first arrival.
+-- (Left at its last stop, a ticket sent, or a truck-day released), and never while off duty. first_arrival is null
+-- before the first arrival.
 create or replace function private.location_window(p_company uuid, p_driver uuid)
 returns table (first_arrival timestamptz, open boolean)
 language sql
@@ -182,7 +200,7 @@ as $$
      where st.company_id = p_company and st.load_id in (select id from loads) and st.arrived_at is not null
   )
   select f.at,
-         f.at is not null and exists (
+         f.at is not null and not private.location_off_duty(p_company, p_driver) and exists (
            select 1 from loads x
             where case when x.job_type = 'truck_day' then x.released_at is null
                        else not exists (select 1 from public.load_stop_times st
@@ -228,6 +246,9 @@ begin
   end if;
   if not private.location_sharing(r.company_id, private.my_driver_id()) then
     raise exception 'Location is off. Turn it on in My Day, or tap Arrived and Left.' using errcode = '42501';
+  end if;
+  if private.location_off_duty(r.company_id, private.my_driver_id()) then
+    raise exception 'You are off duty, so your phone''s location is not used.' using errcode = '42501';
   end if;
   select l.load_date into v_date from public.order_loads l where l.id = p_load and l.company_id = r.company_id;
   if v_date is distinct from private.business_today(r.company_id) then
@@ -317,7 +338,8 @@ begin
     raise exception 'Only today''s times can be taken back. Ask the office to correct the time.' using errcode = '22023';
   end if;
   if p_event = 'arrive' then
-    update public.load_stop_times set arrived_at = null, arrived_how = 'declined', location_id = null, entered_by = auth.uid(), updated_at = now() where id = v_row.id;
+    update public.load_stop_times set arrived_at = null, arrived_how = 'declined', location_id = null,
+           declined_arrived_at = greatest(v_at, coalesce(declined_arrived_at, v_at)), entered_by = auth.uid(), updated_at = now() where id = v_row.id;
   else
     update public.load_stop_times set departed_at = null, departed_how = 'declined', entered_by = auth.uid(), updated_at = now() where id = v_row.id;
   end if;
@@ -329,6 +351,48 @@ end;
 $$;
 revoke all on function public.load_stop_auto_undo(uuid, text, text) from public, anon;
 grant execute on function public.load_stop_auto_undo(uuid, text, text) to authenticated;
+
+-- A tap sent later from the phone (20261120008000), with one more rule: after an automatic Arrived was taken back
+-- (declined_arrived_at), a later Arrived may not be earlier than it, so taking an arrival back never lengthens a wait.
+CREATE OR REPLACE FUNCTION public.load_stop_mark_at(p_load uuid, p_stop text, p_event text, p_at timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  v_stop uuid;
+  v_row public.load_stop_times;
+begin
+  if (p_stop not in ('pickup', 'site') and p_stop !~ '^stop:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') or p_event not in ('arrive', 'depart') then
+    raise exception 'Choose the stop and whether you arrived or left.' using errcode = '22023';
+  end if;
+  if p_at is null or p_at > now() + interval '2 minutes' or p_at < now() - interval '16 hours' then
+    raise exception 'That time is too old to record from the phone; tell the office.' using errcode = '22023';
+  end if;
+  select * into r from private.stop_time_writer(p_load);
+  v_stop := private.order_stop_for(r.order_id, p_stop);
+  select * into v_row from public.load_stop_times where load_id = p_load and stop = p_stop;
+  if p_event = 'depart' and v_row.arrived_at is null then
+    raise exception 'Tap Arrived first.' using errcode = '22023';
+  end if;
+  if p_event = 'depart' and p_at < v_row.arrived_at then
+    raise exception 'Left cannot be before Arrived.' using errcode = '22023';
+  end if;
+  -- PHONE1: after an automatic Arrived was taken back, a later Arrived may not be earlier than it.
+  if p_event = 'arrive' and v_row.arrived_at is null and v_row.declined_arrived_at is not null and p_at < v_row.declined_arrived_at then
+    raise exception 'Arrived cannot be earlier than the automatic arrival you took back. Ask the office to correct the time.' using errcode = '22023';
+  end if;
+  insert into public.load_stop_times (company_id, load_id, order_id, order_stop_id, stop, arrived_at, departed_at, source)
+  values (r.company_id, p_load, r.order_id, v_stop, p_stop, case when p_event = 'arrive' then p_at end,
+          null, case when r.own then 'driver' else 'office' end)
+  on conflict (load_id, stop) do update set
+    arrived_at = coalesce(public.load_stop_times.arrived_at, excluded.arrived_at),
+    departed_at = case when p_event = 'depart' then coalesce(public.load_stop_times.departed_at, p_at) else public.load_stop_times.departed_at end,
+    entered_by = auth.uid(), updated_at = now();
+end;
+$function$;
 
 -- -----------------------------------------------------------------------------
 -- Positions from the driver's phone: the one truck position table
