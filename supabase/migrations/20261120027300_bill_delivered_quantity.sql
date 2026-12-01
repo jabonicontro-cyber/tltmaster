@@ -39,7 +39,8 @@
 -- Existing data: nothing is rewritten. Handoff snapshots and invoices are immutable records; issued invoices and
 -- existing handoffs keep their figures (their ticket shares are computed exactly as before: the new share rules apply
 -- only to snapshots marked billing_rule = 'delivered'). New handoffs and new invoice drafts use the rule.
--- Permissions and tenancy unchanged: billing.view reads, billing.manage hands off and invoices.
+-- Permissions unchanged: billing.view reads, billing.manage hands off and invoices. hand_off_orders now also applies the
+-- caller's dispatch bases (it did not before), like billing_charges.
 -- Reversible: supabase/rollbacks/20261120027300_bill_delivered_quantity.down.sql
 -- =============================================================================
 
@@ -218,7 +219,8 @@ create trigger invoice_lines_check before insert or update of status on public.i
   for each row execute function private.invoice_lines_check();
 
 
--- 3. The handoff snapshot bills by the rule (the 20261016000100 function, snapshot lines and totals changed) -----
+-- 3. The handoff snapshot bills by the rule (the 20261016000100 function, snapshot lines and totals changed); it
+--    also refuses orders outside the caller's dispatch bases (security review 2026-12-01) --------------------------
 CREATE OR REPLACE FUNCTION public.hand_off_orders(p_order_ids uuid[], p_reference text, p_notes text, p_submission_key uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -234,6 +236,7 @@ declare
   v_s        public.billing_order_status%rowtype;
   v_problems text;
   v_count    integer;
+  v_bases    uuid[];
 begin
   perform private.require_permission('billing.manage');
   v_company := private.require_company();
@@ -254,6 +257,13 @@ begin
   perform 1 from public.orders where id = any(v_ids) and company_id = v_company order by id for update;
   get diagnostics v_count = row_count;
   if v_count <> array_length(v_ids, 1) then raise exception 'Order not found.'; end if;
+  -- Only orders of the caller's dispatch bases (owners and people without a base list: every order), as
+  -- billing_charges and the other base-scoped reads (security review 2026-12-01).
+  v_bases := private.my_bases();
+  if v_bases is not null and exists (select 1 from public.orders o where o.id = any(v_ids) and o.company_id = v_company
+                                        and o.base_id is not null and not (o.base_id = any(v_bases))) then
+    raise exception 'Order not found.';
+  end if;
   perform 1 from public.order_loads where order_id = any(v_ids) and company_id = v_company order by id for update;
   perform 1 from public.delivery_tickets where order_id = any(v_ids) and company_id = v_company order by id for update;
   perform private.require_prices_checked(v_ids);
@@ -414,7 +424,10 @@ $function$;
 
 
 -- 5. A hauling line that follows the material is not a "no ticket" exception (the 20261120006500 view; the
---    order's material lines are counted with a window over the same scan of billing_line_status) ------------------
+--    order's material lines are counted with a window over the same scan of billing_line_status). A "no ticket"
+--    exception now means "billed $0", no longer "billed as ordered": its key gains the marker 'billed-delivered', so an
+--    acknowledgment made under the old meaning no longer matches and the office confirms it again (security review
+--    2026-12-01). The keys of every other exception are unchanged. ----------------------------------------------------
 create or replace view public.billing_exceptions with (security_invoker = true) as
  SELECT e.company_id,
     e.order_id,
@@ -494,7 +507,11 @@ create or replace view public.billing_exceptions with (security_invoker = true) 
                     WHEN x.exception_kind = 'line_quantity'::text THEN x.quantity_difference
                     ELSE NULL::numeric
                 END AS difference,
-            concat_ws(':'::text, 'line', x.line_id, x.exception_kind, x.ordered_quantity, x.unit_code, x.delivered_quantity, x.unit_rate_cents, array_to_string(x.ticket_units, '|'::text)) AS key
+            concat_ws(':'::text, 'line', x.line_id, x.exception_kind,
+                CASE
+                    WHEN x.exception_kind = 'line_no_tickets'::text THEN 'billed-delivered'::text
+                    ELSE NULL::text
+                END, x.ordered_quantity, x.unit_code, x.delivered_quantity, x.unit_rate_cents, array_to_string(x.ticket_units, '|'::text)) AS key
            FROM ( SELECT b.line_id,
                     b.company_id,
                     b.order_id,
@@ -726,20 +743,19 @@ begin
   return query
   with fl as (
     -- Hauling lines that follow their order's material line (20261120027300): each material ticket also earns them.
-    select c.follows_line_id as lid, sum(h.unit_rate_cents)::bigint as rate
+    select c.follows_line_id as lid, h.unit_rate_cents::bigint as rate
       from (select distinct t0.order_id from public.delivery_tickets t0
              where t0.company_id = p_company and t0.status = 'accepted'
                and (t0.delivered_at at time zone v_tz)::date between p_from and p_to) od
       cross join lateral private.billing_line_charges(od.order_id) c
       join public.order_lines h on h.id = c.line_id and h.company_id = p_company
      where c.follows_line_id is not null
-     group by c.follows_line_id
   ), tk as (
     select coalesce(t.assignment_id, t.load_id) as k, t.load_id as lid, t.assignment_id as aid, t.order_id as oid, t.truck_id as tid,
            t.driver_id as did, (t.delivered_at at time zone v_tz)::date as day, coalesce(t.material_id, l.material_id) as mid,
            case when t.unit_code = l.unit_code and l.calc_method = 'per_unit' and l.unit_rate_cents > 0
                 then round(t.quantity * l.unit_rate_cents)::bigint
-                     + coalesce((select round(t.quantity * fl.rate)::bigint from fl where fl.lid = l.id), 0) end as value_cents,
+                     + coalesce((select sum(round(t.quantity * fl.rate))::bigint from fl where fl.lid = l.id), 0) end as value_cents,
            case when coalesce(t.material_id, l.material_id) is null then 0::bigint
                 else (select round(t.quantity * m.cost_cents)::bigint
                         from private.material_cost_at(p_company, coalesce(t.material_id, l.material_id), t.unit_code, o.pickup_location_id,

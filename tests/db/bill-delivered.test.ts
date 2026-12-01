@@ -14,7 +14,7 @@ import { HANDOFF_CSV_COLUMNS, handoffCsv, type HandoffSnapshot } from "@/lib/bil
 import { addDays } from "@/lib/dates";
 import { parseCsv } from "@/lib/platform/imports";
 import { assign, businessToday, fleet, planLoad } from "./fixtures";
-import { pgError, pool, sampleIds, withSession, type Session } from "./helpers";
+import { pgError, pool, sampleIds, TOP_LINE, withSession, type Session } from "./helpers";
 
 afterAll(() => pool.end());
 
@@ -210,6 +210,57 @@ describe("BILL1: the invoice charges what was delivered", () => {
       expect((await pgError(s.query("select public.invoice_create($1)", [h.id]))).message).toMatch(/Undo the handoff and hand the order off again/);
       expect((await s.query("select 1 from public.invoice_combine_candidates() where handoff_order_id = $1", [h.id])).rowCount).toBe(0);
       expect((await pgError(s.query("select public.accounting_begin_send($1, null, false)", [h.id]))).message).toMatch(/Undo the handoff and hand the order off again/);
+    });
+  });
+
+  it("an acknowledgment of a line without tickets made before the rule (billed as ordered) no longer approves the order", async () => {
+    await withSession(async (s) => {
+      const office = await s.createUser("office");
+      const o = await inv1012(s, office, ["22.4"], "load");
+      type St = { readiness: string; exceptions_fingerprint: string; company_id: string };
+      const status = async () => (await s.query<St>("select readiness, exceptions_fingerprint, company_id from public.billing_order_status where order_id = $1", [o.id])).rows[0];
+      const keys = (await s.query<{ key: string; kind: string }>("select key, kind from public.billing_exceptions where order_id = $1 order by key", [o.id])).rows;
+      expect(keys.find((k) => k.kind === "line_no_tickets")!.key).toContain(":line_no_tickets:billed-delivered:");
+      expect(keys.find((k) => k.kind === "line_quantity")!.key).not.toContain("billed-delivered");
+      // The acknowledgment as it was recorded before 20261120027300: the same exceptions under the older key.
+      const oldKeys = keys.map((k) => k.key.replace(":line_no_tickets:billed-delivered:", ":line_no_tickets:")).sort();
+      await s.asAdmin();
+      const oldFingerprint = (await s.query<{ f: string }>("select md5(string_agg(k, ',' order by k)) f from unnest($1::text[]) k", [oldKeys])).rows[0].f;
+      const st = await status();
+      expect(oldFingerprint).not.toBe(st.exceptions_fingerprint);
+      await s.query("insert into public.billing_reviews (company_id, order_id, fingerprint, exceptions, reason, decided_by) values ($1, $2, $3, '[]', 'Bill the hauling as ordered (old meaning)', $4)",
+        [st.company_id, o.id, oldFingerprint, office]);
+      await s.as(office);
+      expect((await status()).readiness).toBe("blocked");
+      expect((await pgError(s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[o.id], randomUUID()]))).message).toMatch(/Only orders that are ready to bill/);
+      // Confirmed again under the new meaning ($0 for the hauling line): ready.
+      await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Hauling not delivered: billed $0 (test)')", [o.id, st.exceptions_fingerprint]);
+      expect((await status()).readiness).toBe("ready");
+    });
+  });
+
+  it("hand_off_orders refuses an order of another dispatch base; owners and people without a base list are not limited", async () => {
+    await withSession(async (s) => {
+      const office = await s.createUser("office");
+      const o = await inv1012(s, office, ["22.4"]);
+      const owner = await s.createUser("owner");
+      await s.asAdmin();
+      const v = (await s.query<{ id: string }>("select id from private.platform_plan_versions where plan_key = 'growth' order by version desc limit 1")).rows[0].id;
+      await s.query("insert into private.company_lifecycle (company_id, plan_version_id) values ($1, $2) on conflict (company_id) do update set plan_version_id = excluded.plan_version_id", [TOP_LINE, v]);
+      await s.as(owner);
+      const north = (await s.query<{ id: string }>("insert into public.dispatch_bases (code, name, timezone) values ($1, 'North (test)', 'America/Chicago') returning id", [`N${randomUUID().slice(0, 5)}`])).rows[0].id;
+      await s.query("select public.set_order_base($1, $2)", [o.id, north]);
+      const st = (await s.query<{ exceptions_fingerprint: string }>("select exceptions_fingerprint from public.billing_order_status where order_id = $1", [o.id])).rows[0];
+      await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Bill what was delivered (test)')", [o.id, st.exceptions_fingerprint]);
+      const main = (await s.query<{ id: string }>("select id from public.dispatch_bases where is_default")).rows[0].id;
+      const limited = await s.createUser("office");
+      await s.query("select public.set_person_bases($1, $2::uuid[])", [limited, [main]]);
+      await s.as(limited);
+      expect((await pgError(s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[o.id], randomUUID()]))).message).toBe("Order not found.");
+      // Someone without a base list (and the owner) hands it off.
+      await s.as(office);
+      await s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[o.id], randomUUID()]);
+      expect((await s.query<{ readiness: string }>("select readiness from public.billing_order_status where order_id = $1", [o.id])).rows[0].readiness).toBe("handed_off");
     });
   });
 
