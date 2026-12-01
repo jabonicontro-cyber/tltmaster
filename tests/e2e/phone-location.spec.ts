@@ -19,8 +19,20 @@ async function admin<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
   try { return await fn(c); } finally { await c.end(); }
 }
 
+/**
+ * Not across the company's midnight: the phone records only today's loads (load_stop_auto), so a run that starts at
+ * 11:59 PM would plan today's loads and record the arrival tomorrow. Waits for the new day when it is that close.
+ */
+async function awayFromMidnight() {
+  const left = await admin(async (c) => Number((await c.query(
+    "select extract(epoch from (private.business_today(id) + 1)::timestamp - (now() at time zone coalesce((select timezone from public.company_settings s where s.company_id = c.id), 'America/Chicago'))) as s from public.companies c where c.id = '00000000-0000-4000-8000-000000000001'",
+  )).rows[0].s));
+  if (left < 240) await new Promise((r) => setTimeout(r, (left + 5) * 1000));
+}
+
 /** The fixture's day plus an early load today (the current one), with a pit and a job site that have map locations. */
 async function day() {
+  await awayFromMidnight();
   const f = await driverFixture();
   const userId = await driverUserId();
   await office(async (q) => {

@@ -89,7 +89,10 @@ export function OutboxList({ items: all, onSend, sending, timeZone }: { items: O
  * On My Day (B133): keeps today's loads on the phone for when signal drops, and sends what is waiting as soon as there
  * is signal, oldest first. An answer from Taviron that refuses an item is kept and shown, never silently dropped.
  */
-export function OfflineSupport({ userId, timeZone }: { userId: string; /** The company's time zone, for the saved times. */ timeZone?: string }) {
+export function OfflineSupport({ userId, timeZone, renderedAt }: {
+  userId: string; /** The company's time zone, for the saved times. */ timeZone?: string;
+  /** When the page was read from Taviron: a new value (an Arrived or Left tap, a ticket sent) saves the day again. */ renderedAt?: number;
+}) {
   const router = useRouter();
   const items = useOutbox(userId);
   const { flush: send, sending } = useOutboxFlush(userId);
@@ -99,11 +102,12 @@ export function OfflineSupport({ userId, timeZone }: { userId: string; /** The c
     if (r.sent > 0) router.refresh();
   }, [send, router]);
 
-  // Keep today's loads on the phone (after the page has loaded; never in its way).
+  // Keep today's loads on the phone (after the page has loaded; never in its way), and again each time the page is read
+  // again after a tap: otherwise a scan made once signal drops would not know the driver had already arrived.
   useEffect(() => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     loadOfflineDay().then((d) => { if (d) saveDay(d); }).catch(() => undefined);
-  }, []);
+  }, [renderedAt]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void flush(), 0);

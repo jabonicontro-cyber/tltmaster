@@ -584,7 +584,7 @@ export default async function DriverHomePage({ searchParams }: { searchParams: P
       )}
 
       {/* Offline driver app (B133): keeps today on the phone and sends what is waiting once there is signal. */}
-      <OfflineSupport userId={access.userId} timeZone={h.timezone} />
+      <OfflineSupport userId={access.userId} timeZone={h.timezone} renderedAt={renderedAt} />
 
 
 
