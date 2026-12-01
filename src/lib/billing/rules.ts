@@ -129,16 +129,16 @@ export const EXCEPTION_LABELS: Record<ExceptionKind, string> = {
 export const EXCEPTION_HELP: Record<ExceptionKind, string> = {
   load_quantity: "The tickets on this load add up to a different quantity than was planned. Confirm the tickets are right before billing.",
   load_units_differ: "A ticket on this load is in a different unit than the plan, so they cannot be compared. No conversion is made.",
-  line_quantity: "Accepted deliveries add up to a different quantity than the order line. The order's price is not changed. Decide what to invoice.",
+  line_quantity: "Accepted deliveries add up to a different quantity than the order line. The invoice charges what was delivered, at the order's rate; the ordered quantity is not billed.",
   line_units_differ: "A ticket for this line is in a different unit than the line, so they cannot be compared. No conversion is made.",
-  line_no_tickets: "No delivery ticket references this line (often a hauling or service charge). Confirm the quantity to invoice.",
+  line_no_tickets: "No accepted delivery ticket on this line, so nothing is billed for it ($0.00), never the ordered quantity. Add the tickets, or acknowledge it if nothing was delivered. A hauling line without tickets follows the order's one material line instead, when it is in the same unit.",
   line_zero_rate: "This line has a rate of $0.00. Confirm it is intentional.",
   po_missing: "The customer requires a PO number and the order has none.",
 };
 
 /** Exact-match policy: the database flags any difference; nothing is tolerated silently. */
 export const QUANTITY_POLICY =
-  "Quantities are compared only in the same unit and must match exactly. Any difference, a unit that cannot be compared, or a line without tickets is an exception the office acknowledges with a reason. Nothing is converted or assumed to be zero.";
+  "Per-ton and per-load lines are invoiced at what the accepted tickets delivered, in the line's own unit, times the order's rate (a hauling line without tickets follows the order's one material line in the same unit). Quantities are compared only in the same unit; any difference from the order, a unit that cannot be compared, or a line with nothing delivered is an exception the office acknowledges with a reason. Nothing is converted, and the ordered quantity is never billed in place of the delivered one.";
 
 export const LOAD_STATES = ["missing", "not_due", "needs_review", "documented"] as const;
 export type LoadDocumentationState = (typeof LOAD_STATES)[number];
@@ -193,7 +193,8 @@ export function formatDifference(value: number | string | null | undefined): str
 // by hand (see docs/IMPLEMENTATION_PLAN.md §5e).
 // -----------------------------------------------------------------------------
 
-export const HANDOFF_CSV_FORMAT = "tlt-billing-handoff-v1";
+/** v2 (BILL1, 20261120027300): adds billed_quantity, the quantity the line amount charges. */
+export const HANDOFF_CSV_FORMAT = "tlt-billing-handoff-v2";
 
 export const HANDOFF_CSV_COLUMNS = [
   "format",
@@ -213,6 +214,7 @@ export const HANDOFF_CSV_COLUMNS = [
   "unit",
   "ordered_quantity",
   "delivered_quantity_accepted",
+  "billed_quantity",
   "unit_rate",
   "percent",
   "line_amount",
@@ -227,6 +229,8 @@ export const HANDOFF_CSV_COLUMNS = [
 ] as const;
 
 export interface HandoffSnapshot {
+  /** "delivered" on snapshots billed by the delivered quantity (BILL1); absent on older ones. */
+  billing_rule?: "delivered";
   order: {
     order_id: string;
     order_number: string;
@@ -255,6 +259,15 @@ export interface HandoffSnapshot {
     price_source: string;
     taxable: boolean;
     delivered_quantity: number | string | null;
+    /**
+     * Snapshots since BILL1 (20261120027300, `billing_rule: "delivered"`): `quantity` and `amount_cents` are what is
+     * charged; the order's own figures and where the quantity came from are kept beside them. Older snapshots have
+     * none of these (their `quantity` is the ordered quantity, which is also what they charged).
+     */
+    ordered_quantity?: number | string | null;
+    ordered_amount_cents?: number;
+    billed_from?: "delivered" | "follows_material" | "not_delivered" | "as_ordered" | "percentage";
+    follows_line_id?: string | null;
     /** The business that bills this line (20261120003400); absent when the company has no billing businesses. */
     billing_entity_id?: string | null;
     billing_entity_name?: string | null;
@@ -304,8 +317,9 @@ export function handoffCsv(batch: { batch_number: string; reference: string }, o
         l.line_id,
         l.description,
         l.unit_code ?? "",
-        qty(l.quantity),
+        qty(l.ordered_quantity !== undefined ? l.ordered_quantity : l.quantity),
         l.calc_method === "per_unit" && l.kind !== "discount" ? qty(l.delivered_quantity) : "",
+        qty(l.quantity),
         l.unit_rate_cents === null ? "" : centsToInput(l.unit_rate_cents),
         l.percent_bp === null ? "" : (l.percent_bp / 100).toString(),
         centsToInput(l.amount_cents),

@@ -53,7 +53,10 @@ describe("profit per load", () => {
         "select time_cost_cents, fixed_cents, revenue_cents, complete from public.profit_loads($1, $1) where order_id = $2", [yesterday, order.id])).rows[0];
       expect(Number(costed.time_cost_cents)).toBe(2 * (6500 + 3200));
       expect(Number(costed.fixed_cents)).toBe(1500);
-      expect(Number(costed.revenue_cents)).toBe(40 * rate);
+      // The hauling line has no ticket of its own and follows the gravel (BILL1, 20261120027300): the 40 t ticket
+      // earns both lines, as the invoice charges them.
+      const haulRate = Number((await s.query<{ r: number }>("select unit_rate_cents r from public.order_lines where id = $1", [order.haulingLine])).rows[0].r);
+      expect(Number(costed.revenue_cents)).toBe(40 * rate + 40 * haulRate);
       expect(costed.complete).toBe(false);
 
       // The office sees billing but not costs (owner decision 2026-11-28, FIN1): no profit, no rates.

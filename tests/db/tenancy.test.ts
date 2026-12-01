@@ -625,6 +625,10 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   "public.driver_location_set", "public.load_stop_auto", "public.load_stop_auto_undo", "public.driver_position_record",
   "public.driver_positions_rollup", "public.driver_location_plan", "private.location_sharing", "private.load_areas", "private.location_window",
   "private.location_off_duty",
+  // Bill what was delivered (BILL1, 20261120027300; tests/db/bill-delivered.test.ts): billing_charges takes the company
+  // from require_company(), needs billing.view and a base of the caller (my_bases), and reads only that company's orders
+  // through private.billing_line_charges (invoker, not callable by app users).
+  "public.billing_charges",
 ];
 
 /**

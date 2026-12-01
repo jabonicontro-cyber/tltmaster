@@ -1,5 +1,6 @@
 import "server-only";
-import { canSeeSalesTotals } from "@/lib/permissions";
+import type { DraftCharge } from "@/lib/billing/invoice-draft";
+import { can, canSeeSalesTotals } from "@/lib/permissions";
 import { getAccess } from "@/server/auth";
 import { createClient } from "@/server/supabase/server";
 import type { AuditEventRow } from "./types";
@@ -61,6 +62,24 @@ export async function orderLineAmounts(orderIds: string[]): Promise<Map<string, 
   const { data, error } = await (await createClient()).rpc("order_line_amounts", { p_orders: orderIds });
   if (error) return null;
   return new Map(((data ?? []) as Array<{ line_id: string; amount_cents: number | string }>).map((r) => [r.line_id, Number(r.amount_cents)]));
+}
+
+/**
+ * What each line of these orders is billed (public.billing_charges, BILL1 20261120027300: the delivered quantity rule
+ * the handoff snapshot uses), grouped by order; null when it cannot be read (no billing.view, or the update that
+ * provides it is not installed), so no draft is computed another way.
+ */
+export async function billingCharges(orderIds: string[]): Promise<Map<string, DraftCharge[]> | null> {
+  if (!can(await getAccess(), "billing.view")) return null;
+  if (!orderIds.length) return new Map();
+  const { data, error } = await (await createClient()).rpc("billing_charges", { p_orders: orderIds });
+  if (error) return null;
+  const out = new Map<string, DraftCharge[]>();
+  for (const r of (data ?? []) as Array<DraftCharge & { order_id: string }>) {
+    const { order_id, ...charge } = r;
+    out.set(order_id, [...(out.get(order_id) ?? []), charge]);
+  }
+  return out;
 }
 
 /** Quote version totals by version id, or null when the person may not see them. */

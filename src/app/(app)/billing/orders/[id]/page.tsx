@@ -49,8 +49,7 @@ const qty = (v: number | string | null | undefined) => (v === null || v === unde
 
 /** What a line that is not counted from tickets is, in the Order lines table. */
 const OTHER_LINE_LABEL: Record<string, string> = {
-  ordered_no_tickets: "Charge, not counted from tickets",
-  ordered_fixed: "Discount or fixed amount",
+  as_ordered: "Charge or discount, not counted from tickets",
   percentage: "Percentage of the subtotal",
 };
 

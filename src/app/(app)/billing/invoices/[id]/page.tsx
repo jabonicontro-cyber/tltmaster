@@ -107,7 +107,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                 <thead><tr><Th>Description</Th><Th align="right" className="hidden sm:table-cell">Quantity</Th><Th align="right" className="hidden sm:table-cell">Rate</Th><Th align="right">Amount</Th></tr></thead>
                 <tbody>
                   {inv.lines.map((l, i) => {
-                    const qty = l.delivered_quantity ?? l.quantity;
+                    // The quantity charged (BILL1): the line's amount is this quantity times its rate.
+                    const qty = l.quantity;
                     return (
                       <Tr key={i}>
                         <Td>{l.description}</Td>

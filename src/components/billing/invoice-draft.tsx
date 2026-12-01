@@ -8,8 +8,9 @@ import { formatCents } from "@/lib/money";
 
 const BASIS: Record<QuantityBasis, { label: string; tone: "green" | "amber" | "gray" }> = {
   delivered: { label: "Delivered (accepted tickets)", tone: "green" },
-  ordered_no_tickets: { label: "Ordered: confirm", tone: "amber" },
-  ordered_fixed: { label: "As ordered", tone: "gray" },
+  follows_material: { label: "Delivered material", tone: "green" },
+  not_delivered: { label: "Nothing delivered: not billed", tone: "amber" },
+  as_ordered: { label: "As entered", tone: "gray" },
   percentage: { label: "Percentage", tone: "gray" },
 };
 
@@ -29,7 +30,7 @@ export function InvoiceDraftCard({ draft }: { draft: InvoiceDraft }) {
             <Badge tone={draft.stage === "draft" ? "green" : "amber"}>{draft.stage === "draft" ? "Draft" : "Preview: not ready for billing"}</Badge>
           </span>
         }
-        description="Prepared from accepted delivery tickets and the order's approved prices. This is not an invoice: nothing has been issued, sent or recorded in accounting."
+        description="Per-ton and per-load lines charge what the accepted delivery tickets show, at the order's approved prices; the invoice charges the same. This is not an invoice: nothing has been issued, sent or recorded in accounting."
       />
       {draft.blockers.length > 0 || draft.needsConfirmation > 0 ? (
         <CardBody className="border-b border-line">
@@ -57,6 +58,9 @@ export function InvoiceDraftCard({ draft }: { draft: InvoiceDraft }) {
               <Tr key={l.lineId}>
                 <Td>
                   <span className="text-muted">{l.lineNo}.</span> {l.description}
+                  {l.basis === "follows_material" && l.followsLineNo !== null ? (
+                    <div className="text-xs text-muted">Charged on the material delivered on line {l.followsLineNo}.</div>
+                  ) : null}
                   {l.warnings.map((w) => (
                     <div key={w} className="text-xs text-amber-900">{w}</div>
                   ))}
@@ -64,7 +68,7 @@ export function InvoiceDraftCard({ draft }: { draft: InvoiceDraft }) {
                 <Td><Badge tone={BASIS[l.basis].tone}>{BASIS[l.basis].label}</Badge></Td>
                 <Td align="right" className="tabular">
                   {l.quantity === null ? "–" : `${trimNumber(l.quantity)} ${l.unitCode ?? ""}`}
-                  {l.basis === "delivered" && l.orderedQuantity !== null && l.orderedQuantity !== l.quantity ? (
+                  {l.basis !== "as_ordered" && l.orderedQuantity !== null && l.orderedQuantity !== l.quantity ? (
                     <div className="text-xs text-muted">ordered {trimNumber(l.orderedQuantity)}</div>
                   ) : null}
                 </Td>

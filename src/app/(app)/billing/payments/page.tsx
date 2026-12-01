@@ -185,7 +185,7 @@ export default async function TicketPaymentsPage({ searchParams }: { searchParam
               )}
 
               <p className="text-xs text-muted">
-                A ticket&apos;s amount is its share of the billed order: lines split by the ticket&apos;s quantity, with flat charges, tax and discounts spread across the order&apos;s tickets so they add up exactly. <Link href="/billing" className="underline underline-offset-2">Billing</Link> hands orders off.
+                A ticket&apos;s amount is its share of the billed order: its delivered quantity times the line&apos;s rate (and the hauling rate when hauling is billed on the material), with flat charges, tax and discounts spread across the order&apos;s tickets so they add up exactly. <Link href="/billing" className="underline underline-offset-2">Billing</Link> hands orders off.
               </p>
             </>
           )}

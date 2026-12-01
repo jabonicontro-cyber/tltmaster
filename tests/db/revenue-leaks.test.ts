@@ -27,8 +27,8 @@ async function delivered(s: Session, office: string, deliveredTons: number) {
   await s.query("select public.review_delivery_ticket($1, 'accept', '')", [t.ticket_id]);
   await s.query("select public.set_order_status($1, 'in_progress', '')", [order.id]);
   await s.query("select public.set_order_status($1, 'completed', '')", [order.id]);
-  const st = (await s.query<{ exceptions_fingerprint: string | null }>("select exceptions_fingerprint from public.billing_order_status where order_id = $1", [order.id])).rows[0];
-  if (st?.exceptions_fingerprint) await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Test')", [order.id, st.exceptions_fingerprint]);
+  const st = (await s.query<{ exceptions_fingerprint: string | null; exceptions_count: number }>("select exceptions_fingerprint, exceptions_count from public.billing_order_status where order_id = $1", [order.id])).rows[0];
+  if (st?.exceptions_count > 0) await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Test')", [order.id, st.exceptions_fingerprint]);
   return order;
 }
 
@@ -51,17 +51,35 @@ describe("revenue leakage finder", () => {
       expect((await leaks(s, 7)).some((l) => l.order_id === ready.id && l.kind === "not_billed")).toBe(false);
       expect((await pgError(s.query("select * from public.revenue_leaks(0)"))).code).toBe("22023");
 
-      // 2. Handed off for the ordered 40 t while the ticket says 45 t: 5 t × $10 short.
+      // 2. Since BILL1 (20261120027300) a handoff bills what was delivered, so 45 t delivered is billed 45 t: no finding.
       const over = await delivered(s, office, 45);
       await s.as(office);
       await s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[over.id], randomUUID()]);
       await s.as(owner);
-      const short = (await leaks(s)).find((l) => l.order_id === over.id && l.kind === "billed_short");
+      expect((await leaks(s)).some((l) => l.order_id === over.id && (l.kind === "billed_short" || l.kind === "billed_over"))).toBe(false);
+
+      // A handoff made before BILL1 billed the ordered 40 t while the ticket says 45 t: 5 t × $10 short. (Recreated by
+      // giving a handoff the older snapshot shape; handoffs cannot be changed, so the guard is set aside for this setup.)
+      const old = await delivered(s, office, 45);
+      await s.as(office);
+      await s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[old.id], randomUUID()]);
+      await s.asAdmin();
+      await s.query("set local session_replication_role = replica");
+      await s.query(`update public.billing_handoff_orders set snapshot = (snapshot - 'billing_rule') || jsonb_build_object('lines',
+        (select jsonb_agg((l - 'billed_from' - 'follows_line_id' - 'ordered_quantity' - 'ordered_amount_cents')
+                          || jsonb_build_object('quantity', l -> 'ordered_quantity', 'amount_cents', l -> 'ordered_amount_cents') order by (l ->> 'line_no')::int)
+           from jsonb_array_elements(snapshot -> 'lines') l)) where order_id = $1`, [old.id]);
+      await s.query("set local session_replication_role = origin");
+      await s.as(owner);
+      const short = (await leaks(s)).find((l) => l.order_id === old.id && l.kind === "billed_short");
       expect(short).toBeTruthy();
       expect(Number(short!.amount_cents)).toBe(5000);
 
-      // 3. A Taviron invoice voided and not replaced.
+      // 3. A Taviron invoice voided and not replaced. The older handoff above is not invoiced: it would charge the
+      //    ordered quantity (undo it and hand it off again).
       await s.query("select public.invoicing_save_settings('taviron', 30, '')");
+      const oldH = (await s.query<{ id: string }>("select id from public.billing_handoff_orders where order_id = $1 and reverted_at is null", [old.id])).rows[0].id;
+      expect((await pgError(s.query("select public.invoice_create($1)", [oldH]))).message).toMatch(/Undo the handoff and hand the order off again/);
       const h = (await s.query<{ id: string }>("select id from public.billing_handoff_orders where order_id = $1 and reverted_at is null", [over.id])).rows[0].id;
       const inv = (await s.query<{ r: string }>("select public.invoice_create($1) r", [h])).rows[0].r;
       await s.query("select public.invoice_issue($1, null)", [inv]);
@@ -108,7 +126,9 @@ describe("revenue leakage finder", () => {
       const outsider = await s.createUser("owner", { companyId: other });
       await s.as(outsider);
       const theirs = await leaks(s, 1, true);
-      expect(theirs.some((l) => [ready.id, over.id].includes(l.order_id))).toBe(false);
+      expect(theirs.some((l) => [ready.id, over.id, old.id].includes(l.order_id))).toBe(false);
     });
-  });
+    // revenue_leaks reads every billing view (about 1.4 s a call on the shared local database) and this test calls it
+    // about fifteen times.
+  }, 60_000);
 });

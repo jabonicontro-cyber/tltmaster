@@ -5,7 +5,7 @@
 // another company seeing nothing.
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildInvoiceDraft, type DraftOrderLine, type DraftTicket } from "@/lib/billing/invoice-draft";
+import { buildInvoiceDraft, type DraftCharge, type DraftOrderLine, type DraftTicket } from "@/lib/billing/invoice-draft";
 import { addDays } from "@/lib/dates";
 import { businessToday, fleet, planLoad } from "./fixtures";
 import { pgError, pool, sampleIds, saveQuote, withSession } from "./helpers";
@@ -98,7 +98,8 @@ describe("order to cash, end to end", () => {
       // 8. The invoice draft bills what was delivered and accepted, at the quote's price — half the ordered total.
       const lines = (await s.query<Row>("select l.id, l.line_no, l.kind, l.calc_method, l.description, l.unit_code, l.quantity::text as quantity, l.unit_rate_cents::int as unit_rate_cents, l.percent_bp::int as percent_bp, l.taxable, a.amount_cents::int as amount_cents from public.order_lines l join public.order_line_amounts(array[$1::uuid]) a on a.line_id = l.id where l.order_id = $1", [orderId])).rows as unknown as DraftOrderLine[];
       const tickets = (await s.query<Row>("select order_line_id, status, quantity::text as quantity, unit_code from public.delivery_tickets where order_id = $1", [orderId])).rows as unknown as DraftTicket[];
-      const draft = buildInvoiceDraft({ lines, tickets, taxRateBp: 700, orderTotalCents: Number(order.total_cents), readiness: "ready" });
+      const charges = (await s.query<Row>("select line_id, basis, follows_line_id, billed_quantity::text as billed_quantity, amount_cents::int as amount_cents from public.billing_charges(array[$1::uuid])", [orderId])).rows as unknown as DraftCharge[];
+      const draft = buildInvoiceDraft({ lines, tickets, charges, taxRateBp: 700, orderTotalCents: Number(order.total_cents), readiness: "ready" })!;
       expect(draft.stage).toBe("draft");
       expect(draft.lines[0]).toMatchObject({ basis: "delivered", quantity: 20, rateCents: 850 });
       expect(draft.subtotalCents).toBe(17_000);
@@ -112,6 +113,10 @@ describe("order to cash, end to end", () => {
       expect(h1.created).toBe(true);
       expect(h1.batch_number).toMatch(/^BIL-\d{4,}$/);
       expect(h2).toMatchObject({ handoff_id: h1.handoff_id, created: false });
+      // The handoff bills exactly what the draft showed (BILL1): 20 t, not the ordered 40 t.
+      const snap = (await s.query<{ snapshot: { order: { total_cents: number }; lines: Array<{ quantity: string; amount_cents: number }> } }>("select snapshot from public.billing_handoff_orders where order_id = $1", [orderId])).rows[0].snapshot;
+      expect(Number(snap.order.total_cents)).toBe(draft.totalCents);
+      expect(snap.lines.map((l) => [Number(l.quantity), Number(l.amount_cents)])).toEqual([[20, 17_000]]);
       expect((await pgError(s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[orderId], randomUUID()]))).code).toBeDefined();
       expect((await s.query<Row>("select readiness from public.billing_order_status where order_id = $1", [orderId])).rows[0].readiness).toBe("handed_off");
 

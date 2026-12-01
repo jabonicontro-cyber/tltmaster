@@ -407,7 +407,8 @@ describe("profit per load", () => {
 
       // Nothing entered: revenue only, everything else missing and no profit.
       let r = await row();
-      expect(Number(r.revenue_cents)).toBe(20 * 1000);
+      // 20 t of gravel at $10.00, and the hauling line ($5.00/t, no ticket of its own) follows the gravel (BILL1).
+      expect(Number(r.revenue_cents)).toBe(20 * 1000 + 20 * 500);
       expect(r).toMatchObject({ complete: false, profit_cents: null, material_cost_cents: null });
       expect(r.missing).toEqual(expect.arrayContaining(["material_cost", "cost_rates", "mpg"]));
       expect(r).toMatchObject({ miles_source: "straight", miles_note: "back_to_yard" });
@@ -427,9 +428,9 @@ describe("profit per load", () => {
       expect(Number(r.fixed_cents)).toBe(1500);
       expect(Number(r.fuel_cents)).toBe(Math.round(Number(r.miles) * 400 / 6.91));
       expect(r.complete).toBe(true);
-      const profit = 20000 - 12000 - 18000 - 1500 - Number(r.fuel_cents);
+      const profit = 30000 - 12000 - 18000 - 1500 - Number(r.fuel_cents);
       expect(Number(r.profit_cents)).toBe(profit);
-      expect(r.margin_bp).toBe(Math.round((profit * 10000) / 20000));
+      expect(r.margin_bp).toBe(Math.round((profit * 10000) / 30000));
 
       // The summary counts it with every part; a material cost removed makes the load incomplete again.
       const sum = (await s.query<{ r: Record<string, number> }>("select public.report_profit($1, $1) r", [yesterday])).rows[0].r;
