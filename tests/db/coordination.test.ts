@@ -318,9 +318,11 @@ describe("downstream re-evaluation", () => {
       await s.query("select public.set_order_status($1, 'in_progress', '')", [order.id]);
       await s.query("select public.set_order_status($1, 'completed', '')", [order.id]);
       const kinds = async () => (await s.query<{ kind: string }>("select kind from public.billing_exceptions where order_id = $1 order by kind", [order.id])).rows.map((r) => r.kind);
-      // Blocked only by the hauling line, which has no ticket of its own; the material load matches its plan.
-      expect(await readiness()).toBe("blocked");
+      // Ready: the per-ton hauling line bills from the material tickets (BILL1, owner 2026-11-30), and the material
+      // load matches its plan.
+      expect(await readiness()).toBe("ready");
       expect(await kinds()).not.toContain("load_quantity");
+      expect(await kinds()).not.toContain("line_no_tickets");
 
       // A correction makes a new revision that must be verified again, and billing follows at once.
       const c = (await s.query<{ r: { ticket_id: string } }>("select public.correct_delivery_ticket($1, $2::jsonb, 'Scale reissued') as r", [t.ticket_id, JSON.stringify({ ...payload, quantity: "36" })])).rows[0].r;
