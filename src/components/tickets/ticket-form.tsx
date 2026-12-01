@@ -17,7 +17,8 @@ import { quantityError, unitRequiresWhole } from "@/lib/tickets/rules";
 import { adaptWording } from "@/lib/industry";
 import type { UnitRow } from "@/server/data/types";
 import { unitWord } from "@/lib/units";
-import { correctTicket, submitTicket, type TicketInput } from "@/app/(app)/tickets/actions";
+import { correctTicket, reviewTicket, submitTicket, type TicketInput } from "@/app/(app)/tickets/actions";
+import { acceptedHref } from "@/lib/tickets/after-accept";
 import { correctTicketWithoutDispatch } from "@/app/(app)/tickets/job-actions";
 
 export interface TicketFormValues {
@@ -56,9 +57,15 @@ interface Props {
   withoutDispatch?: boolean;
   /** Entered from a pit ticket "hauled but not ticketed" (PT1): the new ticket is linked to it once it is submitted. */
   pitTicketId?: string;
+  /** Correction: the ticket's number, for the "Accepted" message on the next page. */
+  ticketNumber?: string;
+  /** Correction: the review queue to stay in afterwards ("?queue=…", checked on the server), or "". */
+  ticketQuery?: string;
+  /** Correction by someone with tickets.review: "Save correction and accept" is offered. */
+  canAccept?: boolean;
 }
 
-export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, units, trucks, trailers, drivers, assignment, cancelHref, industry, withoutDispatch = false, pitTicketId }: Props) {
+export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, units, trucks, trailers, drivers, assignment, cancelHref, industry, withoutDispatch = false, pitTicketId, ticketNumber, ticketQuery = "", canAccept = false }: Props) {
   const router = useRouter();
   const say = (text: string) => adaptWording(text, industry);
   const [v, setV] = useState(() => {
@@ -103,7 +110,7 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
   const qError = v.quantity ? quantityError(v.quantity, v.unitCode || null) : null;
   const differs = assignment && (assignment.truckId !== v.truckId || assignment.trailerId !== v.trailerId || assignment.driverId !== v.driverId);
 
-  async function submit() {
+  async function submit(andAccept = false) {
     setPending(true);
     setError(null);
     setFieldErrors({});
@@ -141,8 +148,29 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
       return;
     }
     if (mode === "correct") {
-      toast.success(r.message ?? "Saved");
-      router.push(`/tickets/${r.data.ticketId}`);
+      const ticketPage = `/tickets/${r.data.ticketId}${ticketQuery}`;
+      if (!andAccept) {
+        toast.success(r.message ?? "Saved");
+        router.push(ticketPage);
+        return;
+      }
+      // "Save correction and accept" (walkthrough 2026-11-30): the correction is saved first, then the same accept as
+      // the ticket's Accept button, each checked on the server. If the accept fails, the correction stays saved.
+      setPending(true);
+      let accepted: { ok: boolean; error?: string };
+      try {
+        accepted = await reviewTicket({ ticketId: r.data.ticketId, orderId, action: "accept", note: "" });
+      } catch {
+        accepted = { ok: false, error: "The server could not be reached." };
+      }
+      setPending(false);
+      if (!accepted.ok) {
+        toast.warning(`${r.message ?? "Correction saved."} It was not accepted: ${accepted.error ?? "try again"} Accept it from the ticket.`, { duration: 12000 });
+        router.push(ticketPage);
+        return;
+      }
+      // The ticket then shows the next step: the next ticket to check, its order, billing when ready.
+      router.push(acceptedHref(`/tickets/${r.data.ticketId}`, ticketQuery, r.data.ticketId, ticketNumber ?? ""));
       return;
     }
     // New ticket: attach the chosen photos now, then open the ticket; it says what was saved (no toast over its buttons).
@@ -303,9 +331,14 @@ export function TicketForm({ mode, ticketId, loadId, orderId, initial, lines, un
 
       <div className="flex justify-end gap-2">
         <Link href={cancelHref} className={buttonClasses("ghost")}>Cancel</Link>
-        <Button onClick={submit} loading={pending} disabled={Boolean(confirmMessage && !confirmed)}>
+        <Button variant={mode === "correct" && canAccept ? "secondary" : "primary"} onClick={() => submit()} loading={pending} disabled={Boolean(confirmMessage && !confirmed)}>
           {mode === "new" ? say("Submit ticket") : "Save correction"}
         </Button>
+        {mode === "correct" && canAccept && (
+          <Button onClick={() => submit(true)} loading={pending} disabled={Boolean(confirmMessage && !confirmed)}>
+            Save correction and accept
+          </Button>
+        )}
       </div>
     </div>
   );

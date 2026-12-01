@@ -157,6 +157,34 @@ test("reviewing tickets in sequence: queue position, accept and next, and back t
   }
 });
 
+test("a reviewer corrects and accepts in one step and stays in the queue, with the next step shown (walkthrough 2026-11-30)", async ({ page }) => {
+  const f = await fixture(2);
+  try {
+    await signIn(page, "office");
+    await page.goto(`/tickets/${f.ticketIds[0]}?queue=new`);
+    const first = (await admin((c) => c.query("select ticket_number from public.delivery_tickets where id = $1", [f.ticketIds[0]]))).rows[0].ticket_number as string;
+    await page.getByRole("link", { name: "Correct" }).click();
+    await expect(page).toHaveURL(/\/correct\?queue=new/);
+    await page.getByLabel("Delivered quantity").fill("21.5");
+    await page.getByLabel(/Reason for the correction/i).fill("Scale ticket reads 21.5 (e2e)");
+    await page.getByRole("button", { name: "Save correction and accept" }).click();
+    // The corrected revision is accepted, and its page shows where to go next.
+    const next = page.getByTestId("after-accept");
+    await expect(next).toContainText(`Accepted ${first}.`);
+    await expect(next.getByRole("link", { name: "Next ticket" })).toBeVisible();
+    await expect(next.getByRole("link", { name: `Back to ${f.orderNumber}` })).toBeVisible();
+    const current = (await admin((c) => c.query("select status, quantity::text as q from public.delivery_tickets where ticket_number = $1 and status <> 'superseded'", [first]))).rows[0];
+    expect(current.status).toBe("accepted");
+    expect(Number(current.q)).toBe(21.5);
+    // Still in the review queue.
+    await expect(page.getByRole("navigation", { name: "Review queue" })).toBeVisible();
+    await next.getByRole("link", { name: "Next ticket" }).click();
+    await expect(page.getByRole("heading", { name: /Ticket / })).toBeVisible();
+  } finally {
+    await cancel(f.orderId);
+  }
+});
+
 test("the Command Center is arranged per person, hides only from your view, and an owner who drives sees their own loads", async ({ page }) => {
   const f = await fixture();
   const ownerId = (await admin((c) => c.query("select id from public.profiles where email = $1", [USERS.owner.email]))).rows[0].id as string;

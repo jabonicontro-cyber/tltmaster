@@ -58,3 +58,17 @@ export function serverTicketErrors(fieldErrors?: Record<string, string>): Ticket
 export function preselectedUnit(line: { unit_code: string } | undefined, units: Array<{ code: string }>): string {
   return line && units.some((u) => u.code === line.unit_code) ? line.unit_code : "";
 }
+
+/**
+ * The order lines a driver chooses from as "what did you deliver" (owner walkthrough 2026-11-30: drivers were offered
+ * "#53 limestone base" and "Hauling, pit to job site" side by side). When the order has a material line, its hauling
+ * lines are not offered: the driver delivered the material. With one line left it is chosen for them. Lines without a
+ * kind (the driver's load form does not return it yet) are all offered, as before.
+ */
+export function deliveredLines<T extends { id: string; kind?: string | null }>(lines: T[]): { lines: T[]; preselected: string } {
+  const hasMaterial = lines.some((l) => l.kind === "material");
+  const offered = hasMaterial ? lines.filter((l) => l.kind !== "hauling") : lines;
+  const shown = offered.length ? offered : lines;
+  const materials = shown.filter((l) => l.kind === "material");
+  return { lines: shown, preselected: shown.length === 1 ? shown[0].id : materials.length === 1 ? materials[0].id : "" };
+}

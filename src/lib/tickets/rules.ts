@@ -38,7 +38,33 @@ export const REVIEW_REASON_LABELS: Record<string, string> = {
  * "Nothing was flagged" and offered Accept first).
  */
 export const OVER_ORDER = "over_order_quantity";
-const PAGE_REASON_LABELS: Record<string, string> = { [OVER_ORDER]: "More than the order line asks for (over the order)." };
+/**
+ * Also page-only: the ticket's quantity is far from the load's planned quantity, same unit (owner walkthrough
+ * 2026-11-30: 2.24 t on a load planned for 22 t said "Nothing was flagged"). Below half or above one and a half times
+ * the plan. A plan is only a plan: this asks a reviewer to look, it never changes or refuses the ticket.
+ */
+export const FAR_FROM_PLAN = "far_from_planned_quantity";
+/** Under this share of the planned quantity, the ticket is flagged in review (and the driver is asked before sending). */
+export const PLANNED_QUANTITY_LOW = 0.5;
+/** Over this multiple of the planned quantity, the ticket is flagged in review. */
+export const PLANNED_QUANTITY_HIGH = 1.5;
+const PAGE_REASON_LABELS: Record<string, string> = {
+  [OVER_ORDER]: "More than the order line asks for (over the order).",
+  [FAR_FROM_PLAN]: "Far from the quantity planned for the load.",
+};
+
+/**
+ * "under" / "over" when a ticket's quantity is far from the load's planned quantity in the same unit; null when it is
+ * close, the units differ (nothing is converted) or there is no plan to compare with.
+ */
+export function plannedQuantityGap(quantity: number | string | null, unit: string | null, planned: { quantity: number | string | null; unit: string | null }): "under" | "over" | null {
+  const q = quantity === null || quantity === "" ? NaN : Number(quantity);
+  const p = planned.quantity === null || planned.quantity === "" ? NaN : Number(planned.quantity);
+  if (!Number.isFinite(q) || !Number.isFinite(p) || p <= 0 || q <= 0 || !unit || !planned.unit || unit !== planned.unit) return null;
+  if (q < p * PLANNED_QUANTITY_LOW) return "under";
+  if (q > p * PLANNED_QUANTITY_HIGH) return "over";
+  return null;
+}
 
 export function reviewReasonLabel(code: string): string {
   return REVIEW_REASON_LABELS[code] ?? PAGE_REASON_LABELS[code] ?? code;
@@ -98,6 +124,11 @@ export const REVIEW_REASON_HELP: Record<string, ReasonHelp> = {
   over_order_quantity: {
     why: "Billing uses the delivered quantity; a typing mistake here bills the customer for more than they ordered.",
     next: "Check the quantity on the paper ticket. Correct it if it was typed wrong; accept it only if more was really delivered.",
+    who: "Office reviewer",
+  },
+  far_from_planned_quantity: {
+    why: "Billing uses the delivered quantity. A typing mistake (2.24 for 22.4) bills the customer the wrong amount.",
+    next: "Compare it with the paper ticket or photo. Correct it if it was typed wrong; accept it if that is really what was delivered.",
     who: "Office reviewer",
   },
 };

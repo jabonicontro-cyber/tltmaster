@@ -53,7 +53,8 @@ export async function loadDriverHome(): Promise<DriverResult<DriverHome>> {
 export interface DriverForm extends DriverAssignment {
   today: string;
   timezone: string;
-  lines: Array<{ id: string; line_no: number; description: string; unit_code: string }>;
+  /** kind: not returned by driver_assignment_form yet (needs a migration); the form works without it. */
+  lines: Array<{ id: string; line_no: number; description: string; unit_code: string; kind?: string }>;
   units: Array<{ code: string; label: string }>;
 }
 

@@ -87,10 +87,10 @@ test("enter a ticket from paper, correct it, review it, and guard against a dupl
   await page.getByRole("link", { name: "Correct" }).click();
   await expect(page.getByLabel("Delivered quantity")).toHaveValue("21.47");
   await page.getByLabel("Delivered quantity").fill("21.74");
-  await page.getByRole("button", { name: "Save correction" }).click();
+  await page.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(page.getByText("Enter the reason for the correction.").first()).toBeVisible();
   await page.getByLabel("Reason for the correction").fill("Digits swapped (e2e)");
-  await page.getByRole("button", { name: "Save correction" }).click();
+  await page.getByRole("button", { name: "Save correction", exact: true }).click();
   await expectToast(page, "Correction saved as revision 2.");
   await expect(page.getByText("Revision 2", { exact: true })).toBeVisible();
   const history = page.getByRole("list", { name: "Ticket history" });
@@ -114,9 +114,13 @@ test("enter a ticket from paper, correct it, review it, and guard against a dupl
   // Opened from the list, the ticket is in the review queue: accepting moves on (next ticket or back to the list).
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Accept" }).click();
-  // The next ticket's queue bar says what was done; with nothing left the list opens with a toast.
-  await expect(page.getByText(new RegExp(`Accepted ${number}\\.|Ticket accepted\\.`)).first()).toBeVisible();
-  await page.waitForURL((u) => u.toString().split("?")[0] !== ticketUrl);
+  // The next ticket's queue bar says what was done; with nothing left in the queue the ticket itself shows the next
+  // step (walkthrough 2026-11-30: no dead end): back to its order, and the next ticket when there is one.
+  await expect(page.getByText(`Accepted ${number}.`).first()).toBeVisible();
+  if (page.url().split("?")[0] === ticketUrl) {
+    const next = page.getByTestId("after-accept");
+    await expect(next.getByRole("link", { name: /^Back to / })).toBeVisible();
+  }
   await page.goto(ticketUrl);
   await expect(page.getByText("Accepted", { exact: true }).first()).toBeVisible();
 

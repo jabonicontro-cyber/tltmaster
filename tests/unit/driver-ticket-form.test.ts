@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TICKET_FIELD_IDS, TICKET_FIELD_ORDER, clearTicketErrors, firstTicketError, preselectedUnit, serverTicketErrors, ticketFormErrors } from "@/lib/driver/ticket-form";
+import { TICKET_FIELD_IDS, TICKET_FIELD_ORDER, clearTicketErrors, deliveredLines, firstTicketError, preselectedUnit, serverTicketErrors, ticketFormErrors } from "@/lib/driver/ticket-form";
 import { defaultReportEquipment } from "@/lib/driver/rules";
 
 // The driver's ticket form and problem report: what is checked before sending, where a failed send takes the driver,
@@ -43,5 +43,24 @@ describe("report a problem", () => {
     expect(defaultReportEquipment("101", null)).toBe("truck");
     expect(defaultReportEquipment("101", "T-7")).toBe("");
     expect(defaultReportEquipment(null, null)).toBe("");
+  });
+});
+
+describe("what the driver delivered (walkthrough 2026-11-30)", () => {
+  const material = { id: "m", description: "#53 limestone base", kind: "material" };
+  const haul = { id: "h", description: "Hauling, pit to job site", kind: "hauling" };
+
+  it("leaves the hauling line out when the order has a material line, and chooses the material", () => {
+    expect(deliveredLines([material, haul])).toEqual({ lines: [material], preselected: "m" });
+    const other = { id: "o", description: "Fuel surcharge per ton", kind: "surcharge" };
+    expect(deliveredLines([material, haul, other])).toEqual({ lines: [material, other], preselected: "m" });
+  });
+
+  it("offers a hauling-only order's lines, and everything when the kind is not known", () => {
+    expect(deliveredLines([haul])).toEqual({ lines: [haul], preselected: "h" });
+    const a = { id: "a", description: "A" };
+    const b = { id: "b", description: "B" };
+    expect(deliveredLines([a, b])).toEqual({ lines: [a, b], preselected: "" });
+    expect(deliveredLines([a])).toEqual({ lines: [a], preselected: "a" });
   });
 });

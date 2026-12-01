@@ -330,6 +330,29 @@ export async function reviewQueuePosition(ticketId: string, filter: CheckFilter 
   return { position: i + 1, total: ids.length, prevId: ids[i - 1] ?? null, nextId: ids[i + 1] ?? (ids.length > 1 ? ids[0] : null) };
 }
 
+/**
+ * Where to go after a ticket was accepted (owner walkthrough 2026-11-30: accepting was a dead end): its order, whether
+ * that order is now ready to bill (only for people with billing access; read from billing_order_status, RLS applies),
+ * and the first ticket still to check. Nothing is changed here.
+ */
+export async function afterAcceptSteps(ticketId: string, billingAccess: boolean, filter: CheckFilter = "all"): Promise<{ orderId: string; orderNumber: string; readyToBill: boolean; nextId: string | null } | null> {
+  if (!uuid.safeParse(ticketId).success) return null;
+  const supabase = await createClient();
+  const { data } = await supabase.from("delivery_tickets").select("order_id, snapshot").eq("id", ticketId).maybeSingle();
+  const row = data as { order_id: string; snapshot: TicketSnapshot | null } | null;
+  if (!row) return null;
+  const [readiness, queue] = await Promise.all([
+    billingAccess ? supabase.from("billing_order_status").select("readiness").eq("order_id", row.order_id).maybeSingle() : Promise.resolve({ data: null }),
+    reviewQueuePosition(ticketId, filter),
+  ]);
+  return {
+    orderId: row.order_id,
+    orderNumber: row.snapshot?.order_number ?? "the order",
+    readyToBill: (readiness.data as { readiness: string } | null)?.readiness === "ready",
+    nextId: queue?.nextId && queue.nextId !== ticketId ? queue.nextId : null,
+  };
+}
+
 export interface TicketContext {
   line: { description: string; unit_code: string; quantity: number | string; unit_rate_cents: number } | null;
   /** Live tickets on the same order line, by status and unit (this ticket included). */

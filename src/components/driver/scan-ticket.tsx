@@ -293,7 +293,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
     const e = ticketFormErrors({ lineId: effectiveLine, quantity, unit: effectiveUnit, time, photos: { busy: false, failed: false } });
     if (firstTicketError(e)) { setErrors(e); setSend({ kind: "failed", message: "Check the fields marked in red." }); return; }
     setErrors({});
-    const odd = load.planned ? implausibleQuantity(quantity, effectiveUnit, load.planned) : null;
+    const odd = load.planned ? implausibleQuantity(quantity, effectiveUnit, load.planned, { low: load.tickets.length === 0 }) : null;
     if (odd && !sendAnyway && quantityOk !== `${quantity.trim()}|${effectiveUnit}`) { setSend({ kind: "check", message: odd }); return; }
     if (odd) setQuantityOk(`${quantity.trim()}|${effectiveUnit}`);
     setSend({ kind: "sending" });

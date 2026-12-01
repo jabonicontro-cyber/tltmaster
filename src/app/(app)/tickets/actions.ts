@@ -5,7 +5,7 @@ import { z } from "zod";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { crossCheck, normalizeRef, padCandidate, readingSuggestion, type CrossCheck, type TicketReading } from "@/lib/ai/ticket-reading";
 import { isIsoDate, todayIn } from "@/lib/dates";
-import { quantityError } from "@/lib/tickets/rules";
+import { plannedQuantityGap, quantityError } from "@/lib/tickets/rules";
 import { padNumberError } from "@/lib/tickets/pads";
 import { aiConfig, runSettings } from "@/server/ai/config";
 import { capabilityGate, provider, sessionLedger } from "@/server/ai/gates";
@@ -199,16 +199,19 @@ export async function acceptCleanTickets(input: z.input<typeof bulkInput>): Prom
     if (!parsed.success) return validationFailure(parsed.error);
     const supabase = await createClient();
     const ids = [...new Set(parsed.data.ticketIds)];
-    const { data, error } = await supabase.from("delivery_tickets").select("id, ticket_number, status, review_reasons, order_id").in("id", ids);
+    const { data, error } = await supabase.from("delivery_tickets").select("id, ticket_number, status, review_reasons, order_id, quantity, unit_code, snapshot").in("id", ids);
     if (error) return fail(dbErrorMessage(error));
-    const rows = new Map(((data ?? []) as Array<{ id: string; ticket_number: string; status: string; review_reasons: string[]; order_id: string }>).map((r) => [r.id, r]));
+    type Row = { id: string; ticket_number: string; status: string; review_reasons: string[]; order_id: string; quantity: number | string; unit_code: string; snapshot: { planned_quantity?: number | string | null; planned_unit_code?: string | null; without_dispatch?: boolean } | null };
+    const rows = new Map(((data ?? []) as Row[]).map((r) => [r.id, r]));
+    // Far from the load's planned quantity (walkthrough 2026-11-30): a person looks at it on its own, as the page says.
+    const farFromPlan = (t: Row) => !t.snapshot?.without_dispatch && plannedQuantityGap(t.quantity, t.unit_code, { quantity: t.snapshot?.planned_quantity ?? null, unit: t.snapshot?.planned_unit_code ?? null }) !== null;
     const results: BulkAcceptResult[] = [];
     const orders = new Set<string>();
     for (const id of ids) {
       const t = rows.get(id);
       if (!t) { results.push({ ticketId: id, ticketNumber: null, outcome: "skipped", message: "Not found." }); continue; }
       if (t.status === "accepted") { results.push({ ticketId: id, ticketNumber: t.ticket_number, outcome: "skipped", message: "Already accepted." }); continue; }
-      if (t.status !== "submitted" || t.review_reasons.length > 0) {
+      if (t.status !== "submitted" || t.review_reasons.length > 0 || farFromPlan(t)) {
         results.push({ ticketId: id, ticketNumber: t.ticket_number, outcome: "skipped", message: "Needs individual review." });
         continue;
       }

@@ -8,20 +8,26 @@ import { can } from "@/lib/permissions";
 import { trimNumber } from "@/lib/fleet/labels";
 import { requirePagePermission } from "@/server/auth";
 import { businessToday } from "@/server/data/settings";
-import { getLoadForTicket, getTicket } from "@/server/data/tickets";
+import { getLoadForTicket, getTicket, queueFilter } from "@/server/data/tickets";
+import { returnTarget, withReturn } from "@/lib/safe-redirect";
 import { pitDifferences } from "@/server/data/pit-tickets";
 import { differenceText } from "@/lib/tickets/pit";
 import { formatUnitQuantity } from "@/lib/units";
 
 export const metadata = { title: "Correct delivery ticket" };
 
-export default async function CorrectTicketPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pad?: string; scale?: string }> }) {
+export default async function CorrectTicketPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pad?: string; scale?: string; queue?: string; back?: string }> }) {
   const access = await requirePagePermission("tickets.edit");
   const { id } = await params;
   // Filled from the AI ticket reading (B84, TKP1): a suggestion in the form, saved only when a person corrects.
   const sp = await searchParams;
   const readPad = sp.pad && /^\d{1,9}$/.test(sp.pad) ? sp.pad : null;
   const readScale = sp.scale && /^[A-Za-z0-9 ./#-]{1,60}$/.test(sp.scale) ? sp.scale : null;
+  // Opened from the review queue: the ticket opens in the same queue afterwards (walkthrough 2026-11-30).
+  const filter = queueFilter(sp.queue);
+  const back = returnTarget(sp.back)?.href;
+  const queueKey = filter === "all" ? "review" : filter;
+  const ticketQuery = filter ? (back ? withReturn(`?queue=${queueKey}`, back) : `?queue=${queueKey}`) : "";
   const detail = await getTicket(id);
   if (!detail) notFound();
   const t = detail.ticket;
@@ -90,7 +96,10 @@ export default async function CorrectTicketPage({ params, searchParams }: { para
         trailers={ctx.trailers}
         drivers={ctx.drivers}
         assignment={ctx.assignment ? { truckId: ctx.assignment.truck_id, trailerId: ctx.assignment.trailer_id ?? "", driverId: ctx.assignment.driver_id } : null}
-        cancelHref={`/tickets/${id}`}
+        cancelHref={`/tickets/${id}${ticketQuery}`}
+        ticketNumber={t.ticket_number}
+        ticketQuery={ticketQuery}
+        canAccept={can(access, "tickets.review")}
         industry={(await getSettings().catch(() => null))?.industry}
         withoutDispatch={t.snapshot.without_dispatch === true}
       />

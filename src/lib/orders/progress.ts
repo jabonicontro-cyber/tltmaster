@@ -34,6 +34,8 @@ export interface ProgressInput {
   loads: ProgressLoad[];
   /** The order's billing readiness, or null when the viewer may not see billing. */
   billing: (ReadinessCounts & { readiness: Readiness }) | null;
+  /** The viewer may see billing (billing.view): a missing readiness record then means "not started", not "hidden". */
+  billingAccess?: boolean;
   now: Date;
   /** Workflow modules switched off (MOD1): their steps are left out; with Dispatch off tickets are entered per job. */
   modulesOff?: readonly string[];
@@ -107,7 +109,17 @@ export function orderProgress(i: ProgressInput): ProgressStep[] {
   }
 
   // Billing readiness (separate from payroll; nothing is invoiced here)
-  if (!i.billing) {
+  if (!i.billing && i.billingAccess) {
+    // Billing readiness is kept only for scheduled and later orders (billing_order_status); before that it has not
+    // started (owner walkthrough 2026-11-30: the owner was told it was hidden from them).
+    steps.push(
+      closed
+        ? { key: "billing", label: "Billing readiness", state: "unavailable", summary: "Order canceled." }
+        : i.orderStatus === "draft" || i.orderStatus === "confirmed"
+          ? { key: "billing", label: "Billing readiness", state: "not_started", summary: "Not started yet: it starts when the order is scheduled." }
+          : { key: "billing", label: "Billing readiness", state: "unavailable", summary: "Could not be loaded right now. Open Billing to see this order." },
+    );
+  } else if (!i.billing) {
     steps.push({ key: "billing", label: "Billing readiness", state: "unavailable", summary: "Shown to people with billing access." });
   } else {
     const r = i.billing.readiness;

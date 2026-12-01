@@ -159,7 +159,7 @@ test("a ticket keeps the pad ticket number beside the scale number: an unprinted
   await expect(page.getByLabel(/Paper \/ scale ticket #/)).toHaveValue(/^SC-/);
   await page.getByLabel("Pad ticket #").fill(String(printed[0]));
   await page.getByLabel("Reason for the correction").fill("Pad number typed wrong (e2e)");
-  await page.getByRole("button", { name: "Save correction" }).click();
+  await page.getByRole("button", { name: "Save correction", exact: true }).click();
   await page.waitForURL((u) => /\/tickets\/[0-9a-f-]{36}$/.test(u.pathname) && !u.pathname.includes(t.ticket_id));
   await expect(page.getByRole("main")).toContainText(String(printed[0]));
   await expect(page.getByLabel("Review reasons")).toHaveCount(0);

@@ -1,5 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { isLiveTicket, quantityError, reviewReasonLabel, TICKET_STATUS_LABELS, TICKET_STATUSES, unitRequiresWhole } from "@/lib/tickets/rules";
+import { FAR_FROM_PLAN, isLiveTicket, PLANNED_QUANTITY_HIGH, PLANNED_QUANTITY_LOW, plannedQuantityGap, quantityError, REVIEW_REASON_HELP, REVIEW_REASON_LABELS, reviewReasonLabel, TICKET_STATUS_LABELS, TICKET_STATUSES, unitRequiresWhole } from "@/lib/tickets/rules";
+import { acceptedHref } from "@/lib/tickets/after-accept";
+
+describe("a ticket far from the load's planned quantity (walkthrough 2026-11-30: 2.24 t on a 22 t load)", () => {
+  it("is flagged under half or over one and a half times the plan, same unit only", () => {
+    expect(PLANNED_QUANTITY_LOW).toBe(0.5);
+    expect(PLANNED_QUANTITY_HIGH).toBe(1.5);
+    expect(plannedQuantityGap("2.24", "ton", { quantity: "22", unit: "ton" })).toBe("under");
+    expect(plannedQuantityGap(34, "ton", { quantity: 22, unit: "ton" })).toBe("over");
+    expect(plannedQuantityGap("21.5", "ton", { quantity: 22, unit: "ton" })).toBeNull();
+    expect(plannedQuantityGap("11", "ton", { quantity: 22, unit: "ton" })).toBeNull();
+    expect(plannedQuantityGap("33", "ton", { quantity: 22, unit: "ton" })).toBeNull();
+  });
+
+  it("says nothing without a plan or in another unit (nothing is converted)", () => {
+    expect(plannedQuantityGap("2", "ton", { quantity: null, unit: "ton" })).toBeNull();
+    expect(plannedQuantityGap("2", "ton", { quantity: 0, unit: "ton" })).toBeNull();
+    expect(plannedQuantityGap("2", "load", { quantity: 22, unit: "ton" })).toBeNull();
+    expect(plannedQuantityGap("2", "ton", { quantity: 22, unit: null })).toBeNull();
+  });
+
+  it("is a page-only reason with a plain label and the next step, not a database reason or list filter", () => {
+    expect(reviewReasonLabel(FAR_FROM_PLAN)).toMatch(/planned/);
+    expect(REVIEW_REASON_HELP[FAR_FROM_PLAN].next).toMatch(/Correct/);
+    expect(REVIEW_REASON_LABELS[FAR_FROM_PLAN]).toBeUndefined();
+  });
+});
+
+describe("after a ticket is accepted (walkthrough 2026-11-30: no dead end)", () => {
+  it("opens the ticket with the accepted notice, keeping its queue and return link and dropping one-off notices", () => {
+    const href = acceptedHref("/tickets/abc", "?queue=new&back=%2Ftickets%3Fview%3Dcheck&saved=submitted&done=flagged", "abc", "TKT-1021");
+    const url = new URL(href, "https://x.test");
+    expect(url.pathname).toBe("/tickets/abc");
+    expect(url.searchParams.get("queue")).toBe("new");
+    expect(url.searchParams.get("back")).toBe("/tickets?view=check");
+    expect(url.searchParams.get("saved")).toBeNull();
+    expect(Object.fromEntries(["done", "doneId", "doneNo"].map((k) => [k, url.searchParams.get(k)]))).toEqual({ done: "accepted", doneId: "abc", doneNo: "TKT-1021" });
+    expect(acceptedHref("/tickets/abc", "", "abc", "T-1")).toBe("/tickets/abc?done=accepted&doneId=abc&doneNo=T-1");
+  });
+});
 
 describe("delivered quantity validation", () => {
   it("requires a finite positive number with at most 3 decimals and never defaults", () => {
