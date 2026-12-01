@@ -19,7 +19,8 @@ import { bpToInput } from "@/lib/money";
 import { ROLE_LABELS, ROLES, type AppRole } from "@/lib/permissions";
 import { TIMEZONE_OPTIONS } from "@/lib/schemas/settings";
 import type { CompanySettings } from "@/server/data/types";
-import { brandingProblems, brandingStyle } from "@/lib/branding";
+import { MAX_LOGO_BYTES, brandingProblems, brandingStyle } from "@/lib/branding";
+import { LogoEditor } from "@/components/settings/logo-editor";
 import { inviteUser, removeSampleData, saveBranding, saveCompanySettings, saveSequence, setRolePermission, updateUserAccess } from "@/app/(app)/settings/actions";
 import { adaptWording } from "@/lib/industry";
 
@@ -35,10 +36,15 @@ export function BrandingForm({ settings, canEdit, companyId }: { settings: Compa
   const [sidebarColor, setSidebarColor] = useState(settings.brand_sidebar_color);
   const [preview, setPreview] = useState<string | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
+  const [logoNote, setLogoNote] = useState<string | null>(null);
+  const [original, setOriginal] = useState<File | null>(null);
+  const [editing, setEditing] = useState(false);
   const { pending, onSubmit, fieldError: fe, formError } = useFormAction(saveBranding, {
     onSuccess: (r) => {
       toast.success(r.message ?? "Saved");
       setPreview(null);
+      setOriginal(null);
+      setLogoNote(null);
       setRemoveLogo(false);
       router.refresh();
     },
@@ -52,18 +58,45 @@ export function BrandingForm({ settings, canEdit, companyId }: { settings: Compa
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <FormError message={formError} />
           <fieldset disabled={!canEdit} className="grid grid-cols-1 gap-4 sm:grid-cols-6">
-            <Field label="Logo" htmlFor="brand_logo" error={fe("brand_logo")} className="sm:col-span-6" hint="PNG, JPEG or WebP, at most 250 KB. A wide logo on a light or transparent background works best.">
+            <Field label="Logo" htmlFor="brand_logo" error={fe("brand_logo")} className="sm:col-span-6" hint="PNG, JPEG or WebP. After choosing it you can crop it and add a background; a large image is made smaller for you.">
               <input
                 {...ctl("brand_logo", fe("brand_logo"))}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="block w-full text-sm file:mr-3 file:rounded-xl file:border file:border-line file:bg-card file:px-3 file:py-1.5 file:font-semibold"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
+                  const f = e.currentTarget.files?.[0];
                   setRemoveLogo(false);
-                  setPreview(f ? URL.createObjectURL(f) : null);
+                  setLogoNote(null);
+                  if (!f) { setPreview(null); return; }
+                  // Every new logo opens the editor: crop, trim, background, then it is made small enough to save
+                  // (a large file used to stop the page with an error; owner 2026-11-30).
+                  setOriginal(f);
+                  setEditing(true);
                 }}
               />
+              {logoNote ? <p className="mt-1 text-sm text-ink" role="status">{logoNote}</p> : null}
+              {original && !editing ? (
+                <Button size="sm" variant="secondary" className="mt-2" onClick={() => setEditing(true)}>Adjust the logo</Button>
+              ) : null}
+              {original && editing ? (
+                <LogoEditor
+                  file={original}
+                  maxBytes={MAX_LOGO_BYTES}
+                  onCancel={() => setEditing(false)}
+                  onDone={(small, url) => {
+                    const input = document.getElementById("brand_logo") as HTMLInputElement | null;
+                    if (input) {
+                      const dt = new DataTransfer();
+                      dt.items.add(small);
+                      input.files = dt.files;
+                    }
+                    setPreview(url);
+                    setEditing(false);
+                    setLogoNote("Logo adjusted. Check the preview, then select Save branding.");
+                  }}
+                />
+              ) : null}
             </Field>
             {settings.has_logo ? (
               <div className="sm:col-span-6">
@@ -99,7 +132,7 @@ export function BrandingForm({ settings, canEdit, companyId }: { settings: Compa
             </div>
           </div>
           {canEdit ? (
-            <Button type="submit" loading={pending} disabled={Object.keys(live).length > 0}>Save branding</Button>
+            <Button type="submit" loading={pending} disabled={editing || Object.keys(live).length > 0}>Save branding</Button>
           ) : (
             <p className="text-sm text-muted">Changing branding needs the settings.manage permission.</p>
           )}
