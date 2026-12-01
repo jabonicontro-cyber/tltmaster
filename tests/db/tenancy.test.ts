@@ -61,6 +61,8 @@ const TENANT_TABLES = [
   // Yard fuel tanks (FUEL3, 20261120026500): gallons for fleet.view (drivers: active tanks, their own fills); the
   // delivery prices, fill charges and tank-check decisions for costs.view only. Written by functions only.
   "yard_fuel_tanks", "yard_fuel_deliveries", "yard_fuel_delivery_prices", "yard_fuel_fills", "yard_fuel_fill_costs",
+  // PHONE1 (20261120027500): the driver's location consent and the daily miles kept after 90 days.
+  "driver_location_consents", "driver_daily_miles",
   "yard_fuel_readings", "yard_fuel_settings", "yard_fuel_check_reviews",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
@@ -616,6 +618,13 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // close_out_remind_check uses the caller's current company.
   "private.close_out_scope", "public.close_out_state", "public.close_out_carry", "public.close_out_close", "public.close_out_glance",
   "public.save_close_out_settings", "private.close_out_remind", "public.close_out_remind_cron", "public.close_out_remind_check",
+  // Phone location (PHONE1, 20261120027500; tests/db/phone-location.test.ts): driver_location_set, driver_position_record
+  // and driver_location_plan act on the caller's own driver record (portal_driver); load_stop_auto and its undo go through
+  // stop_time_writer and refuse anyone but the load's own driver (the automatic time then through load_stop_mark_at);
+  // the private helpers take the company from those callers; driver_positions_rollup is service role only.
+  "public.driver_location_set", "public.load_stop_auto", "public.load_stop_auto_undo", "public.driver_position_record",
+  "public.driver_positions_rollup", "public.driver_location_plan", "private.location_sharing", "private.load_areas", "private.location_window",
+  "private.location_off_duty",
 ];
 
 /**

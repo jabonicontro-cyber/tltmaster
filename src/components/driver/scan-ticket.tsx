@@ -135,7 +135,11 @@ async function uploadPhoto(assignmentId: string, shot: Shot): Promise<{ ok: true
   return { ok: false, network: false, error: json.error ?? "The photo was not accepted." };
 }
 
-export function ScanTicket({ userId, timeZone, enabled }: { userId: string; timeZone: string; /** A load today takes a ticket. */ enabled: boolean }) {
+export function ScanTicket({ userId, timeZone, enabled, preferred, label = "Scan ticket", hint = "Take a photo of the paper ticket. Taviron finds the load; you check it and confirm." }: {
+  userId: string; timeZone: string; /** A load today takes a ticket. */ enabled: boolean;
+  /** The load's ticket page (PHONE1): this load is chosen first; the driver can still pick another. */ preferred?: string;
+  label?: string; hint?: string;
+}) {
   const native = useNativeApp();
   const input = useRef<HTMLInputElement>(null);
   const [shot, setShot] = useState<Shot | null>(null);
@@ -151,7 +155,7 @@ export function ScanTicket({ userId, timeZone, enabled }: { userId: string; time
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setError("This photo format cannot be read here. Take the photo with the Scan ticket button."); return; }
       blob = file;
     }
-    setShot({ key: extra.key ?? crypto.randomUUID(), blob, preview: URL.createObjectURL(blob), ...extra });
+    setShot({ key: extra.key ?? crypto.randomUUID(), blob, preview: URL.createObjectURL(blob), preferred, ...extra });
   }
 
   async function camera() {
@@ -177,14 +181,14 @@ export function ScanTicket({ userId, timeZone, enabled }: { userId: string; time
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void open(f); }} />
           {native ? (
             <button type="button" onClick={() => void camera()} className={buttonClasses("primary", "lg", "min-h-16 w-full justify-center text-lg")} data-testid="scan-ticket">
-              <ScanLine className="size-6" aria-hidden /> Scan ticket
+              <ScanLine className="size-6" aria-hidden /> {label}
             </button>
           ) : (
             <label htmlFor="scan-ticket-photo" className={buttonClasses("primary", "lg", "min-h-16 w-full cursor-pointer justify-center text-lg")} data-testid="scan-ticket">
-              <ScanLine className="size-6" aria-hidden /> Scan ticket
+              <ScanLine className="size-6" aria-hidden /> {label}
             </label>
           )}
-          <p className="text-center text-sm text-muted">Take a photo of the paper ticket. Taviron finds the load; you check it and confirm.</p>
+          <p className="text-center text-sm text-muted">{hint}</p>
         </>
       )}
       {error && <p role="alert" className="font-semibold text-critical">{error}</p>}
@@ -265,7 +269,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
   const all = match ? [match.pick, ...match.others].filter((m): m is NonNullable<typeof m> => Boolean(m)) : [];
   const chosen = all.find((m) => m.load.assignmentId === pickedLoad) ?? match?.pick ?? null;
   const load = chosen?.load ?? null;
-  const byTaviron = chosen !== null && chosen === match?.pick && !pickedLoad;
+  const byTaviron = chosen !== null && chosen === match?.pick && !all.some((m) => m.load.assignmentId === pickedLoad);
   const effectiveLine = load && lineId && load.lines.some((l) => l.id === lineId) ? lineId : chosen?.lineId ?? "";
   const line = load?.lines.find((l) => l.id === effectiveLine);
   const units = day?.units ?? [];
@@ -497,7 +501,7 @@ function ScanSheet({ shot, userId, timeZone, onClose }: { shot: Shot; userId: st
                     Saved on this phone with its photo, not sent yet. It sends by itself when you have signal; My Day shows it under Waiting to send. Keep the paper ticket.
                   </p>
                 )}
-                <p className="text-sm text-muted">When you confirm, your phone&apos;s location is saved once with this ticket, as the customer&apos;s proof of delivery. It is not tracked, and the ticket goes through if you say no.</p>
+                <p className="text-sm text-muted">When you confirm, your phone&apos;s location is saved once with this ticket, as the customer&apos;s proof of delivery. The ticket goes through if you say no. (Location while on a load is separate: only when you turned it on in My Day.)</p>
               </>
             )}
           </div>

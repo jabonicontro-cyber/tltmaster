@@ -5,7 +5,7 @@
  */
 
 export type TelematicsSource = "none" | "manual" | "feed";
-export type RecordSource = "manual" | "feed" | "demo";
+export type RecordSource = "manual" | "feed" | "demo" | "phone";
 export type DutyStatus = "off_duty" | "sleeper" | "driving" | "on_duty";
 
 export const SOURCE_OPTIONS: Array<{ value: TelematicsSource; label: string; description: string }> = [
@@ -16,7 +16,7 @@ export const SOURCE_OPTIONS: Array<{ value: TelematicsSource; label: string; des
 
 export const DUTY_LABEL: Record<DutyStatus, string> = { off_duty: "Off duty", sleeper: "Sleeper berth", driving: "Driving", on_duty: "On duty, not driving" };
 export const DUTY_TONE: Record<DutyStatus, "green" | "blue" | "gray" | "amber"> = { off_duty: "gray", sleeper: "gray", driving: "blue", on_duty: "green" };
-export const RECORD_SOURCE_LABEL: Record<RecordSource, string> = { manual: "Entered by hand", feed: "Provider feed", demo: "Sample (demo)" };
+export const RECORD_SOURCE_LABEL: Record<RecordSource, string> = { manual: "Entered by hand", feed: "Provider feed", demo: "Sample (demo)", phone: "Driver's phone" };
 
 export interface StatusInfo {
   source: TelematicsSource;

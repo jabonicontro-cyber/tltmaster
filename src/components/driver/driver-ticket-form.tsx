@@ -298,7 +298,7 @@ export function DriverTicketForm({ assignmentId, loadDate, defaultTime, lines, u
         <p ref={answer} role="alert" className="rounded-xl bg-red-50 px-4 py-3 font-semibold text-red-900 ring-1 ring-red-200">{state.message}</p>
       )}
 
-      <p className="text-sm text-muted">When you send, your phone&apos;s location is saved once with this ticket, as the customer&apos;s proof of delivery. It is not tracked, and the ticket goes through if you say no.</p>
+      <p className="text-sm text-muted">When you send, your phone&apos;s location is saved once with this ticket, as the customer&apos;s proof of delivery. The ticket goes through if you say no. (Location while on a load is separate: only when you turned it on in My Day.)</p>
 
       <div className={cn(STICKY_ACTIONS, "-mx-4 flex gap-2 border-t border-line bg-card/95 px-4 py-3 backdrop-blur")}>
         <Link href="/driver" className={buttonClasses("secondary", "md", "min-h-14 flex-1 justify-center text-base")}>Back</Link>

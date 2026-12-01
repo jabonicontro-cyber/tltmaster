@@ -292,6 +292,65 @@ screen, Taviron opens the same focused per-role app as the store app (§2b), wit
     the rest of the queue.
   - *Demo:* the same code; AI follows `AI_IN_DEMOS` like every capability (off: the typing path). No sample data
     needed (the demos' loads today). Office Tickets page scan (pick a driver and truck, then match): follow-up.
+- **Phone location for drivers (PHONE1, owner decisions 2026-11-30; GPS1 rules 2026-11-28).** Goal: drivers spend as
+  little time on their phones as possible (commercial drivers may not hold a phone while driving). Code written and
+  tested locally 2026-12-01 on the worktree branch, migration `20261120027500_phone_location.sql` (rollback in
+  `supabase/rollbacks/`); not pushed, not deployed, the migration not applied to a hosted database.
+  - *Platform limit, said in the app:* this is a web app. The phone gives Taviron its location **only while Taviron is
+    open on the screen** (for example on a dash mount, screen on). The page asks to keep the screen on (Screen Wake
+    Lock) while location is on; once Taviron is closed or the screen turns off, nothing is recorded and the Arrived and
+    Left buttons are the way. Background location needs the store app (on hold, §7a). No background tricks.
+  - *Consent, asked once on My Day* ("Arrive and leave without tapping", `LocationChoice`): what it does, only while on
+    a load, dispatch sees the truck from the first arrival at the pit to the last delivery of the day (never off duty),
+    keep Taviron open on the screen, positions kept 90 days then only daily miles. **Turn on location** or **Not now**;
+    "Location is off: tap Arrived and Left yourself" with **Turn on location** afterwards. If the phone refuses location,
+    My Day says so in plain words. Stored per driver (`driver_location_consents`, history `location.consent`).
+  - *"Location on"* line at the top of every driver page while the phone uses its location (`LocationOnBar`), saying
+    whether dispatch sees the truck now, with **Turn off**.
+  - *Automatic Arrived / Left* (`src/components/driver/phone-location.tsx`, rules in `src/lib/driver/location.ts`): the
+    phone watches its position (`watchPosition`) while location is on and a load is left today, and watches the current
+    load's pit (the order's pickup location) and then its job site (the order's saved site). Area: **300 m** around the
+    place (`AREA_RADIUS_M`, the database's `private.location_area_radius_m()`); Arrived after two fixes inside over
+    15 seconds while slow (or 90 seconds inside); Left after two fixes beyond **450 m** over 15 seconds (a wider circle,
+    so a wobbling fix at the edge does not flip). Fixes less precise than 100 m are ignored. Recorded through
+    `load_stop_auto`, which calls `load_stop_mark_at` (every check of a tap) and marks the time `location`; the driver
+    sees "Arrived at Pit 3, 7:42 AM · Recorded by your phone's location" with **Not right**, and the stop row says
+    "(by location)" with **Not right** until the next event. Not right (`load_stop_auto_undo`, today) clears it and the
+    phone does not record it again by itself; a tap still does, but an Arrived sent later may not be earlier than the
+    one taken back (`declined_arrived_at`), so a wait is never lengthened that way. Without signal the event waits in the outbox like a tap
+    (then it shows as a tap). Orders with their own stops (freight) and truck-day jobs are tapped; places without map
+    coordinates are tapped.
+  - *Driving screen:* while the phone moves (above **4.5 m/s, about 10 mph**, on two fixes; `MOVING_SPEED_MPS`) every
+    driver page shows only a calm full screen: where the load goes ("Pick up at Pit 3", the address, order, load,
+    truck) and "Pull over to use Taviron". No buttons, typing or forms; the page behind is `inert`. It goes away once the
+    phone has been below about 3 mph for **60 seconds** (`STOPPED_AFTER_MS`; a red light does not open the full app),
+    or when no fix came for 90 seconds (no signal never locks the driver out). Needs location on.
+  - *No pop-ups while moving:* the toaster is not shown on driver pages while moving (`src/lib/driver/quiet.ts`); notes
+    raised meanwhile wait and appear once stopped (Sonner replays active toasts). The phone's own lock-screen
+    notifications are the operating system's and are not held back by the page.
+  - *Positions for dispatch:* from the first arrival of the day until every load of today is done (Left at its last
+    stop, a ticket in, or a truck day released), one position every 30 seconds or 200 m, sent every 2 minutes
+    (`driver_position_record`, the driver's own load, at most 30 minutes old). Never off duty: nothing is stored or
+    recorded automatically while the driver's latest hours record (last 24 hours, entered by hand or from a provider)
+    says off duty; without hours records the working window (first arrival to last load finished) is the limit. They go into the one truck position table
+    (`vehicle_positions`, source `phone`, with driver, load and accuracy), read with `dispatch.view` only. After 90 days
+    the nightly job keeps only each driver's daily miles per truck (`driver_positions_rollup`, then
+    `src/server/location/retention.ts` removes the old phone positions with the service role). Profit miles still use
+    provider feed positions only. The fleet's latest position per truck reads phone positions apart from the others
+    (`latestPositionRows`, `src/server/data/telematics.ts`), so phone positions never push another truck off the list. A demo company stores no positions (the plan says "This is a demo: positions are not
+    saved"). Fleet → Locations shows positions only when the company's GPS source is not "off": showing phone positions
+    there (and a live map) is a follow-up.
+  - *Next load by itself:* after a ticket is sent, or while an earlier load of today is done and the next one has not
+    started, My Day shows **Your next load / Up next** (time, customer, where to pick up, truck) with **Navigate** and
+    **See the load**.
+  - *Ticket step:* the ticket page opens with **Scan the ticket** first (SCAN1, this load chosen first; today's loads),
+    then "Or type it in".
+  - *Tests:* `tests/unit/driver-location.test.ts` (areas, moving and stopped, which place is watched),
+    `tests/unit/driver-quiet.test.ts` (no pop-ups while moving), `tests/unit/phone-position-retention.test.ts`,
+    `tests/db/phone-location.test.ts` (consent, automatic times through the tap's checks, correction, positions: own
+    writes only, window, company isolation, dispatch-only reads, demo, 90-day roll-up, rollback),
+    `tests/e2e/phone-location.spec.ts` (asked once, Location on, automatic Arrived and Not right, driving screen; emulated
+    location).
 - **Signing in without typing (DS1):** the office shows a one-time QR code (Fleet → a driver); the phone's camera opens
   it and the phone is signed in on My Day. My Day then offers face or fingerprint sign-in when the site has passkeys on
   (ACCOUNT_PROVISIONING §7). On iPhone a home-screen app keeps its own sign-in apart from Safari: a code opened from the

@@ -12,6 +12,7 @@ import { STOP_LABEL, minutesLabel, waitMinutes, type Stop } from "@/lib/dispatch
 import { announceOutbox, enqueue, isNetworkError, takeBackQueued } from "@/lib/offline/store";
 import { useOutbox } from "@/components/companion/offline-support";
 import { refreshAfterAction } from "@/lib/refresh-after-action";
+import { useDriverLocation } from "./phone-location";
 
 // Wait times (B111) on My Day: Arrived / Left at the pickup and the job site. Times are recorded when tapped.
 // A wrong tap can be taken back for 10 seconds (Undo on the confirmation): a tap still waiting on the phone is simply
@@ -105,6 +106,13 @@ function StopRow({ load, s: given, timeZone, queue }: { load: string; s: StopSta
   } });
   const time = (iso: string) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(new Date(iso));
   const event = !s.arrivedAt ? "arrive" : !s.departedAt ? "depart" : null;
+  // Recorded by the phone's location (PHONE1): said beside the time, with "Not right" to take it back (the last one).
+  const loc = useDriverLocation();
+  const area = s.stop === "pickup" || s.stop === "site" ? s.stop : null;
+  const how = loc && area ? loc.how(load, area) : null;
+  const autoArrived = Boolean(given.arrivedAt) && how?.arrived === "location";
+  const autoLeft = Boolean(given.departedAt) && how?.departed === "location";
+  const correct = autoLeft ? "depart" : autoArrived && !s.departedAt ? "arrive" : null;
   return (
     <form onSubmit={onSubmit} className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label={`${labelOf(s)} times`}>
       <input type="hidden" name="load" value={load} />
@@ -112,9 +120,14 @@ function StopRow({ load, s: given, timeZone, queue }: { load: string; s: StopSta
       {event && <input type="hidden" name="event" value={event} />}
       <span className={cn("text-sm font-semibold", s.label ? "w-full sm:w-40 sm:truncate" : "w-20")}>{labelOf(s)}</span>
       <span className="min-w-0 flex-1 text-sm text-muted tabular">
-        {s.arrivedAt ? `Arrived ${time(s.arrivedAt)}` : "Not arrived yet"}
-        {s.departedAt ? ` · left ${time(s.departedAt)} · waited ${minutesLabel(waitMinutes(s))}` : ""}
+        {s.arrivedAt ? `Arrived ${time(s.arrivedAt)}${autoArrived ? " (by location)" : ""}` : "Not arrived yet"}
+        {s.departedAt ? ` · left ${time(s.departedAt)}${autoLeft ? " (by location)" : ""} · waited ${minutesLabel(waitMinutes(s))}` : ""}
       </span>
+      {correct && loc && area && (
+        <button type="button" className="min-h-11 text-sm font-semibold text-brand-fg underline" data-testid="auto-not-right" onClick={() => void loc.undoAuto(load, area, correct)}>
+          Not right<span className="sr-only">: take back {correct === "arrive" ? "Arrived" : "Left"} at {placeOf(s)}</span>
+        </button>
+      )}
       {/* Glove-size target (UX6): at least 48 px tall and wide enough to hit from a cab. */}
       {/* Worded as the action to take, not a status (walkthrough P8); the place is in the button's name too. */}
       {event && <Button type="submit" variant={event === "arrive" ? "secondary" : "primary"} loading={pending} className="min-h-12 min-w-28 text-base" aria-label={`${actionLabel(event)} ${event === "arrive" ? "at" : "from"} ${placeOf(s)}`}>{actionLabel(event)}</Button>}
