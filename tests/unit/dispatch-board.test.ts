@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignmentProblem, bookingsFor, capacityProblem, combinationCheck, conflictsFor, creditHoldSentence, defaultLoadTimes, driverDayChecks, driverState, inShop, minutes, partNotesOf, shopWorkOn, overlaps, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions } from "@/lib/dispatch/board";
+import { assignmentProblem, bookingsFor, capacityProblem, combinationCheck, conflictsFor, creditHoldSentence, DEFAULT_LOAD_GAP_MINUTES, defaultLoadTimes, driverDayChecks, MAX_LOADS_AT_ONCE, staggeredLoadTimes, driverState, inShop, minutes, partNotesOf, shopWorkOn, overlaps, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions } from "@/lib/dispatch/board";
 
 const ON = "2026-10-20";
 const at = (h: string) => `${ON}T${h}:00-05:00`;
@@ -182,9 +182,23 @@ describe("new load times, credit hold wording and On leave", () => {
     expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: 10 * 60 + 20 })).toEqual({ start: "11:00", end: "12:00" });
     expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: 6 * 60 })).toEqual({ start: "07:00", end: "08:00" });
     expect(defaultLoadTimes({ date: "2026-10-21", today: ON, nowMinutes: 15 * 60 })).toEqual({ start: "07:00", end: "08:00" });
-    expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: 9 * 60, windowStart: "13:00:00", windowEnd: "15:00:00" })).toEqual({ start: "13:00", end: "15:00" });
+    // One load's length from the window start, not the whole window (owner walkthrough 2026-11-30).
+    expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: 9 * 60, windowStart: "13:00:00", windowEnd: "15:00:00" })).toEqual({ start: "13:00", end: "14:00" });
+    expect(defaultLoadTimes({ date: "2026-10-21", today: ON, nowMinutes: null, windowStart: "07:00:00", windowEnd: "15:00:00" })).toEqual({ start: "07:00", end: "08:00" });
+    // A window shorter than an hour keeps its own end.
+    expect(defaultLoadTimes({ date: "2026-10-21", today: ON, nowMinutes: null, windowStart: "07:00:00", windowEnd: "07:30:00" })).toEqual({ start: "07:00", end: "07:30" });
     expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: 23 * 60 + 30 })).toEqual({ start: "23:00", end: "23:59" });
     expect(defaultLoadTimes({ date: ON, today: ON, nowMinutes: null })).toEqual({ start: "07:00", end: "08:00" });
+  });
+  it("staggers several loads added together, each the same length, and refuses past midnight", () => {
+    expect(staggeredLoadTimes("07:00", "08:00", 1, 45)).toEqual([{ start: "07:00", end: "08:00" }]);
+    expect(staggeredLoadTimes("07:00", "08:00", 3, 45)).toEqual([{ start: "07:00", end: "08:00" }, { start: "07:45", end: "08:45" }, { start: "08:30", end: "09:30" }]);
+    expect(staggeredLoadTimes("22:00", "23:00", 3, 30)).toBeNull(); // the last would end at midnight
+    expect(staggeredLoadTimes("08:00", "07:00", 1, 45)).toBeNull();
+    expect(staggeredLoadTimes("07:00", "08:00", 0, 45)).toBeNull();
+    expect(staggeredLoadTimes("07:00", "08:00", MAX_LOADS_AT_ONCE + 1, 15)).toBeNull();
+    expect(staggeredLoadTimes("07:00", "08:00", 2, 0)).toBeNull();
+    expect(DEFAULT_LOAD_GAP_MINUTES).toBe(45);
   });
   it("ends a credit hold sentence with exactly one period", () => {
     expect(creditHoldSentence("Harlow Homes is on credit hold (put on hold by billing): Two invoices late (demo).")).toBe("Harlow Homes is on credit hold (put on hold by billing): Two invoices late (demo).");

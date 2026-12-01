@@ -5,6 +5,7 @@ import { OptimizationPlanner } from "@/components/dispatch/optimization-planner"
 import { DateInput } from "@/components/ui/date-input";
 import { PageHeader } from "@/components/ui/page-header";
 import { ReturnLink } from "@/components/ui/return-link";
+import { returnTarget } from "@/lib/safe-redirect";
 import { addDays, formatDateLong, isIsoDate } from "@/lib/dates";
 import { PRESETS, PRIORITY_KEYS, PRIORITY_LABELS, parsePriorities } from "@/lib/optimization/plan";
 import { can } from "@/lib/permissions";
@@ -41,18 +42,22 @@ export default async function PlanTheDayPage({ searchParams }: { searchParams: P
   const upcoming = !("error" in plan) && plan.input.loads.length === 0
     ? await getUpcomingOpenLoadDays(today, addDays(today, 14)).then((d) => d.filter((x) => x.date !== date)).catch(() => null)
     : [];
+  const otherBack = params.back && returnTarget(params.back) && !/^\/dispatch(?:[?#]|$)/.test(params.back) ? params.back : null;
   const ai = { state: gate.state, label: GATE_LABELS[gate.state], canRun: gate.canRun, reasons: can(access, "settings.manage") ? gate.reasons : null };
 
   return (
     <>
       {/* Getting started: "Open tomorrow's plan" ticks when tomorrow's plan is opened, however it was reached. */}
       {date === addDays(today, 1) && access.companyId && <TickChecklistStep storageKey={checklistStorageKey(access.companyId, access.userId)} step="plan" />}
-      <ReturnLink back={params.back ?? "/dispatch"} />
+      {/* Back to the board on the day being planned (owner walkthrough 2026-11-30: the link dropped the day); another
+          page the person came from (the Command Center) is kept, through the form too. */}
+      <ReturnLink back={otherBack ?? `/dispatch?date=${date}`} />
       <PageHeader
         title="Plan the day"
         description={`${formatDateLong(date)}. Taviron proposes an assignment for each open load it can plan, checking hard rules first, and lists the loads that need your decision. Nothing is assigned until you approve it.`}
       />
       <form method="get" className="mb-5 rounded-panel border border-line/70 bg-card shadow-card px-4 py-3" aria-label="Plan settings">
+        {otherBack && <input type="hidden" name="back" value={otherBack} />}
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
           <label className="text-sm">
             <span className="mb-1 block font-semibold text-ink">Day</span>

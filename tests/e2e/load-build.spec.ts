@@ -70,6 +70,46 @@ test("93 t becomes three 25 t loads and one 18 t load, spread over the order's d
   await expect(page.getByText("Nothing left to plan")).toBeVisible();
 });
 
+// Owner walkthrough 2026-11-30: Build loads was offered on a material line plus a hauling line, then refused it.
+test("an order with a material line and a hauling line builds loads from the material; the board's Add load starts in its unit", async ({ page }) => {
+  const id = unique();
+  const date = plusDays(1);
+  const { orderId, orderNumber } = await asUser(USERS.owner.email, async (q) => {
+    const cust = await q("select id from public.customers where name = 'Prairie View Landscaping' and company_id = '00000000-0000-4000-8000-000000000001'");
+    const mats = await q("select id from public.materials where code = 'GRV-53' and company_id = '00000000-0000-4000-8000-000000000001'");
+    const charge = await q("select id from public.charge_items where code = 'HAUL-TON' and company_id = '00000000-0000-4000-8000-000000000001'");
+    const r = await q("select public.save_order_draft($1::jsonb) as r", [
+      JSON.stringify({
+        customer_id: cust.rows[0].id, project_name: `Material and hauling e2e ${id}`, site_line1: `${id} Quarry Rd`, site_city: "Crown Point",
+        lines: [
+          { kind: "material", calc_method: "per_unit", material_id: mats.rows[0].id, description: "Gravel #53 limestone", unit_code: "ton", quantity: "50", unit_rate_cents: 1000 },
+          { kind: "hauling", calc_method: "per_unit", charge_item_id: charge.rows[0].id, description: "Hauling per ton", unit_code: "ton", quantity: "50", unit_rate_cents: 500 },
+        ],
+      }),
+    ]);
+    const orderId = r.rows[0].r.order_id as string;
+    await q("select public.set_order_status($1, 'confirmed', '')", [orderId]);
+    await q("select public.update_order_schedule($1, null, $2::jsonb)", [orderId, JSON.stringify({ scheduled_start: date })]);
+    await q("select public.set_order_status($1, 'scheduled', '')", [orderId]);
+    return { orderId, orderNumber: r.rows[0].r.order_number as string };
+  });
+  await signIn(page, "dispatcher");
+  await page.goto(`/orders/${orderId}`);
+  await page.getByRole("link", { name: "Build loads" }).click();
+  await expect(page.getByRole("heading", { name: "Build loads", level: 1 })).toBeVisible();
+  await expect(page.getByText("Loads can't be built for this order")).toHaveCount(0);
+  await expect(page.getByText("Gravel #53 limestone")).toBeVisible();
+  await expect(page.getByText("50 t").first()).toBeVisible();
+
+  // The board's Add load starts in the material's unit with one load's quantity filled in.
+  await page.goto(`/dispatch?date=${date}`);
+  const card = page.locator("div").filter({ has: page.getByRole("link", { name: orderNumber, exact: true }) }).filter({ has: page.getByRole("button", { name: "Add load" }) }).last();
+  await card.getByRole("button", { name: "Add load" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Unit")).toHaveValue("ton");
+  await expect(dialog.getByLabel("Planned quantity")).not.toHaveValue("");
+});
+
 // Freight priced per load (hauling line, unit "load"): one trip is one load, so there is no payload to choose.
 test("a freight order of 3 loads becomes three one-load trips; the quantity per load is not asked", async ({ page }) => {
   const id = unique();

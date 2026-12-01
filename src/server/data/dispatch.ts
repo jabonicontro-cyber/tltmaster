@@ -3,6 +3,7 @@ import { allRows } from "@/server/data/all-rows";
 import { routeLine } from "@/lib/orders/stops";
 import { addDays } from "@/lib/dates";
 import type { PastCrew } from "@/lib/dispatch/board";
+import { newLoadDefaults, type PlanLineInput } from "@/lib/dispatch/load-build";
 import { createClient } from "@/server/supabase/server";
 import { businessToday } from "./settings";
 import { hiredIds } from "./hired-trucks";
@@ -114,7 +115,7 @@ export async function getDispatchDay(date: string, base: string | null = null) {
   const orderIds = [...new Set(dayLoads.map((l) => l.order_id))];
   const shownOrderIds = orderRows.map((o) => o.id);
   const none = { data: [], error: null };
-  const [tickets, assignments, pastLoads, stopRows, jobTypes] = await Promise.all([
+  const [tickets, assignments, pastLoads, stopRows, jobTypes, lineRows] = await Promise.all([
     liveTicketsForLoads(loadIds),
     loadIds.length ? supabase.from("dispatch_assignments").select("*").in("load_id", loadIds).order("created_at", { ascending: false }) : Promise.resolve(none),
     orderIds.length
@@ -125,6 +126,8 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     shownOrderIds.length ? supabase.from("order_stops").select("order_id, seq, name, city, state").in("order_id", shownOrderIds).is("removed_at", null).order("seq") : Promise.resolve(none),
     // Truck-day orders (UX11): read on their own so the board works on a database without 20261120008600.
     shownOrderIds.length ? supabase.from("orders").select("id, job_type").in("id", shownOrderIds).eq("job_type", "truck_day") : Promise.resolve(none),
+    // What a new load carries (Add load prefills it): the order line the loads follow. Optional, the board works without.
+    shownOrderIds.length ? supabase.from("order_lines").select("order_id, material_id, kind, description, quantity, unit_code").in("order_id", shownOrderIds) : Promise.resolve(none),
   ]);
   if (assignments.error) throw new Error(`Could not load assignments: ${assignments.error.message}`);
 
@@ -146,6 +149,8 @@ export async function getDispatchDay(date: string, base: string | null = null) {
   for (const [id, list] of byOrder) routes[id] = routeLine(list);
 
   const truckDayOrderIds = (jobTypes.error ? [] : (jobTypes.data ?? []) as Array<{ id: string }>).map((o) => o.id);
+  const boardTrucks = (trucks.data ?? []) as BoardTruck[];
+  const loadDefaults = newLoadDefaults((lineRows.error ? [] : lineRows.data ?? []) as Array<PlanLineInput & { order_id: string }>, boardTrucks);
 
   const activeRows = ((assignments.data ?? []) as AssignmentRow[]).filter((a) => a.status === "active");
   const usedTrucks = new Set(activeRows.map((a) => a.truck_id));
@@ -166,7 +171,7 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     base,
     assignments: (assignments.data ?? []) as AssignmentRow[],
     // Hired trucks and drivers (B83) appear only on the loads they were confirmed for: they are offered, not assigned.
-    trucks: ((trucks.data ?? []) as BoardTruck[]).filter((t) => !hired.trucks.has(t.id) || usedTrucks.has(t.id)),
+    trucks: boardTrucks.filter((t) => !hired.trucks.has(t.id) || usedTrucks.has(t.id)),
     trailers: (trailers.data ?? []) as BoardTrailer[],
     drivers: ((drivers.data ?? []) as Array<Pick<DriverListRow, "id" | "display_name" | "active">>).filter((d) => !hired.drivers.has(d.id) || usedDrivers.has(d.id)).map((d) => ({ ...d, qualifications: qualsByDriver.get(d.id) ?? [], primary_truck_id: primaryByDriver.get(d.id) ?? null })),
     /** Crews of the day's orders on their most recent earlier day (B85). */
@@ -178,6 +183,8 @@ export async function getDispatchDay(date: string, base: string | null = null) {
     routes,
     /** Orders that run as trucks for the day (UX11): their loads are truck slots. */
     truckDayOrderIds,
+    /** Per order id: the unit and quantity a new load starts with (from the order line and the trucks), when known. */
+    loadDefaults,
   };
 }
 

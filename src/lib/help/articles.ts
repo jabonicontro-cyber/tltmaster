@@ -748,8 +748,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
       { problem: "“Nothing left to plan: the planned loads already cover the ordered quantity.”", fix: "All the quantity is already planned. Use the dispatch board to change existing loads." },
       { problem: "“No active, in-service truck without an open safety report.”", fix: "Return a truck to service or resolve its open report in Maintenance or Driver Reports." },
       {
-        problem: "“The order has more than one material or hauling line. Building loads per line is not supported yet; plan these loads on the dispatch board.”",
-        fix: "Add the loads on the dispatch board with **Add load**.",
+        problem: "“The order has more than one material to deliver. Building loads per material is not supported yet; plan these loads on the dispatch board with Add load.”",
+        fix: "Add the loads on the dispatch board with **Add load** (enter **How many loads** to add several at once). An order with one material and a hauling line builds normally: the loads follow the material.",
       },
       {
         problem: "“The order, its loads or the fleet changed since you reviewed this draft. Review the new draft and approve again.”",
@@ -785,8 +785,9 @@ export const HELP_ARTICLES: HelpArticle[] = [
         title: "Add a load",
         steps: [
           "Find the order on the board and select **Add load**.",
-          "Enter **Start** and **End** times, the **Planned quantity** and **Unit**, and **Notes for the driver**.",
-          "Select **Save load**. Start and end times prevent double-booking trucks, trailers and drivers.",
+          "Enter **How many loads** (1 for one load). For several, **Minutes between loads** sets how far apart they start (45 to begin with).",
+          "Check **Start** and **End** (about an hour from the order's time window to begin with), the **Planned quantity** and **Unit** (filled in from the order and your largest truck), and add **Notes for the driver**.",
+          "Select **Add load** (or **Add 3 loads**). Start and end times prevent double-booking trucks, trailers and drivers.",
         ],
       },
       {

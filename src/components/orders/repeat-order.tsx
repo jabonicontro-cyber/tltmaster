@@ -42,7 +42,7 @@ export function RepeatOrder({ orderId, orderNumber, today, poRequired, standingH
         open={open}
         onOpenChange={setOpen}
         title={`Repeat ${orderNumber}`}
-        description="Makes a new draft order for each day you choose, with the same customer, job site, contact, instructions, materials, quantities and rates."
+        description="Makes a new draft order for each day you choose, with the same customer, job site, pickup, time window, contact, instructions, materials, quantities and rates."
         confirmLabel={dates.filter(Boolean).length > 1 ? `Make ${dates.filter(Boolean).length} drafts` : "Make the draft"}
         onConfirm={async () => {
           const problem = repeatDatesProblem(dates, today);

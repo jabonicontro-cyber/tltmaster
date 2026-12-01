@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { BUILD_UNITS, buildLoads, datesBetween, payloadOptions, type BuildResult, type BuildTruck, type BuildUnit } from "@/lib/dispatch/load-build";
+import { buildLoads, datesBetween, payloadOptions, planLine, type BuildResult, type BuildTruck, type BuildUnit } from "@/lib/dispatch/load-build";
 import { createClient } from "@/server/supabase/server";
 import { businessToday } from "@/server/data/settings";
 
@@ -66,15 +66,15 @@ export async function getLoadBuildContext(orderId: string): Promise<LoadBuildCon
     window_start: o.window_start as string | null,
     window_end: o.window_end as string | null,
   };
-  // A material line, or a hauling line (haul-only work and freight priced per load), in a buildable unit.
-  const materialLines = (lines.data ?? []).filter((l) => (l.material_id || l.kind === "hauling") && l.quantity !== null && BUILD_UNITS.includes(l.unit_code as BuildUnit));
+  // The line the loads follow (planLine): a single material or hauling line, or the one material line when a hauling
+  // line goes with it (material plus hauling, as the quote form recommends; the hauling follows the loads).
+  const { line, problem } = planLine(lines.data ?? []);
   let unavailable: string | null = null;
   if (!DISPATCHABLE.includes(order.status)) unavailable = `The order is ${order.status.replace(/_/g, " ")}. Loads can be built once it is scheduled.`;
   else if (!order.scheduled_start) unavailable = "The order has no scheduled dates yet.";
-  else if (materialLines.length === 0) unavailable = "The order has no material or hauling line in tons, cubic yards or loads, so there is no quantity to split into loads.";
-  else if (materialLines.length > 1) unavailable = "The order has more than one material or hauling line. Building loads per line is not supported yet; plan these loads on the dispatch board.";
+  else if (problem === "none") unavailable = "The order has no material or hauling line in tons, cubic yards or loads, so there is no quantity to split into loads.";
+  else if (problem === "several") unavailable = "The order has more than one material to deliver. Building loads per material is not supported yet; plan these loads on the dispatch board with Add load.";
 
-  const line = materialLines.length === 1 ? materialLines[0] : null;
   const unit = (line?.unit_code as BuildUnit | undefined) ?? null;
   const loadRows = loads.data ?? [];
   const plannedQty = loadRows.filter((l) => l.unit_code === unit && l.planned_quantity !== null).reduce((a, l) => a + Number(l.planned_quantity), 0);

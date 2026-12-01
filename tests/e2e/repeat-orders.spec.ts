@@ -37,6 +37,8 @@ const draftOf = (orderNumber: string, page: Page) => page.getByRole("listitem", 
 test("repeat an order: a new draft for the chosen day, no PO, the old rate kept and the price check shown", async ({ page }) => {
   const tag = unique();
   const src = await sourceOrder(tag);
+  // A daily time window on the order copied (owner walkthrough 2026-11-30: the repeat dropped it).
+  await asUser(USERS.owner.email, (q) => q("select public.update_order_schedule($1, null, $2::jsonb)", [src.id, JSON.stringify({ window_start: "07:30", window_end: "14:00" })]));
   await signIn(page, "office");
   await page.goto(`/orders/${src.id}`);
   await page.getByRole("button", { name: "Repeat this order" }).click();
@@ -55,8 +57,8 @@ test("repeat an order: a new draft for the chosen day, no PO, the old rate kept 
   await expect(page.getByText(`PO-E2E-${tag}`)).toHaveCount(0);
   await expect(page.getByText("Back in from the north gate.").first()).toBeVisible();
   const newId = page.url().split("/").pop()!;
-  const row = await asUser(USERS.office.email, async (q) => (await q("select status::text, customer_po, requested_date::text d, repeated_from_order_id from public.orders where id = $1", [newId])).rows[0]);
-  expect(row).toEqual({ status: "draft", customer_po: "", d: day.toISOString().slice(0, 10), repeated_from_order_id: src.id });
+  const row = await asUser(USERS.office.email, async (q) => (await q("select status::text, customer_po, requested_date::text d, repeated_from_order_id, window_start::text ws, window_end::text we from public.orders where id = $1", [newId])).rows[0]);
+  expect(row).toEqual({ status: "draft", customer_po: "", d: day.toISOString().slice(0, 10), repeated_from_order_id: src.id, ws: "07:30:00", we: "14:00:00" });
 });
 
 test("standing job: set up from an order, next week's drafts prepared, confirmed from the Command Center item, one day skipped", async ({ page }) => {

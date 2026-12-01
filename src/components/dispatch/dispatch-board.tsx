@@ -17,7 +17,7 @@ import { Field, FormError, Input, Select, Textarea } from "@/components/ui/form"
 import { EmptyState } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { assignmentProblem, bookingsFor, checkFirst, combinationCheck, defaultLoadTimes, driverDayChecks, driverState, partNotesOf, proposePreviousCrews, reportedUnsafe, shopWorkOn, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions, type EquipmentProblem, type Interval, type ResourceState } from "@/lib/dispatch/board";
+import { assignmentProblem, bookingsFor, checkFirst, combinationCheck, DEFAULT_LOAD_GAP_MINUTES, defaultLoadTimes, driverDayChecks, MAX_LOADS_AT_ONCE, staggeredLoadTimes, driverState, partNotesOf, proposePreviousCrews, reportedUnsafe, shopWorkOn, shiftDate, trailerState, truckState, type ActiveAssignment, type DayContext, type DayRestrictions, type EquipmentProblem, type Interval, type ResourceState } from "@/lib/dispatch/board";
 import { shiftProblem } from "@/lib/dispatch/smart";
 import { BulkAssignDialog, CopyCrewsDialog, ShortcutsDialog } from "./fast-dispatch";
 import { OrderRoutePanel } from "./order-route-panel";
@@ -345,6 +345,7 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
           timeZone={day.timezone}
           units={day.units}
           closedDays={closedDays}
+          start={day.loadDefaults?.[loadDialog.order.id] ?? null}
           onClose={() => setLoadDialog(null)}
           onSaved={(m) => {
             setLoadDialog(null);
@@ -920,23 +921,31 @@ function ResourcePanel({ day, active, lk, canEdit, health, problems, ticketed, o
   );
 }
 
-function LoadDialog({ order, load, date, today, timeZone, units, closedDays, onClose, onSaved }: { order: OrderListRow; load: OrderLoadRow | null; date: string; today: string; timeZone: string; units: DispatchDay["units"]; closedDays: ClosedDay[]; onClose: () => void; onSaved: (m: string) => void }) {
+function LoadDialog({ order, load, date, today, timeZone, units, closedDays, start, onClose, onSaved }: { order: OrderListRow; load: OrderLoadRow | null; date: string; today: string; timeZone: string; units: DispatchDay["units"]; closedDays: ClosedDay[]; /** What a new load carries, from the order line and the trucks (prefilled, editable). */ start?: { unit: string; quantity: number | null; material: string } | null; onClose: () => void; onSaved: (m: string) => void }) {
   const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
-  // A new load on today's date starts at the next whole hour when the order's window (or 7:00 AM) has already passed.
+  // A new load is one load's length (an hour) from the order's window start, not the whole window; on today's date it
+  // starts at the next whole hour when the window (or 7:00 AM) has already passed.
   const [defaults] = useState(() => {
     if (load) return { start: hhmm(load.start_time), end: hhmm(load.end_time) };
     const parts = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).formatToParts(new Date());
     const now = Number(parts.find((p) => p.type === "hour")?.value) * 60 + Number(parts.find((p) => p.type === "minute")?.value);
     return defaultLoadTimes({ date, today, nowMinutes: Number.isFinite(now) ? now : null, windowStart: order.window_start, windowEnd: order.window_end });
   });
+  // The unit and load size of a new load start from the order line and the largest truck (only when the unit exists).
+  const prefill = !load && start && units.some((u) => u.code === start.unit) ? start : null;
   const [values, setValues] = useState({
     loadDate: load?.load_date ?? date,
     startTime: defaults.start,
     endTime: defaults.end,
-    plannedQuantity: load?.planned_quantity != null ? trimNumber(load.planned_quantity) : "",
-    unitCode: load?.unit_code ?? "",
+    plannedQuantity: load?.planned_quantity != null ? trimNumber(load.planned_quantity) : prefill?.quantity != null ? trimNumber(prefill.quantity) : "",
+    unitCode: load?.unit_code ?? prefill?.unit ?? "",
     notes: load?.notes ?? "",
   });
+  // "How many loads" (new loads only): each gets its own start time, `gap` minutes after the one before.
+  const [count, setCount] = useState("1");
+  const [gap, setGap] = useState(String(DEFAULT_LOAD_GAP_MINUTES));
+  // Loads already added from this window when one was refused part-way: the next try adds only the rest.
+  const [added, setAdded] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -946,53 +955,99 @@ function LoadDialog({ order, load, date, today, timeZone, units, closedDays, onC
     if (k === "loadDate") closed.reset();
     setValues((v) => ({ ...v, [k]: e.target.value }));
   };
+  const n = load ? 1 : Math.trunc(Number(count));
+  const several = !load && n > 1;
+  const times = staggeredLoadTimes(values.startTime, values.endTime, Number.isFinite(n) ? n : 0, Math.trunc(Number(gap)));
+  const lastTimes = times && several ? times[times.length - 1] : null;
+  const tooLate = "The last load would end after midnight. Use fewer loads, less time between them or an earlier start.";
 
   async function submit() {
-    setPending(true);
     setError(null);
     setFieldErrors({});
-    const r = await saveLoad({ loadId: load?.id ?? null, orderId: order.id, ...values, closedDayReason: closed.sendReason });
-    setPending(false);
-    if (!r.ok) {
-      if (closed.fromResult(r)) return;
-      setError(r.error);
-      setFieldErrors(r.fieldErrors ?? {});
+    if (load) {
+      setPending(true);
+      const r = await saveLoad({ loadId: load.id, orderId: order.id, ...values, closedDayReason: closed.sendReason });
+      setPending(false);
+      if (!r.ok) {
+        if (closed.fromResult(r)) return;
+        setError(r.error);
+        setFieldErrors(r.fieldErrors ?? {});
+        return;
+      }
+      onSaved(r.message ?? "Saved");
       return;
     }
-    onSaved(r.message ?? "Saved");
+    if (!Number.isInteger(n) || n < 1 || n > MAX_LOADS_AT_ONCE) {
+      setFieldErrors({ count: `Enter how many loads, 1 to ${MAX_LOADS_AT_ONCE}.` });
+      return;
+    }
+    if (!times) {
+      setError(n > 1 ? tooLate : "The load must end after it starts, on the same day.");
+      return;
+    }
+    // Each load goes through the same save as a single load (save_order_load checks the order, date, times and quantity).
+    setPending(true);
+    let message: string | undefined;
+    for (let i = added; i < times.length; i++) {
+      const r = await saveLoad({ loadId: null, orderId: order.id, ...values, startTime: times[i].start, endTime: times[i].end, closedDayReason: closed.sendReason });
+      if (!r.ok) {
+        setPending(false);
+        setAdded(i);
+        if (closed.fromResult(r)) return;
+        setError(i > 0 ? `${i} of ${times.length} loads added. Load ${i + 1} (${formatTime(times[i].start)}) was not added: ${r.error}` : r.error);
+        setFieldErrors(r.fieldErrors ?? {});
+        return;
+      }
+      message = r.message;
+    }
+    setPending(false);
+    onSaved(times.length === 1 ? (message ?? "Load added.") : `${times.length} loads added, starting ${formatTime(times[0].start)} to ${formatTime(times[times.length - 1].start)}. Assign a truck to each.`);
   }
 
+  const addLabel = added > 0 ? `Add the other ${(times?.length ?? n) - added}` : several ? `Add ${n} loads` : "Add load";
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={load ? `Edit ${order.order_number} load ${load.load_number}` : `Add a load to ${order.order_number}`}
+      title={load ? `Edit ${order.order_number} load ${load.load_number}` : `Add loads to ${order.order_number}`}
       description="Start and end times are used to prevent double-booking trucks, trailers and drivers."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-          <Button onClick={submit} loading={pending} disabled={closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>{closed.state?.canKeep ? "Schedule anyway" : load ? "Save load" : "Add load"}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={pending}>{added > 0 ? "Close" : "Cancel"}</Button>
+          <Button onClick={submit} loading={pending} disabled={closed.blocked || Boolean(closed.state && !closed.state.canKeep)}>{closed.state?.canKeep ? "Schedule anyway" : load ? "Save load" : addLabel}</Button>
         </>
       }
     >
       <div className="space-y-4">
         <FormError message={error} />
         {closed.state && <ClosedDayPrompt id="load-closed-reason" message={closed.state.message} canKeep={closed.state.canKeep} reason={closed.reason} onReason={closed.setReason} />}
+        {!load && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="How many loads" htmlFor="load-count" required error={fieldErrors.count} hint="Each load gets its own truck.">
+              <Input id="load-count" type="number" min={1} max={MAX_LOADS_AT_ONCE} step={1} inputMode="numeric" value={count} disabled={added > 0} onChange={(e) => setCount(e.target.value)} className="text-right tabular" />
+            </Field>
+            {several && (
+              <Field label="Minutes between loads" htmlFor="load-gap" required hint="Time between start times.">
+                <Input id="load-gap" type="number" min={1} max={720} step={5} inputMode="numeric" value={gap} disabled={added > 0} onChange={(e) => setGap(e.target.value)} className="text-right tabular" />
+              </Field>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Date" htmlFor="load-date" required error={fieldErrors.loadDate}>
             <DateInput id="load-date" value={values.loadDate} min={order.scheduled_start ?? undefined} max={order.scheduled_end ?? order.scheduled_start ?? undefined} onChange={set("loadDate")} closedDays={closedDayLabels(closedDays, order.base_id ?? null)} />
           </Field>
-          <Field label="Start" htmlFor="load-start" required error={fieldErrors.startTime}>
-            <Input id="load-start" type="time" value={values.startTime} onChange={set("startTime")} />
+          <Field label={several ? "First load starts" : "Start"} htmlFor="load-start" required error={fieldErrors.startTime}>
+            <Input id="load-start" type="time" value={values.startTime} disabled={added > 0} onChange={set("startTime")} />
           </Field>
-          <Field label="End" htmlFor="load-end" required error={fieldErrors.endTime}>
-            <Input id="load-end" type="time" value={values.endTime} onChange={set("endTime")} />
+          <Field label={several ? "First load ends" : "End"} htmlFor="load-end" required error={fieldErrors.endTime} hint={load ? undefined : "About an hour; change it to your trip time."}>
+            <Input id="load-end" type="time" value={values.endTime} disabled={added > 0} onChange={set("endTime")} />
           </Field>
-          <Field label="Planned quantity" htmlFor="load-qty" error={fieldErrors.plannedQuantity} hint="Optional">
-            <Input id="load-qty" inputMode="decimal" value={values.plannedQuantity} onChange={set("plannedQuantity")} className="text-right tabular" />
+          <Field label={several ? "Quantity per load" : "Planned quantity"} htmlFor="load-qty" error={fieldErrors.plannedQuantity} hint={prefill ? "From the order and your largest truck. Change it if needed." : "Optional"}>
+            <Input id="load-qty" inputMode="decimal" value={values.plannedQuantity} disabled={added > 0} onChange={set("plannedQuantity")} className="text-right tabular" />
           </Field>
           <Field label="Unit" htmlFor="load-unit" error={fieldErrors.unitCode}>
-            <Select id="load-unit" value={values.unitCode} onChange={set("unitCode")}>
+            <Select id="load-unit" value={values.unitCode} disabled={added > 0} onChange={set("unitCode")}>
               <option value="">–</option>
               {units.map((u) => (
                 <option key={u.code} value={u.code}>{u.label}</option>
@@ -1000,6 +1055,13 @@ function LoadDialog({ order, load, date, today, timeZone, units, closedDays, onC
             </Select>
           </Field>
         </div>
+        {several && (
+          <p className="text-sm text-muted" data-testid="load-count-summary" role="status">
+            {lastTimes && times
+              ? `${times.length} loads, starting ${formatTime(times[0].start)} to ${formatTime(lastTimes.start)}; the last one ends at ${formatTime(lastTimes.end)}.`
+              : tooLate}
+          </p>
+        )}
         <Field label="Notes for the driver" htmlFor="load-notes" error={fieldErrors.notes}>
           <Textarea id="load-notes" rows={2} maxLength={1000} value={values.notes} onChange={set("notes")} />
         </Field>

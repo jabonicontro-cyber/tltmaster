@@ -181,18 +181,53 @@ export function assignmentProblem(
   return check("truck", a.truck_id) ?? (a.trailer_id ? check("trailer", a.trailer_id) : null);
 }
 
+/** How long a new load is booked for until the dispatcher changes it: trip times are not calculated yet. */
+export const DEFAULT_LOAD_MINUTES = 60;
+/** Minutes between the start times of loads added together ("How many loads"), until the dispatcher changes it. */
+export const DEFAULT_LOAD_GAP_MINUTES = 45;
+/** At most this many loads are added in one step on the board (Build loads is for whole orders). */
+export const MAX_LOADS_AT_ONCE = 20;
+const LAST_MINUTE = 23 * 60 + 59;
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
 /**
- * Default start and end of a new load (HH:MM). On today's date a start already in the past (the order's window, or
- * 7:00 AM) moves to the next whole hour, as late as 11:00 PM, with the end one hour later (at most 11:59 PM).
- * `nowMinutes` is the company's current time of day; null when not known.
+ * Default start and end of a new load (HH:MM): one load's length (an hour), not the order's whole window, so a truck is
+ * not booked all day for one trip (owner walkthrough 2026-11-30). It starts when the order's window opens (or 7:00 AM)
+ * and ends no later than the window. On today's date a start already in the past moves to the next whole hour, as late
+ * as 11:00 PM, with the end one hour later (at most 11:59 PM). `nowMinutes` is the company's current time of day; null
+ * when not known.
  */
 export function defaultLoadTimes(input: { date: string; today: string; nowMinutes: number | null; windowStart?: string | null; windowEnd?: string | null }): { start: string; end: string } {
-  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const start = input.windowStart ? input.windowStart.slice(0, 5) : "07:00";
-  const end = input.windowEnd ? input.windowEnd.slice(0, 5) : "08:00";
-  if (input.date !== input.today || input.nowMinutes === null || minutes(start) > input.nowMinutes) return { start, end };
+  const windowEnd = input.windowEnd ? minutes(input.windowEnd.slice(0, 5)) : null;
+  const endFor = (s: number) => {
+    const e = Math.min(s + DEFAULT_LOAD_MINUTES, LAST_MINUTE);
+    return windowEnd !== null && windowEnd > s && windowEnd < e ? windowEnd : e;
+  };
+  const start = minutes(input.windowStart ? input.windowStart.slice(0, 5) : "07:00");
+  if (input.date !== input.today || input.nowMinutes === null || start > input.nowMinutes) return { start: hhmm(start), end: hhmm(endFor(start)) };
   const next = Math.min((Math.floor(input.nowMinutes / 60) + 1) * 60, 23 * 60);
-  return { start: hhmm(next), end: hhmm(Math.min(next + 60, 23 * 60 + 59)) };
+  return { start: hhmm(next), end: hhmm(Math.min(next + 60, LAST_MINUTE)) };
+}
+
+/**
+ * Start and end times for `count` loads added together: the first at the times entered, each next one `gapMinutes`
+ * later with the same length. Null when the input is not usable or the last load would run past 11:59 PM (a load ends
+ * on the day it starts).
+ */
+export function staggeredLoadTimes(start: string, end: string, count: number, gapMinutes: number): Array<{ start: string; end: string }> | null {
+  if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return null;
+  if (!Number.isInteger(count) || count < 1 || count > MAX_LOADS_AT_ONCE) return null;
+  if (count > 1 && (!Number.isInteger(gapMinutes) || gapMinutes < 1 || gapMinutes > 12 * 60)) return null;
+  const s = minutes(start);
+  const length = minutes(end) - s;
+  if (length <= 0) return null;
+  const out: Array<{ start: string; end: string }> = [];
+  for (let i = 0; i < count; i++) {
+    const from = s + i * (count > 1 ? gapMinutes : 0);
+    if (from + length > LAST_MINUTE) return null;
+    out.push({ start: hhmm(from), end: hhmm(from + length) });
+  }
+  return out;
 }
 
 /**

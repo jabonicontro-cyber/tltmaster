@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLoads, datesBetween, distributeLoads, payloadOptions, splitQuantity, toMilli, type BuildInput, type BuildTruck } from "@/lib/dispatch/load-build";
+import { buildLoads, datesBetween, defaultLoadSize, distributeLoads, newLoadDefaults, payloadOptions, planLine, splitQuantity, toMilli, type BuildInput, type BuildTruck } from "@/lib/dispatch/load-build";
 
 const truck = (id: string, cap: number | null, extra: Partial<BuildTruck> = {}): BuildTruck => ({
   id, unit_number: id, active: true, service_status: "in_service", weight_capacity: cap, weight_unit: cap === null ? null : "ton",
@@ -111,6 +111,34 @@ describe("freight priced per load", () => {
     expect(r.loads.map((l) => l.quantity)).toEqual([1, 1, 1]);
     expect(r.eligibleTrucks).toBe(1);
     expect(payloadOptions([tractor, shop], "load")).toEqual([1]);
+  });
+});
+
+describe("the order line loads follow (owner walkthrough 2026-11-30)", () => {
+  const material = { material_id: "m1", kind: "material", description: "Gravel #53", quantity: "220", unit_code: "ton" };
+  const hauling = { material_id: null, kind: "hauling", description: "Hauling", quantity: "220", unit_code: "ton" };
+  it("a material line plus a hauling line: the loads follow the material, the hauling follows the loads", () => {
+    expect(planLine([material, hauling])).toEqual({ line: material, problem: null });
+    expect(planLine([hauling, { ...hauling, unit_code: "load", quantity: "9" }, material])).toEqual({ line: material, problem: null });
+  });
+  it("one line alone, as before; none or two materials are left to the dispatcher", () => {
+    expect(planLine([hauling]).line).toBe(hauling);
+    expect(planLine([{ ...material, unit_code: "hour" }])).toEqual({ line: null, problem: "none" });
+    expect(planLine([material, { ...material, material_id: "m2" }])).toEqual({ line: null, problem: "several" });
+    expect(planLine([hauling, { ...hauling, description: "Second haul" }])).toEqual({ line: null, problem: "several" });
+  });
+  it("a new load starts at the largest truck that can run, never more than the order, one for freight per load", () => {
+    const trucks = [truck("A", 25), truck("B", 18), truck("C", 30, { service_status: "out_of_service" })];
+    expect(defaultLoadSize(trucks, "ton", 220)).toBe(25);
+    expect(defaultLoadSize(trucks, "ton", 12)).toBe(12);
+    expect(defaultLoadSize(trucks, "cu_yd", 50)).toBeNull();
+    expect(defaultLoadSize([], "load", 3)).toBe(1);
+  });
+  it("board defaults per order: the line's unit and one load's quantity", () => {
+    const fleet = [{ id: "A", unit_number: "A", active: true, service_status: "in_service", weight_capacity: "44000", weight_unit: "lb", volume_capacity: null, capacity_verified_at: null }];
+    expect(newLoadDefaults([{ order_id: "o1", ...material }, { order_id: "o1", ...hauling }, { order_id: "o2", ...material, unit_code: "hour" }], fleet)).toEqual({
+      o1: { unit: "ton", quantity: 22, material: "Gravel #53" },
+    });
   });
 });
 

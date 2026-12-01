@@ -156,6 +156,26 @@ test("dispatcher plans loads, assigns, sees conflicts and unavailable resources,
   await expect(history.getByText(/load 1 unassigned/)).toBeVisible();
 });
 
+// Owner walkthrough 2026-11-30: Add load booked the whole 7:00 to 3:00 window and added one load at a time.
+test("Add load starts with one load's length and adds several loads with staggered start times", async ({ page }) => {
+  const f = await fixture();
+  await signIn(page, "dispatcher");
+  await page.goto(`/dispatch?date=${f.date}`);
+  const card = page.locator("div").filter({ has: page.getByRole("link", { name: f.orderNumber, exact: true }) }).filter({ has: page.getByRole("button", { name: "Add load" }) }).last();
+  await card.getByRole("button", { name: "Add load" }).click();
+  const dialog = page.getByRole("dialog");
+  // The order's window is 7:00 to 3:00; a load is about an hour, not the whole window.
+  await expect(dialog.getByLabel("Start")).toHaveValue("07:00");
+  await expect(dialog.getByLabel("End")).toHaveValue("08:00");
+  await dialog.getByLabel("How many loads").fill("3");
+  await expect(dialog.getByLabel("Minutes between loads")).toHaveValue("45");
+  await expect(dialog.getByTestId("load-count-summary")).toHaveText("3 loads, starting 7:00 AM to 8:30 AM; the last one ends at 9:30 AM.");
+  await dialog.getByRole("button", { name: "Add 3 loads" }).click();
+  await expectToast(page, "3 loads added, starting 7:00 AM to 8:30 AM. Assign a truck to each.");
+  const rows = await asUser(USERS.office.email, async (q) => (await q("select start_time::text as s, end_time::text as e from public.order_loads where order_id = $1 and status = 'planned' order by load_number", [f.orderId])).rows);
+  expect(rows.map((r) => [r.s.slice(0, 5), r.e.slice(0, 5)])).toEqual([["07:00", "08:00"], ["07:45", "08:45"], ["08:30", "09:30"]]);
+});
+
 test("a load on a truck that went out of service is marked in red and moved through the assign window", async ({ page }) => {
   test.slow();
   const f = await fixture();

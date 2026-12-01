@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { exceptionAction, exceptionOwner, exceptionTitle, metricCards, type CommandSummary, type ExceptionItem } from "@/lib/command-center/rules";
 import { zonedTimeToUtc } from "@/lib/dates";
-import { orderProgress, type ProgressLoad } from "@/lib/orders/progress";
+import { orderProgress, planDay, type ProgressLoad } from "@/lib/orders/progress";
 import { urgencyActions } from "@/lib/orders/urgency";
 import type { Permission } from "@/lib/permissions";
 import { returnTarget, withReturn } from "@/lib/safe-redirect";
@@ -53,6 +53,32 @@ describe("order progress (dispatch → tickets → billing)", () => {
     const steps = orderProgress({ orderId: "o1", orderStatus: "in_progress", loads: [load({ tickets: [{ id: "t1", status: "voided" }] }), load({ id: "l2", status: "canceled", assigned: false })], billing: null, now: NOW });
     expect(steps[0].state).toBe("done");
     expect(steps[1].state).toBe("attention");
+  });
+
+  it("Plan loads opens the order's day on the board, not today (owner walkthrough 2026-11-30)", () => {
+    const schedule = { start: "2026-10-15", end: "2026-10-17", today: "2026-10-12" };
+    const none = orderProgress({ orderId: "o1", orderStatus: "scheduled", loads: [], billing: null, now: NOW, schedule });
+    expect(none[0].next).toEqual({ label: "Plan loads", href: "/dispatch?date=2026-10-15" });
+    // The first scheduled day from today on that has no load yet.
+    expect(planDay(schedule, ["2026-10-15"])).toBe("2026-10-16");
+    expect(planDay({ ...schedule, today: "2026-10-16" }, [])).toBe("2026-10-16");
+    expect(planDay({ ...schedule, today: "2026-10-20" }, [])).toBe("2026-10-15"); // days passed: the start
+    expect(planDay({ start: "2026-10-15", end: null, today: "2026-10-12" }, ["2026-10-15"])).toBe("2026-10-15");
+    expect(planDay({ start: null, end: null, today: "2026-10-12" }, [])).toBeNull();
+  });
+
+  it("is not done while the loads carry less than the order (22 of 220 t planned)", () => {
+    const quantity = { ordered: 220, planned: 22, unit: "ton", loadsWithoutQuantity: 0 };
+    const short = orderProgress({ orderId: "o1", orderStatus: "scheduled", loads: [load({ ends_at: "2026-10-12T22:00:00Z" })], billing: null, now: NOW, quantity, schedule: { start: "2026-10-12", end: "2026-10-14", today: "2026-10-12" } });
+    expect(short[0]).toMatchObject({ state: "attention", next: { label: "Plan loads", href: "/dispatch?date=2026-10-13" } });
+    expect(short[0].summary).toBe("22 t of 220 t planned. 1 load, all assigned. Plan loads for the other 198 t.");
+    const covered = orderProgress({ orderId: "o1", orderStatus: "scheduled", loads: [load()], billing: null, now: NOW, quantity: { ...quantity, planned: 220 } });
+    expect(covered[0]).toMatchObject({ state: "done", summary: "220 t of 220 t planned. 1 load, all assigned." });
+    const unassigned = orderProgress({ orderId: "o1", orderStatus: "scheduled", loads: [load({ assigned: false })], billing: null, now: NOW, quantity: { ...quantity, loadsWithoutQuantity: 1 } });
+    expect(unassigned[0].summary).toBe("1 load of 1 without a truck and driver. 22 t of 220 t planned (1 load without a quantity not counted).");
+    // A completed order is not asked for more loads; without a quantity the step counts loads, as before.
+    expect(orderProgress({ orderId: "o1", orderStatus: "completed", loads: [load()], billing: null, now: NOW, quantity })[0].state).toBe("done");
+    expect(orderProgress({ orderId: "o1", orderStatus: "scheduled", loads: [load()], billing: null, now: NOW, quantity: null })[0].summary).toBe("1 load, all assigned.");
   });
 });
 

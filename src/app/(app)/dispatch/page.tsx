@@ -125,7 +125,8 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
         description={description}
         actions={
           <div className="flex flex-wrap gap-2">
-            <ButtonLink href={`/dispatch/plan?back=${encodeURIComponent(`/dispatch?date=${date}`)}`} icon={<Sparkles className="size-4" />}>Plan the day</ButtonLink>
+            {/* A later day on the board is the day planned (up to 14 days ahead); from today, Plan the day opens tomorrow. */}
+            <ButtonLink href={`/dispatch/plan?${date > today && date <= addDays(today, 14) ? `date=${date}&` : ""}back=${encodeURIComponent(`/dispatch?date=${date}`)}`} icon={<Sparkles className="size-4" />}>Plan the day</ButtonLink>
             {/* Dispatchers take phoned-in orders too (owner 2026-11-09): the new order asks for delivery on the shown day. */}
             {canCreateOrders(access) && <ButtonLink href={`/orders/new?date=${date}`} variant="secondary" icon={<Plus className="size-4" />}>New order</ButtonLink>}
             <ButtonLink href={`/dispatch/resources?date=${date}`} variant="secondary" icon={<Users className="size-4" />}>Driver &amp; truck availability</ButtonLink>

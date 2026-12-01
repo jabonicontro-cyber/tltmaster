@@ -38,6 +38,7 @@ import { OrderProgress } from "@/components/orders/order-progress";
 import { UrgencyPanel } from "@/components/orders/urgency-panel";
 import { ReturnLink } from "@/components/ui/return-link";
 import { orderProgress } from "@/lib/orders/progress";
+import { planLine } from "@/lib/dispatch/load-build";
 import { businessToday, getSettings } from "@/server/data/settings";
 import { DirectionsRiskBadge, DirectionsStatusBadge } from "@/components/sites/directions-status";
 import { directionsStatus } from "@/lib/sites";
@@ -139,8 +140,21 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const scheduled = formatScheduleDates(order.scheduled_start, order.scheduled_end);
   // Workflow modules (MOD1): steps and links of switched-off areas are left out.
   const modulesOffList = await getModulesOff();
+  // The line the loads follow (the material when a hauling line goes with it), as Build loads reads it.
+  const loadLine = planLine(lines);
+  const loadUnit = loadLine.line?.unit_code ?? null;
   const progress = orderProgress({
     modulesOff: modulesOffList,
+    schedule: { start: order.scheduled_start, end: order.scheduled_end, today },
+    // Planned against ordered; trucks for the day plan slots without a quantity, so they are counted as loads only.
+    quantity: loadLine.line && loadUnit && jobType.jobType !== "truck_day"
+      ? {
+          ordered: Number(loadLine.line.quantity),
+          unit: loadUnit,
+          planned: plannedLoads.filter((l) => l.unit_code === loadUnit && l.planned_quantity !== null).reduce((a, l) => a + Number(l.planned_quantity), 0),
+          loadsWithoutQuantity: plannedLoads.filter((l) => l.planned_quantity === null).length,
+        }
+      : null,
     orderId: order.id,
     orderStatus: order.status,
     loads: dispatch.loads.map((l) => ({
@@ -202,6 +216,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             today={today}
             completionCheck={completionCheck}
             closedDays={closedDays}
+            poMissing={Boolean(customer.po_required) && !(order.customer_po ?? "").trim()}
             extra={canRepeat ? (
               <RepeatOrder orderId={order.id} orderNumber={order.order_number} today={today} poRequired={Boolean(customer.po_required)} closedDays={closedDays}
                 standingHref={origin.standingJob ? undefined : `/orders/standing/new?from=${order.id}`} />
@@ -361,10 +376,15 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               actions={
                 canDispatch && order.scheduled_start ? (
                   <span className="flex flex-wrap items-center gap-3">
+                    {/* Offered only where it can run: one line for the loads to follow (several materials are planned on the board). */}
                     {can(access, "dispatch.edit") && ["scheduled", "dispatched", "in_progress", "partially_completed"].includes(order.status) && (
-                      <Link href={`/orders/${order.id}/load-build`} className="text-sm font-semibold text-brand-fg underline">
-                        Build loads
-                      </Link>
+                      loadLine.line ? (
+                        <Link href={`/orders/${order.id}/load-build`} className="text-sm font-semibold text-brand-fg underline">
+                          Build loads
+                        </Link>
+                      ) : loadLine.problem === "several" ? (
+                        <span className="text-sm text-muted" data-testid="build-loads-unavailable">Several materials: add their loads on the board</span>
+                      ) : null
                     )}
                     <Link href={`/dispatch?date=${dispatch.loads.find((l) => l.status === "planned" && l.load_date >= today)?.load_date ?? order.scheduled_start}`} className="text-sm font-semibold underline">
                       Open dispatch board

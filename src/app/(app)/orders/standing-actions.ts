@@ -31,6 +31,44 @@ async function requireOrdersOn() {
   return null;
 }
 
+/**
+ * "Repeat this order" also copies where the loads are picked up and the daily time window (owner walkthrough
+ * 2026-11-30), set on each new draft through the normal calls with their own permission checks and history:
+ * set_order_pickup (orders.edit) and update_order_schedule (orders.schedule; the window only, no delivery date).
+ * Returns what could not be copied, in plain words; the drafts are kept either way.
+ */
+async function copyPickupAndWindow(supabase: Awaited<ReturnType<typeof createClient>>, access: Awaited<ReturnType<typeof assertAnyPermission>>, sourceId: string, orderIds: string[]): Promise<string[]> {
+  if (orderIds.length === 0) return [];
+  const missed: string[] = [];
+  const src = (await supabase.from("orders").select("window_start, window_end").eq("id", sourceId).maybeSingle()).data as { window_start: string | null; window_end: string | null } | null;
+  // The pickup column arrives with 20261120006600; without it there is nothing to copy.
+  const pickup = await supabase.from("orders").select("pickup_location_id").eq("id", sourceId).maybeSingle();
+  const pickupId = pickup.error ? null : ((pickup.data as { pickup_location_id: string | null } | null)?.pickup_location_id ?? null);
+  if (pickupId) {
+    let done = can(access, "orders.edit");
+    for (const id of orderIds) {
+      if (!done) break;
+      const { error } = await supabase.rpc("set_order_pickup", { p_order: id, p_location: pickupId });
+      if (error) done = false;
+    }
+    if (!done) missed.push("pickup location");
+  }
+  if (src?.window_start && src.window_end) {
+    let done = can(access, "orders.schedule");
+    for (const id of orderIds) {
+      if (!done) break;
+      const { error } = await supabase.rpc("update_order_schedule", {
+        p_order_id: id,
+        p_expected_edit_seq: null,
+        p_payload: { scheduled_start: null, scheduled_end: null, window_start: src.window_start, window_end: src.window_end, scheduling_notes: "" },
+      });
+      if (error) done = false;
+    }
+    if (!done) missed.push("time window");
+  }
+  return missed;
+}
+
 function revalidateStanding() {
   revalidatePath("/orders");
   revalidatePath("/orders/standing");
@@ -82,11 +120,13 @@ export async function repeatOrder(input: z.input<typeof repeatInput>): Promise<A
     if (error) return fail(missingFn(error) ? "Repeating an order needs a database update that is not installed yet." : dbErrorMessage(error));
     const made = ((data as { orders: Array<{ order_id: string; order_number: string; date: string; price_check: boolean }> }).orders ?? []).map((o) => ({ id: o.order_id, number: o.order_number, date: o.date, priceCheck: o.price_check }));
     if (mayGoAhead && parsed.data.creditReason) for (const o of made) await recordCreditOverride(src.customer_id, "order", o.id, parsed.data.creditReason);
+    const missed = await copyPickupAndWindow(supabase, access, parsed.data.orderId, made.map((o) => o.id));
     revalidatePath("/orders");
     revalidatePath(`/orders/${parsed.data.orderId}`);
     revalidatePath("/command-center");
     const names = made.map((o) => o.number).join(", ");
-    return ok({ orders: made }, made.length === 1 ? `Draft ${names} made. Check it, then confirm it.` : `${made.length} drafts made: ${names}. Check each, then confirm it.`);
+    const notCopied = missed.length ? ` The ${missed.join(" and ")} could not be copied: add ${missed.length === 1 ? "it" : "them"} on the new order.` : "";
+    return ok({ orders: made }, `${made.length === 1 ? `Draft ${names} made. Check it, then confirm it.` : `${made.length} drafts made: ${names}. Check each, then confirm it.`}${notCopied}`);
   });
 }
 

@@ -34,6 +34,41 @@ export interface BuildTruck {
   safety_report: boolean;
 }
 
+/** The order-line fields that decide what a load carries. */
+export interface PlanLineInput {
+  material_id: string | null;
+  kind: string | null;
+  description?: string | null;
+  quantity: number | string | null;
+  unit_code: string | null;
+}
+
+/**
+ * The order line its loads follow, or why there is none. A material line, or a hauling line (haul-only work and
+ * freight priced per load), in tons, cubic yards or loads. When an order has one material line and hauling lines (the
+ * quote form recommends a material line plus a hauling line), the loads follow the material and the hauling charge
+ * follows the loads. Two material lines, or several hauling lines and no material, are left to the dispatcher.
+ */
+export function planLine<T extends PlanLineInput>(lines: readonly T[]): { line: T | null; problem: "none" | "several" | null } {
+  const candidates = lines.filter((l) => (l.material_id || l.kind === "hauling") && l.quantity !== null && BUILD_UNITS.includes(l.unit_code as BuildUnit));
+  if (candidates.length === 0) return { line: null, problem: "none" };
+  if (candidates.length === 1) return { line: candidates[0], problem: null };
+  const material = candidates.filter((l) => l.material_id);
+  if (material.length === 1) return { line: material[0], problem: null };
+  return { line: null, problem: "several" };
+}
+
+/**
+ * A starting quantity for one load: the largest recorded capacity of a truck that can run, never more than the order's
+ * quantity; one for freight priced per load; null when no truck has a capacity on record (the dispatcher enters it).
+ */
+export function defaultLoadSize(trucks: BuildTruck[], unit: BuildUnit, orderedQty: number | null): number | null {
+  if (unit === "load") return 1;
+  const largest = payloadOptions(trucks, unit)[0];
+  if (largest === undefined) return null;
+  return orderedQty !== null && orderedQty > 0 ? Math.min(largest, orderedQty) : largest;
+}
+
 /** The truck's recorded capacity in the build unit, or null when unknown. */
 export function truckCapacity(t: BuildTruck, unit: BuildUnit): number | null {
   if (unit === "load") return 1;
@@ -190,4 +225,39 @@ export function buildLoads(input: BuildInput): BuildResult {
 /** A compact description of a draft, to detect changes between the dispatcher's review and approval. */
 export function draftKey(loads: BuildLoad[]): string {
   return loads.map((l) => `${l.date}:${l.quantity}`).join(",");
+}
+
+/** The truck fields a load's starting quantity needs (the dispatch board's trucks). */
+export interface CapacityTruck {
+  id: string;
+  unit_number: string;
+  active: boolean;
+  service_status: string;
+  weight_capacity: number | string | null;
+  weight_unit: string | null;
+  volume_capacity: number | string | null;
+  capacity_verified_at: string | null;
+}
+
+/**
+ * What a new load on each order starts with on the board (owner walkthrough 2026-11-30: the unit was left blank): the
+ * unit of the order line its loads follow (planLine, the same rule as Build loads) and one load's quantity, the largest
+ * recorded capacity of an in-service truck, never more than the order. Only a starting value: the dispatcher changes it
+ * and save_order_load checks it as for any load.
+ */
+export function newLoadDefaults(lines: ReadonlyArray<PlanLineInput & { order_id: string }>, trucks: ReadonlyArray<CapacityTruck>): Record<string, { unit: string; quantity: number | null; material: string }> {
+  const fleet: BuildTruck[] = trucks.map((t) => ({
+    id: t.id, unit_number: t.unit_number, active: Boolean(t.active), service_status: t.service_status as BuildTruck["service_status"],
+    weight_capacity: t.weight_capacity === null ? null : Number(t.weight_capacity), weight_unit: (t.weight_unit ?? null) as BuildTruck["weight_unit"],
+    volume_capacity: t.volume_capacity === null ? null : Number(t.volume_capacity), capacity_verified_at: t.capacity_verified_at ?? null, safety_report: false,
+  }));
+  const byOrder = new Map<string, Array<PlanLineInput & { order_id: string }>>();
+  for (const l of lines) byOrder.set(l.order_id, [...(byOrder.get(l.order_id) ?? []), l]);
+  const out: Record<string, { unit: string; quantity: number | null; material: string }> = {};
+  for (const [orderId, list] of byOrder) {
+    const { line } = planLine(list);
+    if (!line?.unit_code) continue;
+    out[orderId] = { unit: line.unit_code, quantity: defaultLoadSize(fleet, line.unit_code as BuildUnit, line.quantity === null ? null : Number(line.quantity)), material: line.description ?? "" };
+  }
+  return out;
 }

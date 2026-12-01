@@ -51,6 +51,8 @@ interface Props {
   extra?: ReactNode;
   /** The company's closed days for this order's base (CD1), date → name: the date fields say so. */
   closedDays?: Readonly<Record<string, string>>;
+  /** The customer needs a PO number and the order has none: confirming says so (it does not stop it). */
+  poMissing?: boolean;
 }
 
 const FORWARD: OrderStatus[] = ["confirmed", "scheduled", "dispatched", "in_progress", "completed"];
@@ -78,7 +80,7 @@ function iconFor(to: OrderStatus) {
 /** "HH:MM:SS" → "HH:MM" for <input type="time">. */
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : "");
 
-export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck, extra, closedDays, openMove = false, today, workStarted = false }: Props) {
+export function OrderActions({ orderId, orderNumber, status: shownStatus, sourceQuoteId, editSeq: shownSeq, lineCount, schedule, orderDate, requestedDate = null, permissions, completionCheck, extra, closedDays, openMove = false, today, workStarted = false, poMissing = false }: Props) {
   const router = useRouter();
   // The refreshed page can take a moment: say so, so the old status is never read as the result (walkthrough 2026-11-29).
   const [refreshing, startRefresh] = useTransition();
@@ -184,6 +186,12 @@ export function OrderActions({ orderId, orderNumber, status: shownStatus, source
           refreshPage();
         }}
       >
+        {target === "confirmed" && status === "draft" && poMissing && (
+          <div role="note" data-testid="po-missing-warning" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p className="font-semibold">No PO number yet</p>
+            <p>This customer needs a PO number on every order. {canEdit ? <>Add it with <strong>{editLabel}</strong> before you confirm, or confirm now and add it later</> : "You can confirm now; someone who can change orders adds it later"}: billing waits for it.</p>
+          </div>
+        )}
         {target === "completed" && completionCheck && completionCheck.loadsWithoutTicket + completionCheck.ticketsAwaitingReview + completionCheck.loadsStillToRun > 0 && (
           <div role="note" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
             <p className="font-semibold">Before you complete it:</p>
