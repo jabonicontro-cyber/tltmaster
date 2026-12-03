@@ -8,7 +8,7 @@ import { PoweredByTaviron } from "./powered-by-taviron";
 import { SidebarLogo } from "./sidebar-logo";
 import { SidebarNav } from "./sidebar-nav";
 import type { Permission } from "@/lib/permissions";
-import { SIDEBAR_COOKIE } from "./sidebar-cookie";
+import { SIDEBAR_COOKIE, SIDEBAR_WIDE_COOKIE, SIDEBAR_WIDE_MIN_PX } from "./sidebar-cookie";
 
 // Hover intent: a pointer passing over the rail on its way elsewhere does not
 // open it, and a brief exit does not close it — no flicker.
@@ -22,8 +22,10 @@ const CLOSE_DELAY = 250;
  * and the page makes room. Hover is only a mouse convenience — every label is reachable without it. Narrower screens
  * (phones, tablets in portrait) use the menu button (MobileNav).
  */
-export function DesktopSidebar({ permissions, companyName, logoUrl, initiallyPinned, labels, modulesOff, homeHref = "/command-center" }: { permissions: Permission[]; companyName: string | null; logoUrl: string; initiallyPinned: boolean; labels?: Record<string, string>; /** Workflow modules switched off (src/lib/modules.ts). */ modulesOff?: string[]; /** Where the logo leads: the person's own start page (P13). */ homeHref?: string }) {
+export function DesktopSidebar({ permissions, companyName, logoUrl, initiallyPinned, auto: initiallyAuto = false, labels, modulesOff, homeHref = "/command-center" }: { permissions: Permission[]; companyName: string | null; logoUrl: string; initiallyPinned: boolean; /** No choice made yet: open on wide windows, the icon rail on narrower ones. */ auto?: boolean; labels?: Record<string, string>; /** Workflow modules switched off (src/lib/modules.ts). */ modulesOff?: string[]; /** Where the logo leads: the person's own start page (P13). */ homeHref?: string }) {
   const [pinned, setPinned] = useState(initiallyPinned);
+  // Until the person presses the pin button, the window decides (owner 2026-12-03); their choice then wins.
+  const [auto, setAuto] = useState(initiallyAuto);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   // Opened with the toggle (touch, pen or mouse): stays open until closed on purpose, never by scrolling.
@@ -38,6 +40,18 @@ export function DesktopSidebar({ permissions, companyName, logoUrl, initiallyPin
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
+  useEffect(() => {
+    if (!auto) return;
+    const wide = window.matchMedia(`(min-width: ${SIDEBAR_WIDE_MIN_PX}px)`);
+    const follow = () => {
+      setPinned(wide.matches);
+      document.cookie = `${SIDEBAR_WIDE_COOKIE}=${wide.matches ? "wide" : "narrow"}; path=/; max-age=31536000; samesite=lax`;
+    };
+    follow();
+    wide.addEventListener("change", follow);
+    return () => wide.removeEventListener("change", follow);
+  }, [auto]);
+
   // The page content makes room only when the sidebar is pinned.
   useEffect(() => {
     asideRef.current?.closest(".app-root")?.setAttribute("data-sidebar", pinned ? "pinned" : "rail");
@@ -46,6 +60,7 @@ export function DesktopSidebar({ permissions, companyName, logoUrl, initiallyPin
   const togglePin = () => {
     const next = !pinned;
     setPinned(next);
+    setAuto(false);
     setOpen(false);
     if (!next) setHovered(false);
     document.cookie = `${SIDEBAR_COOKIE}=${next ? "pinned" : "rail"}; path=/; max-age=31536000; samesite=lax`;
@@ -118,7 +133,9 @@ export function DesktopSidebar({ permissions, companyName, logoUrl, initiallyPin
           <span className={cn("transition-opacity duration-150 motion-reduce:transition-none", !expanded && "sr-only")}>{expanded ? "Collapse navigation" : "Expand navigation"}</span>
         </button>
       </div>
-      <div id="sidebar-nav" className="relative flex-1 overflow-x-hidden overflow-y-auto py-3">
+      {/* A full-size scrollbar (macOS with a mouse, Windows) would take 15px of the 72px rail and push the icons off
+          centre; collapsed, it is hidden (wheel, trackpad and keyboard still scroll), and open it is thin. */}
+      <div id="sidebar-nav" className={cn("relative flex-1 overflow-x-hidden overflow-y-auto py-3", expanded ? "[scrollbar-width:thin]" : "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden")}>
         <SidebarNav permissions={permissions} collapsed={!expanded} onNavigate={close} labels={labels} modulesOff={modulesOff} />
       </div>
       <div className="shrink-0 px-3 pt-1 pb-3">

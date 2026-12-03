@@ -9,7 +9,7 @@ import { cookies } from "next/headers";
 import { after } from "next/server";
 import { DEMO_WELCOME_COOKIE, PRESENTATION_COOKIE, welcomeToken, welcomedInCookie } from "@/lib/platform/preview";
 import { AppShell, type ShellBranding } from "@/components/layout/app-shell";
-import { SIDEBAR_COOKIE } from "@/components/layout/sidebar-cookie";
+import { SIDEBAR_COOKIE, SIDEBAR_WIDE_COOKIE } from "@/components/layout/sidebar-cookie";
 import { requireAccess } from "@/server/auth";
 import { myCompanies } from "@/server/data/companies";
 import { getSettings } from "@/server/data/settings";
@@ -85,9 +85,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const jar = await cookies();
   const presentation = access.isDemo && jar.get(PRESENTATION_COOKIE)?.value === "1";
   // The person's own choice wins. Without one, the shop (mechanic-only logins, often on a tablet where the icon rail has
-  // no hover labels) gets the labelled menu (UX14); everyone else the icon rail.
+  // no hover labels) gets the labelled menu (UX14); everyone else follows the window: open on wide screens, the icon
+  // rail on laptops (owner 2026-12-03). The wide hint only avoids a flash on a full page load.
   const sidebarChoice = jar.get(SIDEBAR_COOKIE)?.value;
-  const sidebarPinned = sidebarChoice ? sidebarChoice === "pinned" : isMechanicOnly(access.permissions);
+  const sidebarAuto = !sidebarChoice && !isMechanicOnly(access.permissions);
+  const sidebarPinned = sidebarChoice ? sidebarChoice === "pinned" : sidebarAuto ? jar.get(SIDEBAR_WIDE_COOKIE)?.value === "wide" : true;
   // The demo welcome shows until this person dismisses it in this demo company (never in presentation mode).
   const welcome = Boolean(access.isDemo && !presentation && access.companyId && !welcomed.data &&
     !welcomedInCookie(jar.get(DEMO_WELCOME_COOKIE)?.value, welcomeToken(access.companyId, access.userId)));
@@ -101,5 +103,5 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const appMode = appSource !== null;
   // Phones (MOB1): the switch to the full website from the phone view, and back from the full website on a phone.
   const viewSwitch = appSource === "phone" ? "full" : appSource === null && (await isPhoneOnFullWebsite()) ? "phone" : null;
-  return <AppShell viewSwitch={viewSwitch} access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} /><BillingBanner notice={billingNotice} />{children}</AppShell>;
+  return <AppShell viewSwitch={viewSwitch} access={access} companies={companies} platformAdmin={platformAdmin} roleTitle={platformAdmin ? staffRoleTitle(staffLevel) : undefined} presentation={presentation} welcome={welcome} sidebarPinned={sidebarPinned} sidebarAuto={sidebarAuto} me={me} branding={branding} hideMyDay={!persona && hideMyDay} appMode={appMode} employee={Boolean(ownEmployee.data)}><AccessibilitySync settings={accessibility} /><SupportBanner access={access} invitations={(invitations.data as Array<{ company_name: string }>).map((i) => i.company_name)} /><BillingBanner notice={billingNotice} />{children}</AppShell>;
 }

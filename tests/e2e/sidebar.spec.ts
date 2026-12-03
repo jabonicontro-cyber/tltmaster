@@ -181,3 +181,48 @@ test("Powered by Taviron is a link to the public homepage, on the rail and in th
   await page.getByRole("button", { name: "Open menu" }).click();
   await expect(page.getByRole("dialog").getByRole("link", { name: /Powered by Taviron/ })).toHaveAttribute("href", "https://mytaviron.com/");
 });
+
+test("without a choice the sidebar follows the window: open on a wide screen, the icon rail on a laptop; a pin wins", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await signIn(page, "dispatcher");
+  await page.goto("/command-center");
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  const root = page.locator(".app-root");
+  // Wide (a large monitor): open with labels, and the page makes room.
+  await expect(sidebar).toHaveAttribute("data-expanded", "true");
+  await expect(root).toHaveAttribute("data-sidebar", "pinned");
+  // A full reload renders it open straight away (the width hint), not the rail first.
+  await page.reload();
+  await expect(page.locator(".app-root")).toHaveAttribute("data-sidebar", "pinned");
+
+  // A laptop-sized window folds it into the icon rail, and widening opens it again.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.mouse.move(900, 450);
+  await expect(sidebar).toHaveAttribute("data-expanded", "false");
+  await expect(root).toHaveAttribute("data-sidebar", "rail");
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await expect(sidebar).toHaveAttribute("data-expanded", "true");
+
+  // The person's own choice wins from then on: unpinned on the wide screen stays the rail, also after a reload.
+  await sidebar.getByRole("button", { name: "Unpin sidebar" }).click();
+  await page.mouse.move(900, 450);
+  await expect(sidebar).toHaveAttribute("data-expanded", "false");
+  await page.reload();
+  await page.mouse.move(900, 450);
+  await expect(page.getByRole("complementary", { name: "Sidebar" })).toHaveAttribute("data-expanded", "false");
+  await expect(page.locator(".app-root")).toHaveAttribute("data-sidebar", "rail");
+});
+
+test("the collapsed rail has no scrollbar taking room: every icon sits on the rail's centre line", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 600 }); // short, so the menu must scroll
+  await signIn(page, "owner");
+  await page.goto("/command-center");
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  await expect(sidebar).toHaveAttribute("data-expanded", "false");
+  const nav = page.locator("#sidebar-nav");
+  expect(await nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await nav.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth)).toBe(0);
+  const rail = (await sidebar.boundingBox())!;
+  const icon = (await sidebar.getByRole("link", { name: "Dispatch" }).locator("svg").boundingBox())!;
+  expect(Math.abs(icon.x + icon.width / 2 - (rail.x + rail.width / 2))).toBeLessThanOrEqual(1);
+});
