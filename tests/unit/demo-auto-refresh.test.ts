@@ -59,7 +59,8 @@ describe("demo refresh and the first fill (X1)", () => {
     const { db, calls } = fakeDb({ customers: 0, begin: [true] });
     const order: string[] = [];
     await withDemoRefreshLock(db, async () => { order.push(`fill after ${calls.join(",")}`); });
-    expect(order).toEqual(["fill after demo_refresh_begin"]);
-    expect(calls).toEqual(["demo_refresh_begin", "demo_refresh_end"]);
+    // my_access first: the refresh is pinned to the demo it starts in (pin.ts).
+    expect(order).toEqual(["fill after my_access,demo_refresh_begin"]);
+    expect(calls).toEqual(["my_access", "demo_refresh_begin", "demo_refresh_end"]);
   });
 });
