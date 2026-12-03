@@ -4,6 +4,8 @@
 -- mid-refresh. Run by .github/workflows/db-audit.yml inside a read-only transaction.
 \set ON_ERROR_STOP on
 begin transaction read only;
+-- The company name comes as a psql variable (-v company=...): the hosted connection pooler drops custom PGOPTIONS.
+select set_config('audit.company_name', :'company', true) \gset
 do $$
 declare
   v_name text := current_setting('audit.company_name');

@@ -39,5 +39,5 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 >/dev/null
       - name: Read-only audit
         run: |
-          PGOPTIONS="-c default_transaction_read_only=on -c audit.company_name=$(printf '%s' "$COMPANY_NAME" | sed 's/ /\\ /g')" \
-            /usr/lib/postgresql/17/bin/psql -X -q -d "$SUPABASE_DB_URL" -f scripts/db/company-activity-audit.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  //'
+          /usr/lib/postgresql/17/bin/psql -X -q -v company="$COMPANY_NAME" -d "$SUPABASE_DB_URL" \
+            -f scripts/db/company-activity-audit.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  //'
