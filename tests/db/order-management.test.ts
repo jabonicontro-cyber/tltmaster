@@ -271,6 +271,7 @@ describe("quote-linked orders", () => {
       expect(before.confirmed_at).not.toBeNull();
       expect(before.order_date).not.toBeNull();
 
+      const orderDate = (await s.query<{ d: string }>("select order_date::text as d from public.orders where id = $1", [orderId])).rows[0].d;
       const office = await s.createUser("office");
       await s.as(office);
       const r = await details(s, orderId, {
@@ -280,7 +281,7 @@ describe("quote-linked orders", () => {
         site_city: "Merrillville",
         customer_po: "PO-900",
         job_instructions: "Use the north gate",
-        requested_date: "2026-12-01",
+        requested_date: orderDate, // never before the order date, whatever day it runs
       }, before.edit_seq);
       expect(r.changed).toBe(true);
 
