@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { currentCompanyId, pinToCompany } from "./pin";
 import { todayIn } from "@/lib/dates";
 import { refreshNorthfield } from "./northfield-refresh";
 import { PRAIRIE_LANTERN } from "./prairie-lantern";
@@ -50,18 +51,21 @@ export async function autoRefreshDemo(db: SupabaseClient): Promise<void> {
   if (claim.error || claim.data !== true) return; // not installed, not an owner, already current, or running elsewhere
   let ok = true;
   let summary: string;
+  // Every write stays in this demo (pin.ts): if the person switches company or starts a support visit meanwhile, the
+  // refresh stops instead of writing into that company (2026-12-02, Top Line).
+  const demo = pinToCompany(db, companyId);
   try {
     if (c.demo_kind === "presenter") {
-      const r = await refreshNorthfield(db);
+      const r = await refreshNorthfield(demo);
       summary = refreshSummary(r);
     } else if (c.name === PRAIRIE_LANTERN.name) {
-      const r = await refreshPrairieLantern(db, timeZone);
+      const r = await refreshPrairieLantern(demo, timeZone);
       summary = refreshSummary(r);
     } else if (c.name === FREIGHT_DEMO.name) {
-      const r = await refreshFreightDemo(db, timeZone);
+      const r = await refreshFreightDemo(demo, timeZone);
       summary = refreshSummary(r);
     } else {
-      const r = await ensureFeatureSamples(db, day);
+      const r = await ensureFeatureSamples(demo, day);
       summary = refreshSummary({ added: r.added, notes: r.notes });
     }
   } catch (e) {
@@ -79,11 +83,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * finish (up to 45 s: the admin page allows 60 s) instead of adding the same samples at the same time. Without the
  * migration the refresh runs unlocked, as before.
  */
-export async function withDemoRefreshLock<T>(db: SupabaseClient, run: () => Promise<T>): Promise<T> {
+export async function withDemoRefreshLock<T>(db: SupabaseClient, run: (db: SupabaseClient) => Promise<T>): Promise<T> {
+  // Every write of the refresh stays in the company it started in (pin.ts); a company switch meanwhile stops it.
+  const companyId = await currentCompanyId(db);
+  if (!companyId) throw new Error("Open the demo first, then refresh it.");
+  const pinned = pinToCompany(db, companyId);
   const { data: settings } = await db.from("company_settings").select("timezone").maybeSingle();
   const day = todayIn((settings as { timezone?: string | null } | null)?.timezone || PRAIRIE_LANTERN.timeZone);
   let begin = await db.rpc("demo_refresh_begin");
-  if (begin.error) return run(); // not installed yet
+  if (begin.error) return run(pinned); // not installed yet
   for (let waited = 0; begin.data !== true && waited < 45_000; waited += 3_000) {
     await sleep(3_000);
     begin = await db.rpc("demo_refresh_begin");
@@ -91,7 +99,7 @@ export async function withDemoRefreshLock<T>(db: SupabaseClient, run: () => Prom
   if (begin.data !== true) throw new Error("Another refresh of this demo is still running. Try again in a few minutes.");
   let ok = false;
   try {
-    const result = await run();
+    const result = await run(pinned);
     ok = true;
     return result;
   } finally {

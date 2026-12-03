@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
+import { pinToCompany } from "./pin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays } from "@/lib/dates";
 import { DEFAULT_PREPARE_WEEKDAY, standingWeekStart } from "@/lib/orders/standing-jobs";
@@ -69,8 +70,10 @@ async function demoCompany(db: Db): Promise<{ userId: string; companyId: string 
 }
 
 /** Add every feature's samples that the demo does not have yet. Safe to run on every Refresh. */
-export async function ensureFeatureSamples(db: Db, today: string): Promise<SampleResult> {
-  const { userId, companyId } = await demoCompany(db);
+export async function ensureFeatureSamples(unpinned: Db, today: string): Promise<SampleResult> {
+  const { userId, companyId } = await demoCompany(unpinned);
+  // Every write below stays in this demo, whoever called it (pin.ts).
+  const db = pinToCompany(unpinned, companyId);
   const result: SampleResult = { added: 0, features: [], notes: [] };
   const note = (feature: string, n: number) => { if (n > 0) { result.added += n; result.features.push(feature); } };
   // Closed days (CD1, 20261120026200), first: one closure on the next common holiday more than three weeks ahead with no

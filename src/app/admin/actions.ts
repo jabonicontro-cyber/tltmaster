@@ -171,7 +171,7 @@ export async function startDemo(formData: FormData) {
   if (error) back("/admin/demo", dbErrorMessage(error));
   try {
     // The first fill takes the refresh lock too (X1): an automatic refresh never adds the same samples meanwhile.
-    await withDemoRefreshLock(supabase, () => seedDemoCompany(supabase, userData.user!.id, timezone));
+    await withDemoRefreshLock(supabase, (demo) => seedDemoCompany(demo, userData.user!.id, timezone));
   } catch (e) {
     back("/admin/demo", e instanceof Error ? e.message : "The demo data could not be created.");
   }
@@ -192,7 +192,7 @@ export async function createProspectDemo() {
   });
   if (error) back("/admin/demo", error.code === "PGRST202" ? "Prospect demos are not available on this database yet. Nothing was changed." : dbErrorMessage(error));
   try {
-    await withDemoRefreshLock(supabase, () => seedPrairieLantern(supabase));
+    await withDemoRefreshLock(supabase, (demo) => seedPrairieLantern(demo));
   } catch (e) {
     back("/admin/demo", e instanceof Error ? e.message : "The demo data could not be created.");
   }
@@ -212,7 +212,7 @@ export async function createFreightDemo() {
   });
   if (error) back("/admin/demo", error.code === "PGRST202" ? "Prospect demos are not available on this database yet. Nothing was changed." : dbErrorMessage(error));
   try {
-    await withDemoRefreshLock(supabase, () => seedFreightDemo(supabase));
+    await withDemoRefreshLock(supabase, (demo) => seedFreightDemo(demo));
   } catch (e) {
     back("/admin/demo", e instanceof Error ? e.message : "The demo data could not be created.");
   }
@@ -237,7 +237,7 @@ export async function refreshProspectDemo(formData: FormData) {
   if (sw.error) back("/admin/demo", "You are no longer a member of this demo, so it cannot be refreshed from here.");
   let r: { added: number; loads: number; notes?: string[] } = { added: 0, loads: 0 };
   try {
-    r = await withDemoRefreshLock(supabase, () => (name === FREIGHT_DEMO.name ? refreshFreightDemo(supabase) : refreshPrairieLantern(supabase)));
+    r = await withDemoRefreshLock(supabase, (demo) => (name === FREIGHT_DEMO.name ? refreshFreightDemo(demo) : refreshPrairieLantern(demo)));
   } catch (e) {
     const message = e instanceof Error ? e.message : "The demo could not be refreshed.";
     await recordRefresh(supabase, id.data ?? null, false, message);
@@ -261,7 +261,7 @@ export async function refreshPresenterDemo() {
   const company = (me as { company_id?: string | null } | null)?.company_id ?? null;
   let r: { added: number; loads: number; notes?: string[] } = { added: 0, loads: 0 };
   try {
-    r = await withDemoRefreshLock(supabase, () => refreshNorthfield(supabase));
+    r = await withDemoRefreshLock(supabase, (demo) => refreshNorthfield(demo));
   } catch (e) {
     const message = e instanceof Error ? e.message : "The demo could not be refreshed.";
     await recordRefresh(supabase, company, false, message);
