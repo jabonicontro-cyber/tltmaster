@@ -514,6 +514,26 @@ sequence. Functions: see IMPLEMENTATION_PLAN §5w.
   reverses; never more than was used). `part_return(use, quantity, reason)` (`maintenance.manage`; not on closed or
   canceled work orders) adds the movement, puts the part back on hand and, when the use carried a cost, a credit line
   (`work_order_costs.returned_movement_id`, negative quantity, allowed only on such lines and not removable by hand).
+- **Parts invoices (PINV1, 20261120027640).** A supplier's parts invoice entered through **Scan invoice**.
+  `parts_invoices` (supplier, invoice number and date, optional dispatch base, `status` `needs_price_check` or
+  `complete`, `source` `typed` / `ai_reading` / `sample_reading`, the photo's private path in `maintenance-photos`,
+  `submission_key`; one invoice number per supplier and company) and `parts_invoice_lines` (part, the printed
+  description, quantity, `disposition` `stock` / `truck` / `work_order` with its truck or open work order, and the
+  work-order cost line it created): readable with `maintenance.view` and the dispatch-base limits; the `photo_path`
+  column is not granted to anyone (`parts_invoice_photo_path(invoice)`, `maintenance.costs`, gives it to the photo route).
+  `parts_invoice_prices` (one row per line plus one totals row: unit cost, line total, tax, total, `source`,
+  `confirmed`): `maintenance.costs` only. No direct writes: `parts_invoice_submit(p)` (`maintenance.manage`; idempotent
+  on the submission key; creates missing parts by part number; a received movement for every line, plus a used movement
+  for a truck or a work order; prices, movement costs and a vendor cost line on the work order only when the caller has
+  `maintenance.costs`, is not on a support visit and the app did not send `with_prices: false` for a role preview);
+  `parts_invoice_confirm_prices(invoice, p)` (`maintenance.costs`, not on a support visit; every line priced; updates
+  the movements' costs and the work-order cost lines; marks the invoice complete). An AI reading's prices for someone
+  without cost access are held in `private.parts_invoice_readings` (no grants; `parts_invoice_hold_reading`, service
+  role only, one day) and become unconfirmed suggestions on the saved invoice. `parts_invoice_photo_begin` reserves the
+  photo path (the person who entered it or a cost holder, once). `part_movements` gains `truck_id` (a part used straight
+  on a truck: kind `used`, no work order, never returnable) and `invoice_line_id`. Audit entries
+  `parts_invoice_price.*` and `work_order_cost.*` are readable only with `maintenance.costs` as well as `audit.view`.
+  `demo_parts_invoice_samples()` (demo owner).
 
 The weekly shop report (`/maintenance/weekly`) needs no table: it reads work orders, labor time, part cost lines,
 `equipment_status_events` and preventive status with the person's own access.

@@ -56,6 +56,9 @@ export async function submitPartsInvoice(input: unknown): Promise<ActionResult<S
       ? { ...p, with_prices: true, reading_id: null }
       : { ...p, with_prices: false, tax_cents: null, total_cents: null, lines: p.lines.map((l) => ({ ...l, unit_cost_cents: null })) };
     const { data, error } = await (await createClient()).rpc("parts_invoice_submit", { p: body });
+    // The same supplier's invoice number twice: the database names the earlier entry ("Invoice … from … was already
+    // entered on …"), which says more than the generic duplicate message. Only that exact sentence is passed through.
+    if (error?.code === "23505" && /^(Invoice .{1,200} was already entered on [A-Z][a-z]{2} \d{2}, \d{4}\. Nothing was saved again\.|This invoice was already entered\.)$/.test(error.message)) return fail(error.message);
     if (error) return fail(dbErrorMessage(error));
     const r = data as { invoice_id: string; status: SubmitResult["status"]; lines: number };
     revalidatePath("/maintenance/parts");

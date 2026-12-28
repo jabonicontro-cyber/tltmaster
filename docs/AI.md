@@ -504,3 +504,53 @@ the person's Confirm, which goes through the normal office entry (`submitTicket`
 load's own truck and driver, then the normal ticket scan upload for the photo. With AI off the person types the
 numbers and the load is matched from them. Tests: `tests/unit/office-scan-ai.test.ts` (mocked provider),
 `tests/unit/office-scan-match.test.ts`, `tests/e2e/office-scan.spec.ts` (reading mocked in the browser, and AI off).
+
+## 19. Read a parts invoice photo (PINV1, fourth capability, 2026-12-28)
+
+**What it does.** On **Parts → Scan invoice** (`/maintenance/parts/scan`), a person who enters parts
+(`maintenance.manage`) photographs a supplier's parts invoice. The server sends the photo with fixed instructions and a
+strict schema (`PARTS_INVOICE_JSON_SCHEMA`, `src/lib/ai/parts-invoice-reading.ts`: supplier, invoice number and date,
+lines with part number, description, quantity, unit price and line total, tax, total) and validates the answer
+(`checkPartsInvoiceReading`: schema, calendar date, positive quantities, at most 60 lines, no email addresses or phone
+numbers, nothing returned for an unreadable photo). Route: `src/app/(app)/maintenance/parts/scan/read/route.ts` (GET:
+available?, POST: read), through `readPartsInvoice` (`src/server/ai/parts-invoice-reading.ts`) and `runCapability`.
+
+**What it never does.** It never saves anything. The reading only fills in the review screen, labelled "Read from the
+photo by AI" with each line marked "Read from photo"; the person checks every line, matches it to a part (Taviron
+matches part numbers by fixed rules, `matchPart`), chooses where it goes and presses **Save to parts**, which goes
+through `parts_invoice_submit` like a typed invoice. A wrong reading is fixed by the person before saving. With AI off
+the person types the lines; the screen and the result are the same.
+
+**Prices (owner decision 2).** `splitReading` separates the lines (for everyone) from the prices. Prices reach the
+browser only for people with `maintenance.costs`. For anyone else the server holds them in
+`private.parts_invoice_readings` (`parts_invoice_hold_reading`, service role, for that person, one day, used once); when
+the invoice is saved they become unconfirmed suggestions labelled "From the photo (AI)" on **Invoices to price-check**,
+and count only after a cost holder's **Confirm prices**. A missing unit price is derived only from the printed line
+total and quantity; nothing else is computed.
+
+**Gate (fail closed).** The usual gate (§4) plus `AI_SEND_PHOTOS=on` (§18: a photo cannot be checked for names; a parts
+invoice can show account numbers and a contact). Capability name for `AI_CAPABILITIES`: `parts_invoice_reading`;
+model `AI_MODEL_PARTS_INVOICE_READING` (optional `AI_FALLBACK_MODEL_PARTS_INVOICE_READING`, only with its own
+evidence); permission `maintenance.manage`; read only; `evalVersion` 1, minimum pass rate 0.9, evidence valid 90 days.
+**No evidence is recorded, so the capability is off (`needs_review`)** until the owner runs the evaluation. Only the
+photo and the fixed text are sent, never a name, email or id. The usage ledger records counts only.
+
+**Demo companies.** A demo never sends the photo, whatever `AI_IN_DEMOS` says: the screen is filled with the fictional
+`SAMPLE_READING` ("Sample Parts Supply (fictional)"), labelled **Sample reading (demo)** (docs/DEMO_TENANTS.md §2). The
+database accepts a simulated held reading only for a demo company.
+
+**Evaluation.** Four fictional invoices rendered by `scripts/ai/render-parts-invoice-fixtures.mjs` into
+`tests/fixtures/ai-parts-invoices/` (a printed invoice, a counter slip with only line totals, a smudged invoice whose
+date must not be guessed, a photo that is not an invoice). `gradePartsInvoiceReading`: an invented line or value, or a
+wrong one, is critical; a printed line left out fails the case without being critical. Run with `npm run ai:eval` or
+the "AI evaluation (manual, paid)" workflow (it sets `AI_MODEL_PARTS_INVOICE_READING`); copy the evidence only from a
+passing run.
+
+**Owner steps to turn it on:** (1) decide that parts invoice photos may go to OpenAI (§17 disclosures apply, photos
+named explicitly); (2) run the evaluation and commit its evidence; (3) with `AI_SEND_PHOTOS=on`, add
+`parts_invoice_reading` to `AI_CAPABILITIES` and set `AI_MODEL_PARTS_INVOICE_READING`; the company must be on
+`AI_COMPANY_ALLOWLIST`.
+
+**Tests:** `tests/unit/parts-invoice.test.ts` (mocked provider: gate off without evidence, configuration, request,
+checks, split, grading, review rules), `tests/db/parts-invoices.test.ts` (held readings: service role only, own person,
+once), `tests/e2e/parts-invoice.spec.ts` (reading mocked in the browser, and AI off).
