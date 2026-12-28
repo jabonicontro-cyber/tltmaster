@@ -143,7 +143,7 @@ describe("invoice draft from picked tickets", () => {
 
       // Never twice: not listed any more, refused again (alone or with others).
       expect((await candidates(s)).filter((c) => picked.includes(c.ticket_id))).toEqual([]);
-      expect((await pgError(make(s, [ta[0].ticket]))).code).toBe("23505");
+      expect(await pgError(make(s, [ta[0].ticket]))).toMatchObject({ code: "PT409", message: expect.stringMatching(/is already on an invoice/) });
       // The database itself refuses a second active row for the same ticket (two people at once: the second waits on the
       // locks, then this index refuses it).
       await s.asAdmin();
@@ -248,21 +248,35 @@ describe("invoice draft from picked tickets", () => {
         expect((await pgError(make(s, [handed.id]))).message).toMatch(/handed off for billing as a whole/);
       }
 
-      // Two billing businesses (B89): material from one, hauling from the other. Never merged: refused.
+      // Two billing businesses (B89): material from one, hauling from the other. Never merged.
       await s.as(owner);
       const save = async (name: string) => (await s.query<{ id: string }>("select public.billing_entity_save(null, $1::jsonb) as id", [JSON.stringify({ name })])).rows[0].id;
       const stone = await save(`Stone ${randomUUID().slice(0, 4)} (test)`);
       const trucking = await save(`Trucking ${randomUUID().slice(0, 4)} (test)`);
       await s.query("select public.billing_entity_rules_save($1::jsonb)", [JSON.stringify({ material: stone, hauling: trucking })]);
       await s.as(office);
+      // A ticket whose material and following hauling would split: not pickable, with the reason.
       const split = (await candidates(s, { order: a.id })).find((x) => x.ticket_id === ta[0].ticket)!;
       expect([...split.entity_ids].sort()).toEqual([stone, trucking].sort());
-      expect((await pgError(make(s, [ta[0].ticket]))).message).toBe("These tickets bill from two businesses; make one invoice per business.");
-      // One business for both: the draft comes from it.
-      await s.as(owner);
-      await s.query("select public.billing_entity_rules_save($1::jsonb)", [JSON.stringify({ material: trucking, hauling: trucking })]);
+      expect(split).toMatchObject({ pickable: false, ticket_cents: null });
+      expect(split.reason).toMatch(/charges bill from two businesses \(Stone .* and Trucking .*\)\. One invoice bills from one business/);
+      expect((await pgError(make(s, [ta[0].ticket]))).message).toMatch(/cannot be invoiced: This ticket's charges bill from two businesses/);
+      // Tickets each from one business (a ticket on the hauling line itself, so the hauling no longer follows the
+      // material): each pickable alone, refused together.
+      const hh = nextHour();
+      const hl = await planLoad(s, a.id, yesterday, `${hh}:00`, `${hh}:50`, { planned_quantity: "10", unit_code: "ton" });
+      await assign(s, hl.load_id, f.t2, null, f.d2);
       await s.as(office);
-      const one = await make(s, [ta[0].ticket]);
+      const haul = (await s.query<{ r: { ticket_id: string } }>("select public.submit_delivery_ticket($1::jsonb) as r", [JSON.stringify({
+        load_id: hl.load_id, order_line_id: a.haulingLine, delivered_date: yesterday, delivered_time: `${hh}:30`, quantity: "10", unit_code: "ton", external_reference: `SC-${randomUUID().slice(0, 8)}`,
+      })])).rows[0].r.ticket_id;
+      await s.query("select public.review_delivery_ticket($1, 'accept', '')", [haul]);
+      const rows = await candidates(s, { order: a.id });
+      expect(rows.find((x) => x.ticket_id === ta[0].ticket)).toMatchObject({ pickable: true, entity_ids: [stone] });
+      expect(rows.find((x) => x.ticket_id === haul)).toMatchObject({ pickable: true, entity_ids: [trucking] });
+      expect((await pgError(make(s, [ta[0].ticket, haul]))).message).toBe("These tickets bill from two businesses; make one invoice per business.");
+      // One business: the draft comes from it.
+      const one = await make(s, [haul]);
       expect((await s.query<{ n: string }>("select issued_by_entity->>'name' n from public.invoices where id = $1", [one])).rows[0].n).toMatch(/^Trucking/);
     });
   });

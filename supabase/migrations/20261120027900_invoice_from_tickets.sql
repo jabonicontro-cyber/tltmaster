@@ -20,8 +20,9 @@
 --      price on the order, the order's unit, prices checked (financial review M1), a PO when the customer needs one, and
 --      no other charges on the order that are not billed per ticket (fuel surcharge, discounts, flat charges): those
 --      orders are billed as a whole. Each refusal says why in plain words.
---   6. Billing businesses (B89) are not merged: when the lines would bill from two businesses the draft is refused
---      ("make one invoice per business"). Which business bills what is an open owner question (ENT2); no rule is made up.
+--   6. Billing businesses (B89) are not merged: a ticket whose own charges bill from two businesses cannot be picked
+--      (its order is billed as a whole), and tickets of different businesses are refused together ("make one invoice
+--      per business"). Which business bills what on such invoices is an open owner question (ENT2); no rule is made up.
 --   7. The other path stays consistent: an order with tickets on an active ticket invoice cannot be handed off as a
 --      whole, and an invoiced ticket cannot be corrected or voided until its invoice is voided.
 --
@@ -137,7 +138,7 @@ begin
   if exists (select 1 from public.invoice_tickets it where it.order_id = new.order_id and it.company_id = new.company_id and it.active) then
     select o.order_number into v_number from public.orders o where o.id = new.order_id;
     raise exception 'Some tickets of order % are already on an invoice made from tickets, so the order cannot be handed off as a whole. Invoice its other tickets from Tickets ready to invoice, or void that invoice first.', v_number
-      using errcode = '23505';
+      using errcode = 'PT409';
   end if;
   return new;
 end;
@@ -570,6 +571,14 @@ begin
           'billing_entity_name', (select e.name from public.billing_entities e where e.id = v_ent));
         if v_ent is not null and not (v_ent = any (entity_ids)) then entity_ids := entity_ids || v_ent; end if;
       end if;
+      -- One ticket whose own charges bill from two businesses (B89 rules, e.g. material and hauling): never merged on
+      -- one invoice, and not split by a rule nobody decided (ENT2 open): the order is billed as a whole.
+      if cardinality(entity_ids) > 1 then
+        pickable := false;
+        reason := format('This ticket''s charges bill from two businesses (%s). One invoice bills from one business, so bill this order as a whole from Ready to bill.',
+          (select string_agg(e.name, ' and ' order by e.name) from public.billing_entities e where e.id = any (entity_ids)));
+        lines := '[]'::jsonb; delivery := null; ticket_cents := null; taxable_cents := null; delivery_load_id := null; delivery_cents := null;
+      end if;
     end if;
     return next;
   end loop;
@@ -694,7 +703,7 @@ begin
     from public.delivery_tickets t
    where t.id = any (v_ids) and exists (select 1 from public.invoice_tickets it where it.company_id = v_company and it.ticket_number = t.ticket_number and it.active);
   if v_bad is not null then
-    raise exception 'Ticket % is already on an invoice.', v_bad using errcode = '23505';
+    raise exception 'Ticket % is already on an invoice.', v_bad using errcode = 'PT409';
   end if;
   select count(distinct o.customer_id) into v_found
     from public.delivery_tickets t join public.orders o on o.id = t.order_id and o.company_id = t.company_id where t.id = any (v_ids);

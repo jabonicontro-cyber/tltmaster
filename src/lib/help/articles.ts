@@ -1855,6 +1855,37 @@ export const HELP_ARTICLES: HelpArticle[] = [
     reviewed: "2026-11-06",
   },
   {
+    id: "billing-invoice-from-tickets",
+    title: "Make an invoice from the tickets you pick",
+    summary: "Tick delivery tickets of one customer, from any of its orders, and make one invoice draft with a line for each ticket. Nothing is sent until you issue and send it.",
+    category: "tickets-billing",
+    routes: ["/billing/tickets", "/billing/invoices"],
+    permissions: ["billing.view", "billing.manage"],
+    audience: "Office staff and owners who make the invoices, when Taviron issues your invoices.",
+    whatYouSee: [
+      "**Billing → Tickets ready to invoice**: accepted delivery tickets that are not on an invoice yet, grouped by customer, oldest first, with the date, ticket number, order, job site, material, quantity, unit price and amount.",
+      "Tickets that cannot go on an invoice yet say why, for example a price still to be checked, a customer PO that is needed, or an order that also has a surcharge billed on the whole order.",
+      "At the bottom: how many tickets you ticked, from how many orders, and the total before tax, with the delivery included once per load.",
+    ],
+    tasks: [
+      { title: "Make the invoice", steps: ["Open **Billing → Tickets ready to invoice**.", "Narrow the list if you like: customer, order, delivery dates or job site.", "Tick the tickets, or **Select all** for that customer. Tickets of other customers wait for their own invoice.", "Select **Make invoice**. The draft opens on the invoice page: check it, then issue and send it as usual."] },
+      { title: "Take a ticket off again", steps: ["Open the draft invoice.", "Select **Discard draft** (or void an issued invoice with a reason). Its tickets are listed in Tickets ready to invoice again."] },
+    ],
+    prerequisites: [
+      "Taviron issues your invoices (Settings → Invoicing). With QuickBooks, hand orders off from Billing as usual.",
+      "Seeing the list needs billing access; making the invoice needs billing management.",
+    ],
+    troubleshooting: [
+      { problem: "A ticket is not in the list.", fix: "It is still waiting for review in Tickets, it is already on an invoice, or its order was handed off for billing as a whole (invoice it from Billing, Handed off)." },
+      { problem: "\"These tickets bill from two businesses; make one invoice per business.\"", fix: "Your company bills, for example, material and hauling from different businesses. Make one invoice for the tickets of each business." },
+      { problem: "\"The order also charges … which is not billed per ticket.\"", fix: "A percentage, flat or discount charge belongs to the whole order. Bill that order as a whole from Ready to bill." },
+      { problem: "The order cannot be handed off any more.", fix: "Some of its tickets are on an invoice made from tickets. Invoice its other tickets from Tickets ready to invoice, or void that invoice first." },
+    ],
+    next: ["billing-invoices"],
+    related: ["billing-invoices", "billing-delivery-per-mile"],
+    reviewed: "2026-12-28",
+  },
+  {
     id: "billing-delivery-per-mile",
     title: "Delivery charged per mile from the base",
     summary: "Charge delivery for each load by the miles from your dispatch base to the job site, at the rate per mile in your price list. A person adds the charge; nothing is billed by itself.",

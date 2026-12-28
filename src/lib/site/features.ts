@@ -1095,6 +1095,23 @@ export const FEATURES: Feature[] = [
     related: ["wait-times", "invoicing"],
     verified: "2026-11-14",
   },
+  // TKINV1 (2026-12-28): built, not published; publishing is the owner's decision (docs/MARKETING.md).
+  {
+    id: "invoice-from-tickets",
+    name: "Invoices from the tickets you pick",
+    category: "billing",
+    problem: "Customers often want one invoice for a week of deliveries across several jobs, and putting it together ticket by ticket is slow and easy to get wrong.",
+    how: "The office sees every accepted delivery ticket that is not invoiced yet, ticks the ones to bill for one customer, from any of its orders, and makes one draft invoice with a line for each ticket at the order's price. Delivery per mile is added once per load. A ticket can be on one invoice only, and tickets that cannot be billed yet say why.",
+    value: "One accurate invoice per customer for exactly the deliveries they expect, without retyping tickets or billing a load twice.",
+    points: ["One line per ticket: date, ticket number, job site, material, quantity and price", "Tickets from several orders of one customer", "Running total before making the invoice", "Each ticket on one invoice only", "Reasons shown for tickets that cannot be billed yet"],
+    limitations: ["Only when the company issues its invoices in Taviron", "Orders with a surcharge, flat charge or discount on the whole order are billed as a whole", "Tickets billed from two businesses need one invoice per business"],
+    status: "available",
+    published: false,
+    routes: ["/billing/tickets", "/billing/invoices"],
+    screenshots: [],
+    related: ["invoicing", "delivery-per-mile"],
+    verified: "2026-12-28",
+  },
   // DLV1 (2026-12-28): built, not published; publishing is the owner's decision (docs/MARKETING.md).
   {
     id: "delivery-per-mile",

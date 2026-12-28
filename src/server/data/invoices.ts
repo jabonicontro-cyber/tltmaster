@@ -37,11 +37,15 @@ export async function invoicingSettings(): Promise<InvoicingSettings> {
 export interface InvoiceLine {
   line_no: number; kind: string; description: string; unit_code: string | null; quantity: string | null; unit_rate_cents: number | null;
   amount_cents: number; delivered_quantity: string | null; calc_method: string; taxable: boolean;
+  /** Invoices made from tickets (TKINV1, 20261120027900): the ticket a line bills and its details. */
+  ticket_number?: string | null; delivered_on?: string | null; job_site?: string | null; material?: string | null;
+  order_number?: string | null; billed_from?: string | null; for_ticket?: string | null;
 }
 export interface InvoicePayment { id: string; amount_cents: number; received_on: string; method: PaymentMethod; reference: string; note: string; created_at: string; voided_at: string | null; void_reason: string; recorded_by: string | null; customer_payment_id?: string | null }
 export interface Invoice extends InvoiceLite {
   number: string | null;
-  handoff_order_id: string;
+  /** Null for an invoice made from picked tickets (TKINV1), which has no handoff. */
+  handoff_order_id: string | null;
   order_id: string;
   order_number: string;
   customer_po: string;

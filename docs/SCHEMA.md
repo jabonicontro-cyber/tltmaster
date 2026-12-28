@@ -1352,3 +1352,37 @@ page was shown (`PT409`) or the order is handed off) and logs `billing.delivery_
 (`materials.edit`) creates the unit and the charge item once. `demo_delivery_samples()`: demo owner only (see
 docs/DEMO_TENANTS.md). Rollbacks: `supabase/rollbacks/20261120027710_delivery_demo_road_miles.down.sql`, then
 `supabase/rollbacks/20261120027700_delivery_per_mile.down.sql` (delivery order lines, the charge item and its rates stay).
+
+## Invoice from picked tickets (20261120027900, TKINV1, owner 2026-12-28)
+
+An office person ticks accepted delivery tickets of **one customer** (from any of its orders) on Billing → Tickets ready
+to invoice and makes a **draft** invoice: an ordinary row of `invoices`, issued, sent, paid and voided as any other.
+Nothing is issued or sent by making it. Additive and reversible.
+
+| Change | Holds | Read / write |
+| --- | --- | --- |
+| `invoices.source` | `order` (default, every earlier invoice: from a handed-off order) or `tickets`. A ticket invoice has no `handoff_order_id` (now nullable; check `invoices_source_handoff`); `order_id` is its first order, `order_number` lists every order. | Unchanged. |
+| `invoice_orders.handoff_order_id` | Now nullable: one row per order of a ticket invoice (with its total), without a handoff. | Unchanged. |
+| `invoice_tickets` | Which ticket is billed on which invoice: ticket number, order, load, the load whose delivery per mile (DLV1) it carries (`delivery_load_id`), position, amount, `active`. Unique per invoice and ticket; **one active row per ticket number** and **one active delivery per load** (partial unique indexes). Voiding (or discarding) the invoice sets `active = false`. | Read: `billing.view`. Write: only `invoice_create_from_tickets` (audit trigger `invoice_ticket.*`, company guard, read-only guard). |
+
+Functions: `ticket_invoice_candidates(customer, from, to, order, site)` (`billing.view`, base limits) lists accepted
+tickets not on an active invoice and not of an order handed off as a whole, oldest first (at most 1000), each with its
+lines, amounts, the billing businesses its lines bill from, and `pickable` / `reason` in plain words (canceled, handed
+off, already invoiced, price check pending, customer PO needed, line not billed per ticket, unit differs, no price, the
+order also has charges not billed per ticket (percentages, flat or discount lines; DLV1 delivery lines excepted), or the
+ticket's own charges bill from two businesses). `invoice_create_from_tickets(tickets[])` (`billing.manage`; refused
+during a Taviron support visit; Taviron must issue the company's invoices) locks the orders and tickets, re-checks each
+ticket with the same rules, refuses another customer ("One invoice bills one customer"), tickets already invoiced
+(`PT409`) and lines of two billing businesses ("These tickets bill from two businesses; make one invoice per business"),
+and builds one line per ticket at the order line's price (`per_unit`, quantity delivered; the `invoice_lines_check`
+trigger re-computes every amount), a tied line for hauling that follows the material, and the load's delivery per mile
+once per load (from its DLV1 order line when it was added, else from `private.delivery_facts`; never both). Tax per
+order as `invoice_create_combined`. Logs `invoice.created`. The shared computation is `private.ticket_invoice_rows`.
+
+Consistency guards: an order with tickets on an active ticket invoice cannot be handed off as a whole
+(`b_handoff_not_ticket_invoiced` on `billing_handoff_orders`); an invoiced ticket cannot leave `accepted`
+(`d_ticket_on_invoice` on `delivery_tickets`); `delivery_facts` and `delivery_apply` count loads billed on a ticket
+invoice as charged. Ticket invoices have no handoff, so Payments by ticket, the QuickBooks send and the revenue check
+(which follow handoffs) do not list them. Rollback: `supabase/rollbacks/20261120027900_invoice_from_tickets.down.sql`
+(refused while any invoice made from tickets exists).
+

@@ -13,7 +13,7 @@ import { CUSTOMERS as PL_CUSTOMERS, DRIVERS as PL_DRIVERS, STAFF as PL_STAFF, se
 import { removeDuplicateSamples } from "@/server/demo/duplicates";
 import { refreshPrairieLantern } from "@/server/demo/prairie-lantern-refresh";
 import { DEMO_CREDIT_REASON, demoAssign } from "@/server/demo/assign";
-import { CASH_DONT_REMIND_NOTE, CASH_SAMPLE_NOTE, closeOutSample, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, SAMPLE_MATERIAL, SAMPLE_MATERIAL_NOTE, STANDING_JOB_SAMPLE } from "@/server/demo/samples";
+import { CASH_DONT_REMIND_NOTE, CASH_SAMPLE_NOTE, closeOutSample, DEMO_CREDIT_LIMIT_CENTS, ensureFeatureSamples, OWN_DRAFT_PROJECT, PORTAL_NOT_OPENED, PRICE_CHECK_PROJECT, SAMPLE_MATERIAL, SAMPLE_MATERIAL_NOTE, STANDING_JOB_SAMPLE, TICKET_INVOICE_NOTES } from "@/server/demo/samples";
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>) };
 if (existsSync(".dev-stack/keys.env")) {
@@ -718,6 +718,43 @@ describe.skipIf(!available)("demo feature samples", () => {
     expect((await as(dispatcher).rpc("payment_reminder_drafts")).error?.code).toBe("42501");
     expect((await as(dispatcher).from("payment_reminders").select("id")).data).toEqual([]);
   }, 180_000);
+  // Invoice from picked tickets (TKINV1, 20261120027900): two jobs of one customer with accepted tickets to pick, and one
+  // with a fuel surcharge whose tickets say why they cannot be picked; nothing invoiced; Refresh adds nothing more.
+  it("gives Tickets ready to invoice two jobs of one customer to pick from and one ticket that says why not, once", async () => {
+    const orders = async () => (await q<{ id: string; note: string; customer_id: string }>(
+      "select id, job_instructions note, customer_id from public.orders where company_id = $1 and job_instructions = any ($2)", [w.company, Object.values(TICKET_INVOICE_NOTES)])).rows;
+    const first = await orders();
+    expect(first.map((o) => o.note).sort()).toEqual(Object.values(TICKET_INVOICE_NOTES).sort());
+    expect(new Set(first.map((o) => o.customer_id)).size).toBe(1);
+    type Row = { ticket_id: string; order_id: string; pickable: boolean; reason: string | null; ticket_cents: number | null };
+    const rows = ((await as(w.owner).rpc("ticket_invoice_candidates", { p_customer: first[0].customer_id })).data ?? []) as Row[];
+    const of = (note: string) => rows.filter((r) => r.order_id === first.find((o) => o.note === note)!.id);
+    for (const k of ["first", "second"] as const) {
+      expect(of(TICKET_INVOICE_NOTES[k]).length).toBe(2);
+      expect(of(TICKET_INVOICE_NOTES[k]).every((r) => r.pickable && Number(r.ticket_cents) > 0)).toBe(true);
+    }
+    const blocked = of(TICKET_INVOICE_NOTES.surcharge);
+    expect(blocked.length).toBe(2);
+    expect(blocked.every((r) => !r.pickable && /also charges Fuel surcharge, which is not billed per ticket/.test(r.reason ?? ""))).toBe(true);
+    // Neither job is ready to bill as a whole (each still under way), and the sample invoices nothing.
+    const status = ((await as(w.owner).from("billing_order_status").select("order_id, readiness").in("order_id", first.map((o) => o.id))).data ?? []) as Array<{ readiness: string }>;
+    expect(status.some((r) => r.readiness === "ready" || r.readiness === "handed_off")).toBe(false);
+    expect((await q("select 1 from public.invoice_tickets where company_id = $1", [w.company])).rowCount).toBe(0);
+    // The office makes the invoice in the demo as anywhere: one draft, one line per ticket from both jobs.
+    const pick = [...of(TICKET_INVOICE_NOTES.first), ...of(TICKET_INVOICE_NOTES.second)].map((r) => r.ticket_id);
+    const made = await as(w.owner).rpc("invoice_create_from_tickets", { p_tickets: pick });
+    expect(made.error).toBeNull();
+    const inv = await q<{ status: string; n: number }>("select status, jsonb_array_length(lines) n from public.invoices where id = $1", [made.data]);
+    expect(inv.rows[0].status).toBe("draft");
+    expect(inv.rows[0].n).toBeGreaterThanOrEqual(4);
+    // Refresh adds no more sample jobs.
+    await ensureFeatureSamples(as(w.owner), todayIn(TZ));
+    expect((await orders()).length).toBe(3);
+    // Discarding the draft frees the tickets again.
+    expect((await as(w.owner).rpc("invoice_void", { p_invoice: made.data, p_reason: "Demo test: discarded" })).error).toBeNull();
+    expect(((await as(w.owner).rpc("ticket_invoice_candidates", { p_customer: first[0].customer_id })).data as Row[]).filter((r) => pick.includes(r.ticket_id)).length).toBe(4);
+  }, 180_000);
+
   it("a hauling demo gets sample materials with costs at its pits, a markup, a cost increase and profit by material, once", async () => {
     const db = as(w.owner);
     const mats = await q<{ id: string; name: string; is_sample: boolean }>("select id, name, is_sample from public.materials where company_id = $1 and name like '%(sample)' order by name", [w.company]);

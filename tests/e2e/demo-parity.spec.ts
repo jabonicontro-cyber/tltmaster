@@ -247,6 +247,15 @@ test("every demo mode opens its pages and each feature shows sample data", async
         if (role === "owner" || role === "office") await expect(page.getByTestId("fuel-amount").first(), `${role} fuel amounts`).toBeVisible();
         else await expect(page.getByTestId("fuel-amount"), `${role} no fuel amounts`).toHaveCount(0);
       }
+      // Tickets ready to invoice (TKINV1, samples.ts ticketInvoiceSamples): billing modes see the sample customer's
+      // tickets from two jobs to pick, the surcharge job's tickets with their reason, and a running total once ticked.
+      if (role === "owner" || role === "office") {
+        await visit(page, "/billing/tickets");
+        await expect(page.getByTestId("ticket-row").first(), `${role} tickets to invoice`).toBeVisible();
+        await expect(page.getByTestId("not-pickable-reason").filter({ hasText: /also charges Fuel surcharge/ }).first(), `${role} reason not pickable`).toBeVisible();
+        await page.getByRole("checkbox", { name: /^Ticket / }).and(page.locator(":enabled")).first().check();
+        await expect(page.getByTestId("selection-summary"), `${role} running total`).toContainText(/1 ticket from 1 order · \$[\d,]+\.\d\d before tax/);
+      }
       // Modes that drive see a day with loads on My Day.
       if (role === "driver" || role === "multi") {
         await visit(page, "/driver");

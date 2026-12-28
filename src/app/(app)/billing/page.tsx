@@ -92,6 +92,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         actions={
           <>
             <ButtonLink href="/billing/leaks" variant="secondary" size="sm">Revenue check</ButtonLink>
+            {invoicing.installed && invoicing.issuer === "taviron" && <ButtonLink href="/billing/tickets" variant="secondary" size="sm">Tickets ready to invoice</ButtonLink>}
             {invoicing.installed && <ButtonLink href="/billing/invoices" variant="secondary" size="sm">Invoices</ButtonLink>}
             {invoicing.installed && <ButtonLink href="/billing/cash" variant="secondary" size="sm">Cash coming in</ButtonLink>}
             <ButtonLink href="/billing/payments" variant="secondary" size="sm">Payments by ticket</ButtonLink>
