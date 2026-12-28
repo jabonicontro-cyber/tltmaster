@@ -67,6 +67,8 @@ import { invoicingSettings } from "@/server/data/invoices";
 import { telematicsStatus } from "@/server/data/telematics";
 import { waitTimeSettings } from "@/server/data/wait-times";
 import { WaitTimeForm } from "@/components/settings/wait-time-form";
+import { TripTimeForm } from "@/components/settings/trip-time-form";
+import { tripTimeSettings } from "@/server/data/trip-times";
 import { env } from "@/server/env";
 import { TelematicsSettingsForm } from "@/components/fleet/telematics";
 import { saveBillingTolerance, saveCreditHoldSettings, saveInvoiceDetails } from "../billing/invoices/actions";
@@ -261,7 +263,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   } else if ((COST_TABS as readonly string[]).includes(tab)) {
     content = <CostsTab tab={tab as CostTab} access={access} today={today} timeZone={timezone} />;
   } else if (tab === "dispatch") {
-    const [rules, health, wait] = await Promise.all([documentRules(), supabase.from("company_settings").select("truck_health_rules").maybeSingle(), waitTimeSettings()]);
+    const [rules, health, wait, trip] = await Promise.all([documentRules(), supabase.from("company_settings").select("truck_health_rules").maybeSingle(), waitTimeSettings(), tripTimeSettings()]);
     content = (
       <>
         <CardHeader
@@ -284,6 +286,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         />
         <CardBody>
           {wait.installed ? <WaitTimeForm freeMinutes={wait.freeMinutes} canEdit={can(access, "settings.manage")} /> : <p className="text-sm text-muted">Wait times need a database update that has not been installed yet.</p>}
+        </CardBody>
+        <CardHeader
+          title="Running-late notes"
+          description="Taviron learns how long each part of a trip usually takes (loading, driving out, unloading, driving back) from 5 recorded trips on. When a truck is this much longer than usual in the part it is in, dispatch gets a quiet note in Alerts and on the board. A note only: nothing is changed or blocked."
+        />
+        <CardBody>
+          {trip.installed ? <TripTimeForm lateMinutes={trip.lateMinutes} canEdit={can(access, "settings.manage")} /> : <p className="text-sm text-muted">Running-late notes need a database update that has not been installed yet.</p>}
         </CardBody>
       </>
     );

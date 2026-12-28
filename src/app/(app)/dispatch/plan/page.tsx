@@ -16,6 +16,10 @@ import { getOptimizationPlan, getUpcomingOpenLoadDays } from "@/server/data/opti
 import { businessToday } from "@/server/data/settings";
 import { rolesPhrase } from "@/lib/permission-words";
 import { rolesWith } from "@/server/permission-holders";
+import { TripTimesForDay, type DayJob } from "@/components/dispatch/trip-times-day";
+import { tripEstimates } from "@/server/data/trip-times";
+import { createClient } from "@/server/supabase/server";
+import type { SmartLoad } from "@/lib/dispatch/smart";
 
 export const metadata = { title: "Plan the day" };
 
@@ -42,6 +46,8 @@ export default async function PlanTheDayPage({ searchParams }: { searchParams: P
   const upcoming = !("error" in plan) && plan.input.loads.length === 0
     ? await getUpcomingOpenLoadDays(today, addDays(today, 14)).then((d) => d.filter((x) => x.date !== date)).catch(() => null)
     : [];
+  // Learned trip times for the day's jobs (CYC1): estimates to plan with, never an assignment.
+  const { jobs, trips } = "error" in plan ? { jobs: [] as DayJob[], trips: {} } : await dayJobs(plan.input.loads).catch(() => ({ jobs: [] as DayJob[], trips: {} }));
   const otherBack = params.back && returnTarget(params.back) && !/^\/dispatch(?:[?#]|$)/.test(params.back) ? params.back : null;
   const ai = { state: gate.state, label: GATE_LABELS[gate.state], canRun: gate.canRun, reasons: can(access, "settings.manage") ? gate.reasons : null };
 
@@ -124,6 +130,28 @@ export default async function PlanTheDayPage({ searchParams }: { searchParams: P
           priorities={{ ...priorities }}
         />
       )}
+      <div className="mt-5"><TripTimesForDay jobs={jobs} trips={trips} /></div>
     </>
   );
+}
+
+/** The day's open loads grouped by order, with each order's delivery hours and its learned trip times. */
+async function dayJobs(loads: SmartLoad[]) {
+  const byOrder = new Map<string, DayJob>();
+  for (const l of loads) {
+    const j = byOrder.get(l.order_id);
+    if (j) j.loads += 1;
+    else byOrder.set(l.order_id, { orderId: l.order_id, orderNumber: l.order_number, customerName: l.customer_name, site: l.site, loads: 1, windowStart: null, windowEnd: null });
+  }
+  const ids = [...byOrder.keys()];
+  if (!ids.length) return { jobs: [] as DayJob[], trips: {} };
+  const [trips, windows] = await Promise.all([
+    tripEstimates(ids),
+    (await createClient()).from("orders").select("id, window_start, window_end").in("id", ids),
+  ]);
+  for (const w of (windows.data ?? []) as Array<{ id: string; window_start: string | null; window_end: string | null }>) {
+    const j = byOrder.get(w.id);
+    if (j) { j.windowStart = w.window_start; j.windowEnd = w.window_end; }
+  }
+  return { jobs: [...byOrder.values()], trips };
 }

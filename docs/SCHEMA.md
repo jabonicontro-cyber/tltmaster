@@ -1391,3 +1391,30 @@ Ticket invoices have no handoff, so Payments by ticket, the QuickBooks send and 
 (which follow handoffs) do not list them. Rollback: `supabase/rollbacks/20261120027900_invoice_from_tickets.down.sql`
 (refused while any invoice made from tickets exists).
 
+## Learned trip times (20261120027800, CYC1, owner 2026-12-28)
+
+Learned from `load_stop_times` (pickup and site Arrived / Left) and the load's active assignment (truck); nothing new is
+recorded by drivers. Pit = the pickup row's `location_id`, else `orders.pickup_location_id`; job site = `orders.site_id`,
+else the typed address (`private.trip_site_key`). Parts: load (left − arrived at the pickup), drive_out (site arrived −
+pickup left), unload (left − arrived at the site), drive_back (the same truck's next pickup arrival at the same pit −
+site left, within 6 hours). Last 90 days, the 50 most recent per part, parts under 1 minute or over 6 hours left out,
+median; a part is null under 5 trips and the round trip only when all four have 5. Trucks-for-the-day orders, canceled
+loads and freight stops are not learned from. Additive.
+
+| Table | Holds | Read / write |
+| --- | --- | --- |
+| `trip_time_settings` | Per company: `late_minutes` (10 to 180, default 30): how far past the usual time a part must run before dispatch gets a note. Audited (`audit_row_change`, `trip_times.settings`). | Read: members. Write: `trip_time_save_settings` (`settings.manage`). |
+| `trip_late_notes` | One running-late note per load and part (`unique (load_id, part)`: never repeated): title, when the part started, the usual minutes and trips, minutes over, the alert raised, `cleared_at` when the part ended. | Read: `dispatch.view`, only notes of loads in the caller's bases (restrictive `trip_late_notes_base_access`). Write: the running-late check only. |
+| `trip_late_runs` | When the company's check last ran (throttle, 2 minutes). | Read: members. Write: the check only. |
+
+| Function | Who | Does |
+| --- | --- | --- |
+| `trip_times()` | `dispatch.view` | Every pit and job site with trips: per part trips and minutes, round trip, the fewest trips among its parts, last trip. Only orders of the caller's bases (`order_base_ok`). |
+| `trip_estimates(orders[])` | `dispatch.view` | For up to 500 of the company's orders (the caller's bases): the order's pit (its pickup, else the pit its loads last recorded) and job site with that pair's times; nulls when unknown. |
+| `trip_late_check()` | `dispatch.view` | At most every 2 minutes per company, skipped while read-only (PAY1): clears notes whose part ended and adds a note (and an alert `dispatch.running_late` to `dispatch.edit` holders, the company's priority capped at Action required) for each part of today's trips now longer than usual + `late_minutes`. Returns the notes added. |
+| `trip_late_check_all()` | service role | The same for every active company (pg_cron every 5 minutes when installed). |
+| `trip_time_save_settings(minutes)` | `settings.manage` | Validates 10 to 180, saves, logs `trip_times.settings`. |
+| `demo_trip_time_samples(note)` | demo owner | Recorded times for the demo's sample trip orders (instructions = note) and today's sample load (notes = note); only loads without times. |
+
+A trigger on `load_stop_times` (`trip_late_on_stop`) clears a note as soon as a recorded time ends its part (never stops
+the tap). Rollback: `supabase/rollbacks/20261120027800_trip_times.down.sql` (recorded stop times stay).

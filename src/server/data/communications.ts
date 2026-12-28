@@ -1,4 +1,5 @@
 import "server-only";
+import { runLateCheck } from "@/server/data/trip-times";
 import type { ConversationKind, Presence, Priority, WorkStatus } from "@/lib/communications";
 import { createClient } from "@/server/supabase/server";
 import { hrefShown } from "@/lib/modules";
@@ -71,7 +72,8 @@ export async function loadCommunicationsHome() {
     fail("conversations", inbox.error);
   }
   // Escalation, document checks, workspace archiving and retention run while people use the app (no scheduler exists).
-  const [hk, release] = await Promise.all([supabase.rpc("comm_housekeeping"), supabase.rpc("comm_release_deferred")]);
+  // Running-late notes (CYC1) are raised by the same kind of throttled check; refused quietly without dispatch.view.
+  const [hk, release] = await Promise.all([supabase.rpc("comm_housekeeping"), supabase.rpc("comm_release_deferred"), runLateCheck()]);
   if (hk.error && !missing(hk.error)) console.error("Communications housekeeping failed", { code: hk.error.code, message: hk.error.message });
   if (release.error && !missing(release.error)) console.error("Catch-up release failed", { code: release.error.code });
   const [directory, notifications] = await Promise.all([loadDirectory(), loadNotifications()]);

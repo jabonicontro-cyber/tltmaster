@@ -78,6 +78,9 @@ const TENANT_TABLES = [
   // TKINV1 (20261120027900): the tickets an invoice made from tickets bills, read with billing.view; written only by
   // invoice_create_from_tickets (billing.manage) and the void trigger.
   "invoice_tickets",
+  // CYC1 (20261120027800): the running-late setting read by members; notes read with dispatch.view; the check's throttle.
+  // Written only by trip_time_save_settings (settings.manage) and the running-late check.
+  "trip_time_settings", "trip_late_notes", "trip_late_runs",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
@@ -647,6 +650,15 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // from require_company(), needs billing.view and a base of the caller (my_bases), and reads only that company's orders
   // through private.billing_line_charges (invoker, not callable by app users).
   "public.billing_charges",
+  // Learned trip times (CYC1, 20261120027800; tests/db/trip-times.test.ts): trip_times, trip_estimates and trip_late_check
+  // take the company from require_company() and need dispatch.view (reads limited to the caller's bases through
+  // order_base_ok); trip_estimates reads only that company's orders. trip_time_save_settings: settings.manage.
+  // demo_trip_time_samples: the demo owner only (demo_owner_company). The private helpers act on the company their
+  // callers pass (never a caller's argument) and are not callable by app users; trip_late_check_all is service role only;
+  // the stop-time trigger acts on the row's own company.
+  "public.trip_times", "public.trip_estimates", "public.trip_late_check", "public.trip_late_check_all", "public.trip_time_save_settings",
+  "public.demo_trip_time_samples", "private.trip_legs", "private.trip_part_samples", "private.trip_pairs", "private.trip_running",
+  "private.trip_late_sweep", "private.trip_late_on_stop",
 ];
 
 /**

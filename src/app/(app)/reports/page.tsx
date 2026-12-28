@@ -198,7 +198,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         title="Reports"
         description={`Measured from your own records, ${formatDate(from)} – ${formatDate(to)}. Nothing here is estimated; where data is missing, the report says so.`}
-        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}{(can(access, "orders.view") || can(access, "billing.view")) && <ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>}{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}</span>}
+        actions={<span className="flex flex-wrap gap-2">{canSeeCosts(access) && <ButtonLink href="/reports/profit" variant="secondary">Profit</ButtonLink>}{(can(access, "orders.view") || can(access, "billing.view")) && <ButtonLink href="/reports/customers" variant="secondary">Customer insights</ButtonLink>}{can(access, "billing.view") && !off.includes("billing") && <ButtonLink href="/reports/what-if" variant="secondary">What if</ButtonLink>}{dispatchOn && <ButtonLink href="/reports/wait-times" variant="secondary">Wait times</ButtonLink>}{dispatchOn && can(access, "dispatch.view") && <ButtonLink href="/reports/trip-times" variant="secondary">Trip times</ButtonLink>}</span>}
       />
       <form className="mb-6 flex flex-wrap items-end gap-x-3 gap-y-4" aria-label="Period">
         <nav aria-label="Periods" className="flex gap-1 rounded-full bg-ink/[0.05] p-1">
