@@ -255,6 +255,40 @@ end;
 $function$;
 
 
+-- revert_billing_handoff as 20261016000100 defined it.
+create or replace function public.revert_billing_handoff(p_handoff_order_id uuid, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_company uuid;
+  v_h       public.billing_handoff_orders%rowtype;
+  v_batch   text;
+  v_number  text;
+  v_reason  text := private.clean_text(p_reason, 500, 'Reason');
+begin
+  perform private.require_permission('billing.manage');
+  v_company := private.require_company();
+  select * into v_h from public.billing_handoff_orders where id = p_handoff_order_id and company_id = v_company for update;
+  if not found then raise exception 'Handoff not found.'; end if;
+  if v_h.reverted_at is not null then
+    raise exception 'This handoff was already undone.' using errcode = 'PT409';
+  end if;
+  if length(v_reason) = 0 then raise exception 'Enter the reason for undoing the handoff.'; end if;
+
+  update public.billing_handoff_orders set reverted_at = now(), reverted_by = auth.uid(), revert_reason = v_reason
+  where id = v_h.id;
+  select batch_number into v_batch from public.billing_handoffs where id = v_h.handoff_id;
+  select order_number into v_number from public.orders where id = v_h.order_id;
+  perform private.log_event('billing.handoff_undone', 'order', v_h.order_id,
+    format('Billing handoff undone (batch %s): %s', v_batch, v_reason),
+    jsonb_build_object('handoff_id', v_h.handoff_id, 'batch_number', v_batch));
+  return jsonb_build_object('order_id', v_h.order_id, 'order_number', v_number, 'batch_number', v_batch);
+end;
+$$;
+
 alter table public.invoices drop constraint if exists invoices_source_handoff;
 alter table public.invoices drop column if exists source;
 alter table public.invoices alter column handoff_order_id set not null;

@@ -396,6 +396,52 @@ end;
 $function$;
 
 -- -----------------------------------------------------------------------------
+-- 3b. Undoing a handoff that is already invoiced (security review TKINV1, 2026-12-28)
+-- -----------------------------------------------------------------------------
+-- revert_billing_handoff (20261016000100) as before, plus: refused while the handoff is on an active invoice or was
+-- really sent to QuickBooks (a send in progress included; simulated demo sends do not count). Undoing it then would
+-- let the same work be invoiced again, by order or from its tickets. Void the invoice first.
+create or replace function public.revert_billing_handoff(p_handoff_order_id uuid, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_company uuid;
+  v_h       public.billing_handoff_orders%rowtype;
+  v_batch   text;
+  v_number  text;
+  v_reason  text := private.clean_text(p_reason, 500, 'Reason');
+begin
+  perform private.require_permission('billing.manage');
+  v_company := private.require_company();
+  select * into v_h from public.billing_handoff_orders where id = p_handoff_order_id and company_id = v_company for update;
+  if not found then raise exception 'Handoff not found.'; end if;
+  if v_h.reverted_at is not null then
+    raise exception 'This handoff was already undone.' using errcode = 'PT409';
+  end if;
+  if exists (select 1 from public.invoice_orders io where io.handoff_order_id = v_h.id and io.company_id = v_company and io.active) then
+    raise exception 'This order is already on an invoice. Void the invoice first, then undo the handoff.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.accounting_invoice_sends ais
+              where ais.handoff_order_id = v_h.id and ais.company_id = v_company and ais.status in ('sent', 'sending') and not ais.simulated) then
+    raise exception 'This order was sent to QuickBooks as an invoice. Void that invoice in QuickBooks first; the handoff cannot be undone here.' using errcode = '22023';
+  end if;
+  if length(v_reason) = 0 then raise exception 'Enter the reason for undoing the handoff.'; end if;
+
+  update public.billing_handoff_orders set reverted_at = now(), reverted_by = auth.uid(), revert_reason = v_reason
+  where id = v_h.id;
+  select batch_number into v_batch from public.billing_handoffs where id = v_h.handoff_id;
+  select order_number into v_number from public.orders where id = v_h.order_id;
+  perform private.log_event('billing.handoff_undone', 'order', v_h.order_id,
+    format('Billing handoff undone (batch %s): %s', v_batch, v_reason),
+    jsonb_build_object('handoff_id', v_h.handoff_id, 'batch_number', v_batch));
+  return jsonb_build_object('order_id', v_h.order_id, 'order_number', v_number, 'batch_number', v_batch);
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
 -- 4. The rule, in one place: what each ticket would bill, or why it cannot be picked (internal)
 -- -----------------------------------------------------------------------------
 -- For the given tickets of a company: the ticket's lines (its own line, and a hauling line that follows the material),
@@ -475,6 +521,12 @@ begin
       reason := 'The order is canceled.';
     elsif exists (select 1 from public.billing_handoff_orders h where h.order_id = r.oid and h.company_id = p_company and h.reverted_at is null) then
       reason := 'This order was handed off for billing as a whole. Invoice it from Billing, Handed off.';
+    -- Defence in depth (security review TKINV1): an order already invoiced as a whole, or really sent to QuickBooks,
+    -- stays billed as a whole even if its handoff was marked undone some other way.
+    elsif exists (select 1 from public.invoice_orders io where io.order_id = r.oid and io.company_id = p_company and io.active and io.handoff_order_id is not null)
+       or exists (select 1 from public.accounting_invoice_sends ais join public.billing_handoff_orders h on h.id = ais.handoff_order_id
+                   where h.order_id = r.oid and ais.company_id = p_company and ais.status in ('sent', 'sending') and not ais.simulated) then
+      reason := 'This order is already on an invoice as a whole. Its tickets cannot go on another invoice.';
     elsif r.tstatus <> 'accepted' then
       reason := 'This ticket is not accepted yet. Review it first.';
     elsif exists (select 1 from public.invoice_tickets it where it.company_id = p_company and it.ticket_number = r.tnum and it.active) then
@@ -623,6 +675,9 @@ begin
        and o.status not in ('draft', 'canceled')
        and private.order_base_ok(o)
        and not exists (select 1 from public.billing_handoff_orders h where h.order_id = o.id and h.company_id = v_company and h.reverted_at is null)
+       and not exists (select 1 from public.invoice_orders io where io.order_id = o.id and io.company_id = v_company and io.active and io.handoff_order_id is not null)
+       and not exists (select 1 from public.accounting_invoice_sends ais join public.billing_handoff_orders h on h.id = ais.handoff_order_id
+                        where h.order_id = o.id and ais.company_id = v_company and ais.status in ('sent', 'sending') and not ais.simulated)
        and not exists (select 1 from public.invoice_tickets it where it.company_id = v_company and it.ticket_number = t.ticket_number and it.active)
        and (p_customer is null or o.customer_id = p_customer)
        and (p_order is null or o.id = p_order)

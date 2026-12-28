@@ -1382,7 +1382,12 @@ order as `invoice_create_combined`. Logs `invoice.created`. The shared computati
 Consistency guards: an order with tickets on an active ticket invoice cannot be handed off as a whole
 (`b_handoff_not_ticket_invoiced` on `billing_handoff_orders`); an invoiced ticket cannot leave `accepted`
 (`d_ticket_on_invoice` on `delivery_tickets`); `delivery_facts` and `delivery_apply` count loads billed on a ticket
-invoice as charged. Ticket invoices have no handoff, so Payments by ticket, the QuickBooks send and the revenue check
+invoice as charged. **Undo handoff** (`revert_billing_handoff`, redefined here, security review 2026-12-28) is refused
+while the handoff is on an active invoice ("Void the invoice first, then undo the handoff") or was really sent to
+QuickBooks (`accounting_invoice_sends` `sent`/`sending`, not simulated); and an order with an active whole-order invoice
+or such a send is never offered or accepted for a ticket invoice, even if its handoff was marked undone. Known gap: the
+revenue check's "voided invoice not replaced" finding follows handoffs, so a voided ticket invoice is not listed there.
+Ticket invoices have no handoff, so Payments by ticket, the QuickBooks send and the revenue check
 (which follow handoffs) do not list them. Rollback: `supabase/rollbacks/20261120027900_invoice_from_tickets.down.sql`
 (refused while any invoice made from tickets exists).
 

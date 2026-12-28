@@ -281,6 +281,55 @@ describe("invoice draft from picked tickets", () => {
     });
   });
 
+  it("an invoiced handoff cannot be undone, and its tickets never go on a second invoice (security review)", async () => {
+    await withSession(async (s) => {
+      const { office, today, yesterday, f } = await setUp(s);
+      /** A delivered order, completed, checked, handed off and invoiced as a whole (a draft). */
+      const invoiced = async () => {
+        const o = await scheduledOrder(s, office, addDays(today, -2), addDays(today, 5), addDays(today, -2));
+        const t = await deliver(s, office, o, ["20", "18.5"], f, yesterday);
+        await s.as(office);
+        await s.query("select public.set_order_status($1, 'in_progress', '')", [o.id]);
+        await s.query("select public.set_order_status($1, 'completed', '')", [o.id]);
+        const st = (await s.query<{ exceptions_fingerprint: string | null }>("select exceptions_fingerprint from public.billing_order_status where order_id = $1", [o.id])).rows[0];
+        if (st?.exceptions_fingerprint) await s.query("select public.acknowledge_billing_exceptions($1, $2, 'Test')", [o.id, st.exceptions_fingerprint]);
+        await s.query("select public.hand_off_orders($1::uuid[], '', '', $2)", [[o.id], randomUUID()]);
+        const handoff = (await s.query<{ id: string }>("select id from public.billing_handoff_orders where order_id = $1 and reverted_at is null", [o.id])).rows[0].id;
+        const inv = (await s.query<{ id: string }>("select public.invoice_create($1) as id", [handoff])).rows[0].id;
+        return { order: o, tickets: t, handoff, inv };
+      };
+      const a = await invoiced();
+
+      // Undo is refused while the invoice is active, in plain words; nothing changes.
+      expect(await pgError(s.query("select public.revert_billing_handoff($1, 'Wrong order')", [a.handoff])))
+        .toMatchObject({ code: "22023", message: "This order is already on an invoice. Void the invoice first, then undo the handoff." });
+      expect((await s.query("select 1 from public.billing_handoff_orders where id = $1 and reverted_at is null", [a.handoff])).rowCount).toBe(1);
+
+      // A real QuickBooks send also blocks Undo, even with the invoice voided; a simulated (demo) send does not.
+      await s.query("select public.invoice_void($1, 'Test: wrong price')", [a.inv]);
+      await s.asAdmin();
+      const send = (await s.query<{ id: string }>("insert into public.accounting_invoice_sends (company_id, handoff_order_id, status, simulated) values ($1, $2, 'sent', false) returning id", [TOP_LINE, a.handoff])).rows[0].id;
+      await s.as(office);
+      expect((await pgError(s.query("select public.revert_billing_handoff($1, 'Wrong order')", [a.handoff]))).message).toMatch(/^This order was sent to QuickBooks as an invoice/);
+      await s.asAdmin();
+      await s.query("update public.accounting_invoice_sends set simulated = true where id = $1", [send]);
+
+      // Voided, no real send: Undo works, and the tickets can then be picked.
+      await s.as(office);
+      await s.query("select public.revert_billing_handoff($1, 'Wrong order')", [a.handoff]);
+      expect((await candidates(s, { order: a.order.id })).map((c) => c.pickable)).toEqual([true, true]);
+
+      // Defence in depth: with the handoff marked undone some other way while its invoice is active, the order's
+      // tickets are not offered and a ticket invoice is refused.
+      const b = await invoiced();
+      await s.asAdmin();
+      await s.query("update public.billing_handoff_orders set reverted_at = now(), revert_reason = 'test: forced' where id = $1", [b.handoff]);
+      await s.as(office);
+      expect((await candidates(s, { order: b.order.id })).length).toBe(0);
+      expect((await pgError(make(s, [b.tickets[0].ticket]))).message).toMatch(/cannot be invoiced: This order is already on an invoice as a whole/);
+    });
+  });
+
   it("delivery per mile: its own line per load, once, and never charged again on the order", async () => {
     await withSession(async (s) => {
       const { office, today, yesterday, f } = await setUp(s);
@@ -407,8 +456,11 @@ describe("invoice draft from picked tickets", () => {
       await s.query(sql(`supabase/rollbacks/${MIGRATION}.down.sql`));
       expect((await s.query("select 1 from pg_class where relname = 'invoice_tickets'")).rowCount).toBe(0);
       expect((await s.query("select is_nullable from information_schema.columns where table_name = 'invoices' and column_name = 'handoff_order_id'")).rows[0].is_nullable).toBe("NO");
+      // Undo handoff is restored as it was (no invoice check).
+      expect((await s.query<{ g: boolean }>("select position('Void the invoice first' in prosrc) > 0 g from pg_proc where proname = 'revert_billing_handoff'")).rows[0].g).toBe(false);
       await s.query(sql(`supabase/migrations/${MIGRATION}.sql`));
       expect((await s.query("select 1 from pg_class where relname = 'invoice_tickets'")).rowCount).toBe(1);
+      expect((await s.query<{ g: boolean }>("select position('Void the invoice first' in prosrc) > 0 g from pg_proc where proname = 'revert_billing_handoff'")).rows[0].g).toBe(true);
     });
   });
 });
