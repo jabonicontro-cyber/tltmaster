@@ -34,6 +34,7 @@ import { HoursLink } from "./hours-link";
 import { ClosedDayPrompt, useClosedDay } from "@/components/ui/closed-day-prompt";
 import { closedDayLabels, type ClosedDay } from "@/lib/closed-days";
 import { formatUnitQuantity } from "@/lib/units";
+import { durationLabel as durationText, estimateLabel, expectedBackTime, tripSentence, type LateNote, type TripTimes } from "@/lib/dispatch/trip-times";
 
 const DISPATCHABLE = ["scheduled", "dispatched", "in_progress", "partially_completed"];
 /** Drag payload type for drivers and trucks dragged onto a load (B85). */
@@ -62,7 +63,7 @@ function describeBooking(a: ActiveAssignment, lk: Lookup) {
   return load ? `${timeRange(load)} · ${order?.order_number ?? "order"} load ${load.load_number}` : "another load";
 }
 
-export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false, closedDays = [], now = null }: { /** When the page was read (ISO): loads that have ended are not counted as needing a truck, as on the Command Center. */ now?: string | null; /** The company's closed days (CD1): the date fields say so; the database refuses work on them. */ closedDays?: ClosedDay[]; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
+export function DispatchBoard({ tripTimes = {}, lateNotes = {}, day, restrictions = null, enterLabel = "Enter delivery ticket", suggestions = {}, canEdit, canEnterTickets = false, focusLoadId = null, bases = [], faces = {}, urgentOrderIds = [], health = {}, creditHolds = {}, hoursLink = false, closedDays = [], now = null }: { /** Learned trip times (CYC1) by order id: an estimate line on the order and each load. */ tripTimes?: Record<string, TripTimes>; /** Open running-late notes (CYC1) by load id: quiet, never blocking. */ lateNotes?: Record<string, LateNote[]>; /** When the page was read (ISO): loads that have ended are not counted as needing a truck, as on the Command Center. */ now?: string | null; /** The company's closed days (CD1): the date fields say so; the database refuses work on them. */ closedDays?: ClosedDay[]; /** The viewer may open Fleet → Locations and hours: the hours confirmation links to it. */ hoursLink?: boolean; day: DispatchDay; /** The shown date's restrictions (B1): shop, reports, documents, time off, shifts. */ restrictions?: DayRestrictions | null; /** "Enter delivery ticket" in the company's words ("Enter BOL" for freight). */ enterLabel?: string; /** Suggested crew per load id (B136). */ suggestions?: Record<string, CrewSuggestion>; /** Credit holds (B128) by order id: a badge on the order; assigning asks for a reason. */ creditHolds?: Record<string, string>; /** Truck health (B93) by truck id: shown beside the truck, never blocks. */ health?: Record<string, { level: "watch" | "at_risk"; reasons: string[] }>; canEdit: boolean; canEnterTickets?: boolean; focusLoadId?: string | null; /** Active bases; the base filter shows only with two or more. */ bases?: BaseOption[]; faces?: Record<string, Face>; /** Orders with an open urgent flag: their cards get the red edge. */ urgentOrderIds?: string[] }) {
   const router = useRouter();
   // Opened from the command center: bring the affected load into view.
   useEffect(() => {
@@ -276,6 +277,8 @@ export function DispatchBoard({ day, restrictions = null, enterLabel = "Enter de
                 order={o}
                 urgent={urgentOrderIds.includes(o.id)}
                 creditHold={creditHolds[o.id] ?? null}
+                trip={tripTimes[o.id] ?? null}
+                lateNotes={lateNotes}
                 problems={problems}
                 stopsRoute={day.routes?.[o.id] ?? null}
                 routeOpen={routeOrder === o.id}
@@ -485,6 +488,8 @@ function OrderCard({
   order: o,
   urgent,
   creditHold,
+  trip = null,
+  lateNotes = {},
   problems,
   stopsRoute,
   routeOpen,
@@ -519,6 +524,10 @@ function OrderCard({
   order: OrderListRow;
   urgent: boolean;
   creditHold: string | null;
+  /** Learned trip times for the order's pit and job site (CYC1): an estimate, labelled. */
+  trip?: TripTimes | null;
+  /** Open running-late notes by load id (CYC1). */
+  lateNotes?: Record<string, LateNote[]>;
   /** Loads whose truck or trailer cannot run that day, by load id. */
   problems: ReadonlyMap<string, EquipmentProblem>;
   /** The order's stops as one line (MK2), shown instead of the job site. */
@@ -549,6 +558,7 @@ function OrderCard({
   const outsideSchedule = !o.scheduled_start || o.scheduled_start > date || (o.scheduled_end ?? o.scheduled_start) < date;
   const site = [o.site_label || o.site_line1, o.site_city].filter(Boolean).join(", ");
   const window = o.window_start && o.window_end ? `${formatTime(o.window_start)} – ${formatTime(o.window_end)}` : null;
+  const tripLine = tripSentence(trip, { start: o.window_start, end: o.window_end });
   // The load a driver or truck is being dragged over (B85 drag and drop).
   const [dropTarget, setDropTarget] = useState<string | null>(null);
 
@@ -585,6 +595,7 @@ function OrderCard({
             {o.contact_name && <span>{o.contact_name}</span>}
           </div>
           {o.material_summary && <p className="text-sm">{o.material_summary}</p>}
+          {tripLine && <p className="text-sm text-muted" data-testid="trip-estimate">{tripLine}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={routeOpen ? "dark" : "secondary"} icon={<Navigation className="size-4" />} onClick={onRoute} aria-pressed={routeOpen} aria-label={`Route for ${o.order_number}`}>
@@ -686,6 +697,17 @@ function OrderCard({
                     </p>
                   )}
                   {l.notes && <p className="mt-1 text-sm text-muted">{l.notes}</p>}
+                  {!canceled && !truckDay && trip?.roundTripMinutes && trip.roundTripTrips && expectedBackTime(l.start_time, trip.roundTripMinutes) && (
+                    <p className="mt-1 text-xs text-muted" data-testid="load-trip-estimate">
+                      Back at the pit about {formatTime(expectedBackTime(l.start_time, trip.roundTripMinutes))} if it starts on time. {estimateLabel(trip.roundTripTrips)}.
+                    </p>
+                  )}
+                  {(lateNotes[l.id] ?? []).map((n) => (
+                    <p key={n.part} role="status" data-testid="running-late" className="mt-1 flex items-start gap-1.5 text-sm font-medium text-amber-800">
+                      <Clock className="mt-0.5 size-4 shrink-0" aria-hidden />
+                      <span>{n.title}. <span className="font-normal text-muted">Usually {durationText(n.usualMinutes)}, {estimateLabel(n.trips).toLowerCase()}. A note only.</span></span>
+                    </p>
+                  ))}
                   <LoadTickets
                     enterLabel={enterLabel}
                     tickets={loadTickets}

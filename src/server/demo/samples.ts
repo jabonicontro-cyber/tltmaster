@@ -219,6 +219,10 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   // shows at least one load delivered without a ticket, one ticket waiting for review and one truck for the day not
   // released, so Close today has open items to fix or carry over. Each part only while today has none of its kind.
   note("close-out day", await closeOutSample(db, today, result.notes));
+  // Learned trip times (CYC1, 20261120027800), after the day's assignments: a few past days of trips at two pits and
+  // job sites (enough to learn from), one pair with too few trips, and a truck at a job site longer than usual today, so
+  // dispatch sees estimates and a running-late note. Through the normal order, dispatch and ticket paths; times once.
+  note("trip times", await tripTimeSamples(db, today, result.notes));
   // Pickups (UX7): open orders load at one of the demo's quarries or plants, so drivers see "Load at" with Navigate.
   // Orders numbered …5 are left without one (the "Not set" case). An existing pickup is never changed.
   note("order pickups", await orderPickups(db));
@@ -2725,6 +2729,123 @@ async function supportSampleReply(db: Db): Promise<number> {
   if (missing(error)) return 0;
   if (error) throw new Error(`Demo samples (support reply): ${error.message}`);
   return 1;
+}
+
+/** The instructions on the trip-time sample orders (CYC1), and the note on today's sample load. */
+export const TRIP_SAMPLE_NOTE = "Demo: sample trips for learned trip times (fictional).";
+
+/**
+ * Learned trip times (CYC1): sample trip history for the demo, through the real order, dispatch and ticket paths, then
+ * their recorded times through public.demo_trip_time_samples (demo owner only). Three past orders on weekdays more than
+ * two weeks back (so no other sample day is touched): the first pit and job site 3 days of 4 loads, a second 2 days of 4,
+ * a third one day of 3 (fewer than 5 trips: "not enough trips yet"); each day's loads on one truck, one after another,
+ * tickets entered and accepted. And one load of today at the first job site, at the site longer than usual, for the
+ * running-late note. The history is made once per 60 days and today's load once per day; a second run adds nothing.
+ * Aggregate demos only (freight stops are not learned from). Nothing before 20261120027800 is installed.
+ */
+async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<number> {
+  if ((await demoIndustry(db)) === "freight") return 0;
+  const probe = await db.from("trip_time_settings").select("company_id").limit(1);
+  if (missing(probe.error)) return 0;
+  const pits = ((await db.from("company_locations").select("id, kind, name").eq("active", true).in("kind", ["quarry", "plant"]).order("name")).data ?? []) as Array<{ id: string; kind: string }>;
+  const places = [...pits.filter((p) => p.kind === "quarry"), ...pits.filter((p) => p.kind !== "quarry")];
+  if (!places.length) {
+    notes.push("Trip times: no quarry or plant in the demo to learn from");
+    return 0;
+  }
+  const holds = await db.rpc("customer_credit_holds", { p_customers: null });
+  const held = new Set(((holds.error ? [] : holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
+  const tmpl = await billingTemplate(db, held);
+  if (!tmpl) return 0;
+  type Site = { customer_id: string; site_label: string | null; site_line1: string | null; site_city: string | null; customers: { po_required: boolean } | null };
+  const seen = new Set<string>();
+  const sites = (((await db.from("orders").select("customer_id, site_label, site_line1, site_city, customers(po_required)").not("site_line1", "is", null).neq("site_line1", "").order("order_number").limit(200)).data ?? []) as unknown as Site[])
+    .filter((o) => o.customers && !o.customers.po_required && !held.has(o.customer_id))
+    .filter((o) => { const k = `${o.site_line1}|${o.site_city}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, 3);
+  if (!sites.length) return 0;
+  const site = (i: number) => sites[i % sites.length];
+  const pit = (i: number) => places[i % places.length].id;
+  const { src } = tmpl;
+  const trucks = ((await db.from("trucks").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>;
+  const drivers = ((await db.from("drivers").select("id").eq("active", true).order("name")).data ?? []) as Array<{ id: string }>;
+  const trailers = [null, ...(((await db.from("trailers").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>).map((x) => x.id)];
+  const qty = 12;
+  let n = 0;
+
+  const newOrder = async (s: Site, pickup: string, from: string, to: string) => {
+    const o = (await must("trip sample order", db.rpc("save_order_draft", { p_payload: {
+      customer_id: s.customer_id, order_date: from, project_name: `${s.site_label || s.site_line1} · ${src.description}`,
+      job_instructions: TRIP_SAMPLE_NOTE, site_label: s.site_label, site_line1: s.site_line1, site_city: s.site_city,
+      lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(qty * 12), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
+    } }))) as { order_id: string; order_number: string };
+    await must("pickup", db.rpc("set_order_pickup", { p_order: o.order_id, p_location: pickup }));
+    await must("confirm", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "confirmed", p_note: "" }));
+    await must("schedule", db.rpc("update_order_schedule", { p_order_id: o.order_id, p_expected_edit_seq: null, p_payload: { scheduled_start: from, scheduled_end: to } }));
+    await must("scheduled", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "scheduled", p_note: "" }));
+    const lineId = (((await must("line", db.from("order_lines").select("id").eq("order_id", o.order_id).limit(1))) as Array<{ id: string }>)[0]).id;
+    return { ...o, lineId };
+  };
+  // A load assigned to the crew that took the day's first load, else to the first crew the dispatch rules accept.
+  type Crew = { truck: string; driver: string; trailer: string | null };
+  const assignTo = async (loadId: string, crew: Crew | null): Promise<Crew | null> => {
+    if (crew && !(await demoAssign(db, { p_load_id: loadId, p_truck_id: crew.truck, p_trailer_id: crew.trailer, p_driver_id: crew.driver, p_note: "" })).error) return crew;
+    for (const tr of trucks) for (const d of drivers) for (const trailer of trailers) {
+      if (!(await demoAssign(db, { p_load_id: loadId, p_truck_id: tr.id, p_trailer_id: trailer, p_driver_id: d.id, p_note: "" })).error) return { truck: tr.id, driver: d.id, trailer };
+    }
+    return null;
+  };
+
+  const recent = await db.from("orders").select("id").eq("job_instructions", TRIP_SAMPLE_NOTE).lt("scheduled_start", today).gte("scheduled_end", addDays(today, -60)).limit(1);
+  if (!recent.error && !(recent.data ?? []).length) {
+    // Six weekdays, the newest 16 days back.
+    const days: string[] = [];
+    for (let d = addDays(today, -16); days.length < 6; d = addDays(d, -1)) if (![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) days.push(d);
+    days.reverse(); // oldest first
+    const plan: Array<{ pair: number; days: string[]; loads: number }> = [
+      { pair: 0, days: days.slice(0, 3), loads: 4 },
+      { pair: 1, days: days.slice(3, 5), loads: 4 },
+      { pair: 2, days: days.slice(5, 6), loads: 3 },
+    ];
+    for (const p of plan) {
+      const o = await newOrder(site(p.pair), pit(p.pair === 2 ? 0 : p.pair), p.days[0], p.days[p.days.length - 1]);
+      for (const day of p.days) {
+        let crew: Crew | null = null;
+        for (let k = 0; k < p.loads; k++) {
+          const start = 6 * 60 + 30 + k * 100;
+          const saved = await db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: day, start_time: hhmm(start), end_time: hhmm(start + 60), planned_quantity: String(qty), unit_code: src.unit_code } });
+          if (saved.error) break; // e.g. a closed day: the rules decide
+          const loadId = (saved.data as { load_id: string }).load_id;
+          crew = await assignTo(loadId, crew);
+          if (!crew) {
+            await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: "Demo: no truck free for this sample trip." });
+            break;
+          }
+          const ticket = ((await must("trip sample ticket", db.rpc("submit_delivery_ticket", { p_payload: { load_id: loadId, order_line_id: o.lineId, delivered_date: day, delivered_time: hhmm(start + 60), quantity: String(qty), unit_code: src.unit_code, external_reference: `DEMO-${o.order_number}-${day.slice(5).replace("-", "")}-${k + 1}` } }))) as { ticket_id: string }).ticket_id;
+          await must("accept", db.rpc("review_delivery_ticket", { p_ticket_id: ticket, p_action: "accept", p_note: "" }));
+          n++;
+        }
+      }
+    }
+  }
+
+  // Today: one load at the first pit and job site, started two hours ago, unloading longer than usual.
+  const todays = await db.from("order_loads").select("id").eq("load_date", today).eq("notes", TRIP_SAMPLE_NOTE).limit(1);
+  if (!todays.error && !(todays.data ?? []).length) {
+    const tz = (((await db.from("company_settings").select("timezone").maybeSingle()).data ?? null) as { timezone?: string | null } | null)?.timezone || "America/Chicago";
+    const start = Math.max(0, minutesNow(tz) - 120);
+    const o = await newOrder(site(0), pit(0), today, today);
+    const saved = await db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: today, start_time: hhmm(start), end_time: hhmm(Math.min(start + 180, 23 * 60 + 59)), planned_quantity: String(qty), unit_code: src.unit_code, notes: TRIP_SAMPLE_NOTE } });
+    if (!saved.error) {
+      const loadId = (saved.data as { load_id: string }).load_id;
+      if (await assignTo(loadId, null)) n++;
+      else await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: "Demo: no truck free for this sample trip." });
+    }
+  }
+  const { data, error } = await db.rpc("demo_trip_time_samples", { p_note: TRIP_SAMPLE_NOTE });
+  if (missing(error)) return n;
+  if (error) throw new Error(`Demo samples (trip times): ${error.message}`);
+  return n + Number(data ?? 0);
 }
 
 async function rpcCount(db: Db, fn: string): Promise<number> {

@@ -42,6 +42,7 @@ import { PrepareStandingJobs } from "@/components/orders/prepare-standing-jobs";
 import { timeOffWaitingRow } from "@/lib/time-off-waiting";
 import { timeOffWaitingForMe } from "@/server/data/time-off-waiting";
 import { requireAccess } from "@/server/auth";
+import { runLateCheck } from "@/server/data/trip-times";
 import { appModeLanding, isAppMode } from "@/server/app-mode";
 import { getModulesOff } from "@/server/modules";
 import { permissionModuleOn } from "@/lib/modules";
@@ -156,6 +157,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // ticket review. Opening the page also runs the owners' reminder check (the daily jobs run once a day). An app-level
   // row like the ones above; nothing shown if it cannot be read (before the update).
   const closeOutP = ops && (has("dispatch.edit") || has("tickets.review")) ? runCloseOutReminder().then(() => loadCloseOutGlance()) : Promise.resolve(null);
+  // Running-late notes (CYC1): the throttled check runs while dispatch uses the app; its notes appear in Alerts.
+  const lateCheckP = has("dispatch.view") ? runLateCheck().catch(() => undefined) : Promise.resolve();
   const [attention, activity, people, names, layout, quotes, customers, fleet, driver, outlook, speed, weather, leaks, support, money] = await Promise.all([
     ops ? loadOverview({ kind, mine, page, hidden, mineLimit: 5 }) : Promise.resolve(null),
     loadActivity(access, activityPage),
@@ -316,6 +319,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     const tanksDueRow = tankCheckDueRow(await tanksDueP);
     const standingRow = standingConfirmRow(await standingP);
     const closeRow = closeOutRow(await closeOutP);
+    await lateCheckP;
     const appRows = [closeRow, standingRow, priceRow, costRow, fuelRow, tanksDueRow, timeOffRow].filter((r): r is AttentionKindRow => Boolean(r));
     const kindRows: AttentionKindRow[] = s
       ? EXCEPTION_KINDS.filter((k) => (s.by_kind[k] ?? 0) > 0)

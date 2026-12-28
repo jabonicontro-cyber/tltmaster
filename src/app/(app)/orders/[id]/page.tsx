@@ -32,6 +32,8 @@ import { OrderStopsPanel } from "@/components/orders/order-stops-panel";
 import { haulsAggregate, industryOf } from "@/lib/industry";
 import { stopsSummary } from "@/lib/orders/stops";
 import { OrderPickup } from "@/components/orders/order-pickup";
+import { partsLine, tripSentence } from "@/lib/dispatch/trip-times";
+import { tripEstimates } from "@/server/data/trip-times";
 import { getOrderReadiness } from "@/server/data/billing";
 import { getOrderUrgency } from "@/server/data/urgency";
 import { OrderProgress } from "@/components/orders/order-progress";
@@ -62,7 +64,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const { back, base_saved: baseSaved, base_error: baseError, pickup_saved: pickupSaved, pickup_error: pickupError, move: moveParam } = await searchParams;
   // Everything that needs only the order's id is read together (each reader still applies row-level security and the
   // permission checks below); what depends on the order or its loads follows in one more step.
-  const [bases, orderBase, pickup, stops, companySettings, jobType, docs, detail, { timezone, today }, dispatch, readiness, urgency, origin] = await Promise.all([
+  const [bases, orderBase, pickup, stops, companySettings, jobType, docs, detail, { timezone, today }, dispatch, readiness, urgency, origin, trips] = await Promise.all([
     baseOptions(), recordBase("orders", id), getOrderPickup(id), getOrderStops(id), getSettings().catch(() => null), getOrderJobType(id), getOrderDocuments(id),
     getOrderDetail(id),
     businessToday(),
@@ -70,7 +72,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     can(access, "billing.view") ? getOrderReadiness(id) : Promise.resolve(null),
     getOrderUrgency(id),
     getOrderOrigin(id),
+    // Learned trip times (CYC1): the typical round trip from the order's pit, an estimate; dispatch.view only.
+    can(access, "dispatch.view") ? tripEstimates([id]).catch(() => ({} as Awaited<ReturnType<typeof tripEstimates>>)) : Promise.resolve({} as Awaited<ReturnType<typeof tripEstimates>>),
   ]);
+  const trip = trips[id] ?? null;
   // Stops (MK2): shown for companies that haul freight, and on any order that already lists stops.
   const showStops = stops.installed && (industryOf(companySettings?.industry) !== "aggregate" || stops.stops.length > 0);
   if (!detail) notFound();
@@ -460,6 +465,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   },
                   // A freight order names its pickups as stops (MK2): the quarry/yard pickup picker is for aggregate hauls.
                   ...(pickup.installed && (haulsAggregate(companySettings?.industry) || pickup.pickupId) ? [{ label: "Pickup", value: <OrderPickup orderId={id} pickupId={pickup.pickupId} locations={pickup.locations} canEdit={can(access, "orders.edit")} />, wide: true }] : []),
+                  ...(tripSentence(trip, { start: order.window_start, end: order.window_end }) ? [{
+                    label: "Trip time",
+                    value: (
+                      <span data-testid="order-trip-estimate">
+                        {tripSentence(trip, { start: order.window_start, end: order.window_end })}
+                        {trip?.roundTripMinutes ? <span className="mt-0.5 block text-xs text-muted">{partsLine(trip)}</span> : null}
+                      </span>
+                    ),
+                    wide: true,
+                  }] : []),
                   { label: "Project", value: order.project_name },
                   { label: customer.is_broker ? "Broker load #" : "Customer PO", value: order.customer_po || (customer.po_required ? <Badge tone="amber">Required: not entered</Badge> : "") },
                   { label: "Payment terms", value: billTo?.payment_terms ?? customer.payment_terms },

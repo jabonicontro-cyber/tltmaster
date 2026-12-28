@@ -37,6 +37,7 @@ import { rolesWith } from "@/server/permission-holders";
 import { closedDaysOrEmpty } from "@/server/data/closed-days";
 import { closedDayLabels, type ClosedDay } from "@/lib/closed-days";
 import { ClosedDayBanner } from "@/components/dispatch/closed-day-banner";
+import { openLateNotes, runLateCheck, tripEstimates } from "@/server/data/trip-times";
 
 export const metadata = { title: "Dispatch" };
 
@@ -189,7 +190,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     }
   }
   const dayOrders = day.orders as Array<{ id: string; customer_id?: string | null }>;
-  const [faces, holds, urgentCrews] = await Promise.all([
+  const [faces, holds, urgentCrews, tripTimes, lateNotes] = await Promise.all([
     // Faces for every driver on the board or in a proposal (larger fleets: put a face to a name).
     facesForDrivers(day.drivers.map((d) => d.id)),
     // Credit holds (B128) for this day's customers: a badge on their orders (assigning asks for a reason).
@@ -197,6 +198,10 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     // The urgent orders' trucks and drivers already on the board (walkthrough D7), so the card says it and offers
     // "Mark truck assigned" without leaving the board. Read with the person's session; empty when it cannot be read.
     urgent?.length ? loadUrgentCrews(urgent.map((u) => u.order_id)).catch(() => ({ crews: {}, open: {} })) : Promise.resolve({ crews: {}, open: {} }),
+    // Learned trip times (CYC1): the typical round trip of each order's pit and job site, an estimate, labelled.
+    view === "board" ? tripEstimates(dayOrders.map((o) => o.id)).catch(() => ({})) : Promise.resolve({}),
+    // Running-late notes (CYC1): the check runs first (throttled in the database), then the open notes for the day's loads.
+    view === "board" ? runLateCheck().then(() => openLateNotes(day.loads.map((l) => l.id))).catch(() => ({})) : Promise.resolve({}),
   ]);
   const creditHoldByOrder = Object.fromEntries(dayOrders.flatMap((o) => { const h = o.customer_id ? holds.get(o.customer_id) : undefined; return h ? [[o.id, creditHoldSentence(`${h.name} is ${holdSummary(h)}`)]] : []; }));
   // Smart Dispatch's panel covers today through the chosen period (the plans above may reach further for the board).
@@ -262,7 +267,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
             <span className="font-semibold">No pre-trip inspection yet:</span> {noPreTrip.map((t) => `Truck ${t.unit}`).join(", ")}. They can still run; remind the driver. <Link href="/fleet/inspections" className="font-semibold underline">Inspections</Link>
           </p>
         )}
-        <DispatchBoard enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} closedDays={closedDays} now={new Date().toISOString()} />
+        <DispatchBoard tripTimes={tripTimes} lateNotes={lateNotes} enterLabel={(await getWords()).enter} day={day} restrictions={restrictions} suggestions={suggestions} creditHolds={creditHoldByOrder} health={Object.fromEntries((health?.rows ?? []).filter((r) => r.level !== "good").map((r) => [r.truck_id, { level: r.level as "watch" | "at_risk", reasons: r.reasons }]))} bases={bases} faces={faces} urgentOrderIds={urgent?.map((u) => u.order_id) ?? []} canEdit={can(access, "dispatch.edit")} canEnterTickets={can(access, "tickets.edit")} hoursLink={can(access, "fleet.view")} focusLoadId={load && /^[0-9a-f-]{36}$/i.test(load) ? load : null} closedDays={closedDays} now={new Date().toISOString()} />
       </div>
       <div className="mt-5">
         {unscheduled === null ? (
