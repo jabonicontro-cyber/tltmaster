@@ -3,6 +3,7 @@
 // parts over 6 hours or with a tap missing left out; dispatch.view only, other companies see nothing; the running-late
 // setting is settings.manage, validated and audited; one quiet note per load part, never repeated, cleared when the part
 // ends; demo samples refused for real companies and idempotent; the rollback is tested.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -148,6 +149,42 @@ describe("trip times", () => {
       expect((await pgError(s.query("select public.demo_trip_time_samples('Demo: trip times (test)')"))).code).toBe("42501");
     });
   });
+
+  it("a dispatcher limited to one base cannot read another base's running-late notes", async () => {
+    await withSession(async (s) => {
+      await s.asAdmin();
+      const v = (await s.query<{ id: string }>("select id from private.platform_plan_versions where plan_key = 'growth' order by version desc limit 1")).rows[0].id;
+      await s.query("insert into private.company_lifecycle (company_id, plan_version_id) values ($1, $2) on conflict (company_id) do update set plan_version_id = excluded.plan_version_id", [TOP_LINE, v]);
+      await s.query("update public.dispatch_bases set active = false where company_id = $1 and not is_default", [TOP_LINE]);
+      const north = (await s.query<{ id: string }>("insert into public.dispatch_bases (company_id, code, name) values ($1, $2, 'North yard (test)') returning id", [TOP_LINE, `N${randomUUID().slice(0, 5).toUpperCase()}`])).rows[0].id;
+      const main = (await s.query<{ id: string }>("select id from public.dispatch_bases where company_id = $1 and is_default", [TOP_LINE])).rows[0].id;
+      const owner = await s.createUser("owner");
+      const today = await businessToday(s);
+      const atNorth = await scheduledOrder(s, owner, today, today, today);
+      const atMain = await scheduledOrder(s, owner, today, today, today);
+      await s.as(owner);
+      const northLoad = await planLoad(s, atNorth.id, today, "07:00", "08:00");
+      const mainLoad = await planLoad(s, atMain.id, today, "07:00", "08:00");
+      await s.asAdmin();
+      await s.query("update public.orders set base_id = $1 where id = $2", [north, atNorth.id]);
+      await s.query("update public.orders set base_id = $1 where id = $2", [main, atMain.id]);
+      for (const l of [northLoad, mainLoad]) {
+        await s.query(
+          `insert into public.trip_late_notes (company_id, load_id, part, title, started_at, usual_minutes, trips, minutes_over)
+           values ($1, $2, 'unload', 'Unloading at Test Site: 35 min longer than usual', now() - interval '1 hour', 20, 5, 35)`,
+          [TOP_LINE, l.load_id]);
+      }
+      const dispatcher = await s.createUser("dispatcher");
+      await s.query("insert into public.base_members (company_id, user_id, base_id) values ($1, $2, $3)", [TOP_LINE, dispatcher, main]);
+      // Read straight from the table, as PostgREST would: only the main base's note.
+      await s.as(dispatcher);
+      expect((await s.query("select 1 from public.trip_late_notes where load_id = $1", [northLoad.load_id])).rowCount).toBe(0);
+      expect((await s.query("select 1 from public.trip_late_notes where load_id = $1", [mainLoad.load_id])).rowCount).toBe(1);
+      // The owner (every base) reads both.
+      await s.as(owner);
+      expect((await s.query("select 1 from public.trip_late_notes where load_id = any($1)", [[northLoad.load_id, mainLoad.load_id]])).rowCount).toBe(2);
+    });
+  }, 60_000);
 
   it("demo samples give a demo trips to learn from and one running-late load, once", async () => {
     await withSession(async (s) => {

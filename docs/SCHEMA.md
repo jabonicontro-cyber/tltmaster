@@ -1338,7 +1338,7 @@ loads and freight stops are not learned from. Additive.
 | Table | Holds | Read / write |
 | --- | --- | --- |
 | `trip_time_settings` | Per company: `late_minutes` (10 to 180, default 30): how far past the usual time a part must run before dispatch gets a note. Audited (`audit_row_change`, `trip_times.settings`). | Read: members. Write: `trip_time_save_settings` (`settings.manage`). |
-| `trip_late_notes` | One running-late note per load and part (`unique (load_id, part)`: never repeated): title, when the part started, the usual minutes and trips, minutes over, the alert raised, `cleared_at` when the part ended. | Read: `dispatch.view`. Write: the running-late check only. |
+| `trip_late_notes` | One running-late note per load and part (`unique (load_id, part)`: never repeated): title, when the part started, the usual minutes and trips, minutes over, the alert raised, `cleared_at` when the part ended. | Read: `dispatch.view`, only notes of loads in the caller's bases (restrictive `trip_late_notes_base_access`). Write: the running-late check only. |
 | `trip_late_runs` | When the company's check last ran (throttle, 2 minutes). | Read: members. Write: the check only. |
 
 | Function | Who | Does |

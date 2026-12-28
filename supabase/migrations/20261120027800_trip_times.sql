@@ -75,6 +75,10 @@ create policy trip_time_settings_read on public.trip_time_settings for select to
   using (company_id = (select private.current_company_id()));
 create policy trip_late_notes_read on public.trip_late_notes for select to authenticated
   using (company_id = (select private.current_company_id()) and (select private.has_permission('dispatch.view')));
+-- Dispatch bases: a dispatcher limited to some bases reads only the notes of loads they may see (order_loads is
+-- itself limited to the orders of the caller's bases, order_loads_base_access); the same pattern as the load tables.
+create policy trip_late_notes_base_access on public.trip_late_notes as restrictive for select to authenticated
+  using ((select private.base_unrestricted()) or exists (select 1 from public.order_loads l where l.id = load_id));
 create policy trip_late_runs_read on public.trip_late_runs for select to authenticated
   using (company_id = (select private.current_company_id()));
 
