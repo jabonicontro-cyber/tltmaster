@@ -344,9 +344,9 @@ function LineCard({ line: l, index, options, canCosts, errors, read, onChange, o
       </div>
       <fieldset className="mt-4">
         <legend className="mb-1.5 text-sm font-medium text-ink">Where it goes</legend>
-        <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-full bg-ink/[0.05] p-1" role="radiogroup">
+        <div className="grid gap-1 rounded-control bg-ink/[0.05] p-1 sm:flex sm:w-fit sm:rounded-full" role="radiogroup">
           {(Object.keys(DISPOSITION_LABEL) as Disposition[]).map((d) => (
-            <label key={d} className={cn("flex h-10 cursor-pointer items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors pointer-coarse:h-11",
+            <label key={d} className={cn("flex h-10 cursor-pointer items-center justify-center rounded-control px-4 sm:rounded-full text-sm font-semibold whitespace-nowrap transition-colors pointer-coarse:h-11",
               l.disposition === d ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink")}>
               <input type="radio" name={id("disposition")} value={d} checked={l.disposition === d} onChange={() => onChange({ disposition: d })} className="sr-only" />
               <span className="pill-text">{DISPOSITION_LABEL[d]}</span>
