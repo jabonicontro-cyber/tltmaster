@@ -1095,6 +1095,23 @@ export const FEATURES: Feature[] = [
     related: ["wait-times", "invoicing"],
     verified: "2026-11-14",
   },
+  // DLV1 (2026-12-28): built, not published; publishing is the owner's decision (docs/MARKETING.md).
+  {
+    id: "delivery-per-mile",
+    name: "Delivery charged per mile from the base",
+    category: "billing",
+    problem: "Delivery is priced by how far the job site is from the yard, and working the miles out by hand for every order is slow and easy to get wrong.",
+    how: "The company keeps a list of towns with the one-way miles from each dispatch base, and each job site can be put in a town. Miles typed on an order come first, then the town, then truck road miles from the base when routing is on. The rate per mile lives in the price lists, so a customer can have their own. The billing page shows the delivery for each delivered load in plain words, and billing adds it to the order.",
+    value: "Every delivered load carries the right delivery charge, and an order with no miles says so instead of going out without it.",
+    points: ["Towns with miles from each dispatch base", "One way or round trip, set once for the company", "Rate per mile from the standard or the customer's price list", "Miles missing is shown with the next step", "Each load charged once, added by a person"],
+    limitations: ["Road miles need road routing switched on and a location for the base and the job site", "Not added once the order is handed off to billing", "Not used for trucks billed by the hour"],
+    status: "available",
+    published: false,
+    routes: ["/settings", "/billing", "/orders"],
+    screenshots: [],
+    related: ["invoicing", "detention-charges"],
+    verified: "2026-12-28",
+  },
   {
     id: "price-check",
     name: "Typed prices checked before billing",

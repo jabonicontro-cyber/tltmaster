@@ -14,6 +14,7 @@ import { pgError, pool, sampleIds, TOP_LINE, withSession, type Session } from ".
 afterAll(() => pool.end());
 
 const MIGRATION = "20261120027700_delivery_per_mile";
+const FOLLOW_UP = "20261120027710_delivery_demo_road_miles";
 const sql = (path: string) => readFileSync(join(__dirname, "../..", path), "utf8").replace(/^\s*begin;\s*$/m, "").replace(/^\s*commit;\s*$/m, "");
 
 type Facts = {
@@ -70,6 +71,9 @@ describe("delivery per mile from the base", () => {
       const order = await deliveredOrder(s, office, owner, 2);
       await s.asAdmin();
       const base = (await s.query<{ id: string; name: string }>("select id, name from public.dispatch_bases where company_id = $1 and is_default", [TOP_LINE])).rows[0];
+      // Start from a company without delivery (browser runs on the shared database leave theirs; rolled back here).
+      await s.query("delete from public.price_list_entries where charge_item_id in (select id from public.charge_items where company_id = $1 and code = 'DELIVERY_MILE')", [TOP_LINE]);
+      await s.query("update public.charge_items set active = false where company_id = $1 and code = 'DELIVERY_MILE'", [TOP_LINE]);
 
       // Not set up: no card, nothing to charge. Setting up is for people who edit the catalog; idempotent.
       await s.as(office);
@@ -253,6 +257,8 @@ describe("delivery per mile from the base", () => {
   it("demo samples: refused for a real company, added once in a demo", async () => {
     await withSession(async (s) => {
       const owner = await s.createUser("owner");
+      await s.asAdmin();
+      const topLineTowns = (await s.query("select 1 from public.delivery_towns where company_id = $1", [TOP_LINE])).rowCount;
       await s.as(owner);
       expect((await pgError(s.query("select public.demo_delivery_samples()"))).code).toBe("42501");
 
@@ -261,8 +267,25 @@ describe("delivery per mile from the base", () => {
       await s.query("update public.companies set is_demo = true, demo_kind = 'prospect' where id = $1", [demo]);
       const demoOwner = await s.createUser("owner", { companyId: demo });
       await s.as(demoOwner);
+      // A demo base without a location (as in the seeded demos), and two recent job sites with a location.
+      await s.asAdmin();
+      const base = (await s.query<{ id: string }>("select id from public.dispatch_bases where company_id = $1 and is_default", [demo])).rows[0]?.id
+        ?? (await s.query<{ id: string }>("insert into public.dispatch_bases (company_id, code, name, is_default) values ($1, 'MAIN', 'Main base', true) returning id", [demo])).rows[0].id;
+      await s.query("update public.dispatch_bases set latitude = null, longitude = null where id = $1", [base]);
+      const cust = (await s.query<{ id: string }>("insert into public.customers (company_id, customer_number, name) values ($1, 'C-DLV', 'Sample Customer (test)') returning id", [demo])).rows[0].id;
+      const sites: string[] = [];
+      for (const [n, lat] of [[1, 41.1], [2, 41.2], [3, 41.3]] as const) {
+        const site = (await s.query<{ id: string }>("insert into public.customer_sites (company_id, customer_id, label, line1, latitude, longitude) values ($1, $2, $3, '1 Sample Rd', $4, -87.5) returning id", [demo, cust, `Site ${n}`, lat])).rows[0].id;
+        sites.push(site);
+        await s.query("insert into public.orders (company_id, customer_id, order_number, order_date, site_id, base_id) values ($1, $2, $3, current_date - $4::int, $5, $6)", [demo, cust, `DLV-${n}`, n, site, base]);
+      }
+      await s.as(demoOwner);
       const added = (await s.query<{ n: number }>("select public.demo_delivery_samples() as n")).rows[0].n;
-      expect(added).toBeGreaterThanOrEqual(4);
+      expect(added).toBeGreaterThanOrEqual(6);
+      // Site 1 in Millbrook, site 2 automatic sample miles (no base location: a fictional 22 mi), site 3 nothing.
+      expect((await s.query<{ site_id: string }>("select site_id from public.site_delivery_towns")).rows.map((r) => r.site_id)).toEqual([sites[0]]);
+      expect((await s.query<{ site_id: string; miles: string; source: string }>("select site_id, miles::text, source from public.site_road_miles")).rows)
+        .toEqual([{ site_id: sites[1], miles: "22.0", source: "sample" }]);
       expect((await s.query<{ n: number }>("select public.demo_delivery_samples() as n")).rows[0].n).toBe(0);
       const towns = (await s.query<{ name: string; is_sample: boolean }>("select name, is_sample from public.delivery_towns order by name")).rows;
       expect(towns.map((t) => t.name)).toEqual(["Cedar Hollow", "Millbrook", "Prairie Bend"]);
@@ -271,18 +294,22 @@ describe("delivery per mile from the base", () => {
       expect(rate).toEqual([{ rate_cents: "400" }]);
       // Nothing was written outside the demo.
       await s.asAdmin();
-      expect((await s.query("select 1 from public.delivery_towns where company_id = $1", [TOP_LINE])).rowCount).toBe(0);
+      expect((await s.query("select 1 from public.delivery_towns where company_id = $1", [TOP_LINE])).rowCount).toBe(topLineTowns);
     });
   });
 
   it("the rollback removes the feature and the migration applies again", async () => {
     await withSession(async (s) => {
       await s.asAdmin();
+      await s.query(sql(`supabase/rollbacks/${FOLLOW_UP}.down.sql`));
+      expect((await s.query("select is_nullable from information_schema.columns where table_name = 'site_road_miles' and column_name = 'base_latitude'")).rows[0].is_nullable).toBe("NO");
       await s.query(sql(`supabase/rollbacks/${MIGRATION}.down.sql`));
       expect((await s.query("select to_regclass('public.delivery_towns') as t")).rows[0].t).toBeNull();
       expect((await s.query("select 1 from pg_proc where proname = 'order_delivery'")).rowCount).toBe(0);
       await s.query(sql(`supabase/migrations/${MIGRATION}.sql`));
       expect((await s.query("select to_regclass('public.delivery_towns')::text as t")).rows[0].t).toBe("delivery_towns");
+      await s.query(sql(`supabase/migrations/${FOLLOW_UP}.sql`));
+      expect((await s.query("select is_nullable from information_schema.columns where table_name = 'site_road_miles' and column_name = 'base_latitude'")).rows[0].is_nullable).toBe("YES");
     });
   });
 });

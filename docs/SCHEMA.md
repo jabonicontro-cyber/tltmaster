@@ -1324,3 +1324,31 @@ The read-only mode (PAY1) keeps `load_stop_auto`, `load_stop_auto_undo`, `driver
 `driver_location_set` open for drivers (`private.billing_open_path`). Rollback:
 `supabase/rollbacks/20261120027500_phone_location.down.sql` (removes the phone rows of `vehicle_positions` with the
 added columns; recorded stop times stay).
+
+## Delivery per mile from the base (20261120027700, 20261120027710, DLV1, owner 2026-12-28)
+
+Delivery is charged **per load**: one-way miles from the order's dispatch base to the job site (doubled when the company
+charges round trip) times the rate per mile of the charge item "Delivery (per mile)" (code `DELIVERY_MILE`, unit `mile`)
+in the price lists (customer list before standard, `private.resolve_price`, at the order date). Additive; every table has
+`company_id`, RLS, the company guard, the audit trigger and the read-only guard (PAY1).
+
+| Table | Holds | Read / write |
+| --- | --- | --- |
+| `delivery_settings` | Per company: `trip` `one_way` (default) or `round_trip`. | Read: members. Write: `delivery_save_settings` (`settings.manage`, audited). |
+| `delivery_towns` | Towns delivered to: name, state, optional location, `active`, `is_sample` (demo). Unique per company by name and state, case ignored. | Read: members. Write: `delivery_town_save` (`pricing.edit`). |
+| `delivery_town_miles` | One-way miles (0 < miles ≤ 1000) from each dispatch base to a town. | Read: members. Write: `delivery_town_set_miles` (`pricing.edit`; empty removes). |
+| `site_delivery_towns` | The town of a saved job site (one per site). | Read: members. Write: `site_set_delivery_town` (`pricing.edit`). |
+| `order_delivery_miles` | One-way miles typed for one order, with a note. | Read: `orders.view` or `billing.view`. Write: `order_set_delivery_miles` (`billing.manage`; `log_event` `delivery.miles_typed` / `delivery.miles_cleared`). |
+| `site_road_miles` | Automatic truck road miles from a base to a site: the miles only, `source` (`road` from the routing provider, `sample` in a demo only), the coordinates they were computed for and the date; never the provider's answer. Used only while both coordinates are unchanged. The base coordinates may be empty for a `sample` row only (20261120027710: demo bases usually have no location). | Read: members. Write: `record_site_road_miles` (service role only; the server, after asking the provider). |
+| `delivery_load_charges` | Which delivered loads were charged, by which order line (each load once). | Read: `orders.view` or `billing.view`. Write: `delivery_apply`. |
+
+Miles, most specific first: typed on the order, the job site's town (its miles from the order's base), stored road
+miles. None of them: status `miles_missing`, no charge, and the next step. `private.delivery_facts(company, order)` is the
+one computation; `order_delivery(order)` (`orders.view` or `billing.view`, base limits apply) returns it with the money
+fields removed unless the person may see sales money (`private.sales_money_ok`). `delivery_apply(order, expected_cents)`
+(`billing.manage`) adds one order line for the delivered loads not charged yet (unit `mile`, quantity = miles × loads,
+the list rate, `price_source` customer or standard; refused when nothing is to charge, the amount changed since the
+page was shown (`PT409`) or the order is handed off) and logs `billing.delivery_added`. `delivery_setup()`
+(`materials.edit`) creates the unit and the charge item once. `demo_delivery_samples()`: demo owner only (see
+docs/DEMO_TENANTS.md). Rollbacks: `supabase/rollbacks/20261120027710_delivery_demo_road_miles.down.sql`, then
+`supabase/rollbacks/20261120027700_delivery_per_mile.down.sql` (delivery order lines, the charge item and its rates stay).
