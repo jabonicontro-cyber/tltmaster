@@ -67,7 +67,7 @@ begin
     (select s.updated_at < v_to from public.payroll_settings s where s.company_id = v_co),
     (select bool_or(a.details -> 'before' is not null and jsonb_typeof(a.details -> 'before') = 'object') from public.audit_events a
       where a.company_id = v_co and a.occurred_at >= v_from and a.occurred_at < v_to and a.entity_type = 'payroll_settings');
-  for r in select (b.name like '%(demo)') as demo_name, (b.city = 'Fictional City' and b.region = 'ZZ') as fictional_address,
+  for r in select (b.name ilike '%demo%') as demo_name, (b.city = 'Fictional City' and b.region = 'ZZ') as fictional_address,
                   (b.updated_at >= v_to) as edited_since, b.is_default, b.active, count(*) as n
              from public.billing_entities b where b.company_id = v_co and b.created_at >= v_from and b.created_at < v_to
             group by 1, 2, 3, 4, 5 loop
@@ -80,9 +80,10 @@ begin
 
   -- Candidates: created in the window and carrying the sample's marks.
   create temp table cand (tbl text not null, id uuid not null, primary key (tbl, id)) on commit drop;
-  -- A business someone renamed or edited since is theirs now: only untouched samples are candidates.
+  -- The samples' businesses carry the fictional address "Fictional City, ZZ" (their name may not end in "(demo)": the
+  -- default one takes the company's name). A business someone edited since is theirs now: only untouched ones count.
   insert into cand select 'billing_entities', id from public.billing_entities
-    where company_id = v_co and created_at >= v_from and created_at < v_to and name like '%(demo)'
+    where company_id = v_co and created_at >= v_from and created_at < v_to
       and city = 'Fictional City' and region = 'ZZ' and updated_at < v_to;
   insert into cand select 'pto_banks', id from public.pto_banks
     where company_id = v_co and created_at >= v_from and created_at < v_to and name = 'Paid time off';
