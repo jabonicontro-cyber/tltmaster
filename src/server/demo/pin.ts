@@ -22,7 +22,13 @@ export async function currentCompanyId(db: Db): Promise<string | null> {
   return (data as { company_id?: string | null } | null)?.company_id ?? null;
 }
 
+/** Clients this module returned, with the company each is pinned to. */
+const pinned = new WeakMap<object, string>();
+
 export function pinToCompany(db: Db, companyId: string): Db {
+  // Already pinned to this company (a refresh passes its pinned client on to the samples): it checks before every
+  // request already. Wrapping it again only repeats the same check, a second and third round trip per request.
+  if (pinned.get(db) === companyId) return db;
   const check = async () => {
     if ((await currentCompanyId(db)) !== companyId) throw new CompanyChangedError();
   };
@@ -42,7 +48,7 @@ export function pinToCompany(db: Db, companyId: string): Db {
         };
       },
     });
-  return new Proxy(db, {
+  const client = new Proxy(db, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
       if ((prop === "from" || prop === "rpc" || prop === "schema") && typeof value === "function") {
@@ -54,4 +60,6 @@ export function pinToCompany(db: Db, companyId: string): Db {
       return value;
     },
   }) as Db;
+  pinned.set(client, companyId);
+  return client;
 }

@@ -44,4 +44,22 @@ describe("pinToCompany", () => {
     await expect(pinned.from("customers").insert({})).rejects.toBeInstanceOf(CompanyChangedError);
     expect(state.sent).toEqual(["from:trucks"]);
   });
+
+  it("pinning a pinned client to the same company again keeps one check per request; another company still stops", async () => {
+    const { db, state } = fakeDb();
+    let checks = 0;
+    const rpc = db.rpc.bind(db);
+    (db as unknown as { rpc: (fn: string) => unknown }).rpc = (fn: string) => { if (fn === "my_access") checks++; return rpc(fn); };
+    const pinned = pinToCompany(db, "demo");
+    const again = pinToCompany(pinned, "demo");
+    expect(again).toBe(pinned);
+    await again.rpc("billing_entity_save", {});
+    expect(checks).toBe(1);
+    expect(state.sent).toEqual(["rpc:billing_entity_save"]);
+    // Pinned to a different company than the one it was pinned to: wrapped again, and every request is refused.
+    await expect(pinToCompany(pinned, "other").from("customers").insert({})).rejects.toBeInstanceOf(CompanyChangedError);
+    state.company = "top-line";
+    await expect(again.from("customers").insert({})).rejects.toBeInstanceOf(CompanyChangedError);
+    expect(state.sent).toEqual(["rpc:billing_entity_save"]);
+  });
 });

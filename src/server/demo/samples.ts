@@ -7,7 +7,7 @@ import { DEFAULT_PREPARE_WEEKDAY, standingWeekStart } from "@/lib/orders/standin
 import { calculatePeriod, loadActiveRules } from "@/server/payroll/calculate";
 import { triageRules } from "@/lib/maintenance-triage";
 import { deliveredWindows, nextWindows, TOMORROW_WINDOWS, underWayWindows, type Window as DayWindow } from "@/lib/demo/driver-day";
-import { demoAssign, demoConfirmOffer } from "./assign";
+import { demoAssign, demoAssignFirstCrew, demoConfirmOffer, type DemoCrew } from "./assign";
 import { SAMPLE_TICKET_PHOTOS } from "./ticket-photo-images";
 
 // Feature sample data shared by every demo (presenter seed, prospect seed and Refresh demo data), so each
@@ -287,6 +287,10 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   // Sample dates that read right (owner 2026-11-09): quote history sent on its quote date and decided within its
   // validity; back-dated orders confirmed and scheduled before their deliveries. Times only, sample records only.
   note("sample history times", await rpcCount(db, "demo_sample_timeline"));
+  // One invoice for several orders (UX10), once more after every sample that delivers an order: it hands off two ready
+  // orders of one customer only while a third stays ready, and a later sample (for example the sample material's
+  // delivery) can make that third one. Without this, the first Refresh would add the combined draft. Once per demo.
+  note("combined invoice", await rpcCount(db, "demo_combined_invoice_sample"));
   // Last, after every sample assignment: documents mostly valid, one lapsed registration on idle equipment (UX, 2026-11-09).
   note("vehicle document edge cases", await documentEdgeCases(db, today));
   // Mechanic and dispatcher decisions (MD1, 2026-11-09), last (after the parts on order and every sample assignment, so a
@@ -998,14 +1002,19 @@ async function ticketInvoiceSamples(db: Db, today: string): Promise<number> {
   const tmpl = await billingTemplate(db, exclude);
   if (!tmpl) return 0;
   const end = weekdayOnOrAfter(addDays(today, 5));
+  // The last three weekdays, one job each, delivered early in the afternoon: three jobs on one day at the usual sample
+  // hours (16:00 and 17:00) took every trailer of a small demo, so the sample material's delivery that day found no crew.
+  const days: string[] = [];
+  for (let d = weekdayOnOrBefore(addDays(today, -1)); days.length < 3; d = weekdayOnOrBefore(addDays(d, -1))) days.push(d);
+  const times = [["13:00", "13:45"], ["14:00", "14:45"]] as const;
   let n = 0;
-  for (const [note, back] of [[TICKET_INVOICE_NOTES.first, 3], [TICKET_INVOICE_NOTES.second, 2]] as const) {
-    const o = await deliveredOrder(db, tmpl, weekdayOnOrBefore(addDays(today, -back)), note, { ordered: 36, end });
+  for (const [note, day] of [[TICKET_INVOICE_NOTES.first, days[2]], [TICKET_INVOICE_NOTES.second, days[1]]] as const) {
+    const o = await deliveredOrder(db, tmpl, day, note, { ordered: 36, end, times });
     n += o.delivered;
     if (!o.delivered) return n;
   }
   const fuel = { kind: "surcharge", calc_method: "percent_of_subtotal", description: "Fuel surcharge", percent_bp: 500, taxable: false };
-  const o = await deliveredOrder(db, tmpl, weekdayOnOrBefore(addDays(today, -1)), TICKET_INVOICE_NOTES.surcharge, { ordered: 36, end, extra: [fuel] });
+  const o = await deliveredOrder(db, tmpl, days[0], TICKET_INVOICE_NOTES.surcharge, { ordered: 36, end, extra: [fuel], times });
   return n + o.delivered;
 }
 
@@ -1053,12 +1062,15 @@ async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: str
   end?: string;
   /** Lines after the delivered one (for example a percentage surcharge). */
   extra?: Array<Record<string, unknown>>;
+  /** The two loads' start and end times (default 16:00–16:45 and 17:00–17:45). */
+  times?: ReadonlyArray<readonly [string, string]>;
 } = {}): Promise<{ orderId: string; delivered: number }> {
   const qty = 12;
   const { src } = t;
   const trucks = ((await db.from("trucks").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>;
   const drivers = ((await db.from("drivers").select("id").eq("active", true).order("name")).data ?? []) as Array<{ id: string }>;
   const trailers = [null, ...(((await db.from("trailers").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>).map((x) => x.id)];
+  const pool = { trucks: trucks.map((x) => x.id), drivers: drivers.map((x) => x.id), trailers };
   const o = (await must("billing order", db.rpc("save_order_draft", { p_payload: {
     customer_id: t.customer_id, order_date: day, project_name: `${t.site_label ?? "Site"} · ${src.description}`,
     job_instructions: note, site_label: t.site_label, site_line1: t.site_line1, site_city: t.site_city,
@@ -1072,19 +1084,10 @@ async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: str
   await must("scheduled", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "scheduled", p_note: "" }));
   const lineId = (((await must("line", db.from("order_lines").select("id").eq("order_id", o.order_id).order("line_no").limit(1))) as Array<{ id: string }>)[0]).id;
   let delivered = 0;
-  for (const [k, [start, end]] of [["16:00", "16:45"], ["17:00", "17:45"]].entries()) {
+  for (const [k, [start, end]] of (opts.times ?? [["16:00", "16:45"], ["17:00", "17:45"]]).entries()) {
     const loadId = ((await must("billing load", db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: day, start_time: start, end_time: end, planned_quantity: String(qty), unit_code: src.unit_code } }))) as { load_id: string }).load_id;
-    let ok = false;
-    for (const tr of trucks) {
-      for (const d of drivers) {
-        for (const trailer of trailers) {
-          if (!(await demoAssign(db, { p_load_id: loadId, p_truck_id: tr.id, p_trailer_id: trailer, p_driver_id: d.id, p_note: "" })).error) { ok = true; break; }
-        }
-        if (ok) break;
-      }
-      if (ok) break;
-    }
-    if (!ok) break;
+    // The first crew the dispatch rules accept, trucks × drivers × trailers in order, skipping combinations already refused.
+    if (!(await demoAssignFirstCrew(db, loadId, pool))) break;
     const ticket = ((await must("billing ticket", db.rpc("submit_delivery_ticket", { p_payload: { load_id: loadId, order_line_id: lineId, delivered_date: day, delivered_time: end, quantity: String(qty), unit_code: src.unit_code, external_reference: `DEMO-${o.order_number}-${k + 1}` } }))) as { ticket_id: string }).ticket_id;
     await must("accept", db.rpc("review_delivery_ticket", { p_ticket_id: ticket, p_action: "accept", p_note: "" }));
     delivered++;
@@ -2836,7 +2839,9 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
     const o = (await must("trip sample order", db.rpc("save_order_draft", { p_payload: {
       customer_id: s.customer_id, order_date: from, project_name: `${s.site_label || s.site_line1} · ${src.description}`,
       job_instructions: instructions, site_label: s.site_label, site_line1: s.site_line1, site_city: s.site_city,
-      lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(qty * 12), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
+      // More than the history ever delivers (at most 12 loads of 12), so a sample job stays under way and is never ready
+      // to bill as a whole: a past job ready to bill would hand the next Refresh's invoice samples a new order.
+      lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(qty * 16), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
     } }))) as { order_id: string; order_number: string };
     await must("pickup", db.rpc("set_order_pickup", { p_order: o.order_id, p_location: pickup }));
     await must("confirm", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "confirmed", p_note: "" }));
@@ -2846,14 +2851,9 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
     return { ...o, lineId };
   };
   // A load assigned to the crew that took the day's first load, else to the first crew the dispatch rules accept.
-  type Crew = { truck: string; driver: string; trailer: string | null };
-  const assignTo = async (loadId: string, crew: Crew | null): Promise<Crew | null> => {
-    if (crew && !(await demoAssign(db, { p_load_id: loadId, p_truck_id: crew.truck, p_trailer_id: crew.trailer, p_driver_id: crew.driver, p_note: "" })).error) return crew;
-    for (const tr of trucks) for (const d of drivers) for (const trailer of trailers) {
-      if (!(await demoAssign(db, { p_load_id: loadId, p_truck_id: tr.id, p_trailer_id: trailer, p_driver_id: d.id, p_note: "" })).error) return { truck: tr.id, driver: d.id, trailer };
-    }
-    return null;
-  };
+  type Crew = DemoCrew;
+  const pool = { trucks: trucks.map((x) => x.id), drivers: drivers.map((x) => x.id), trailers };
+  const assignTo = (loadId: string, crew: Crew | null): Promise<Crew | null> => demoAssignFirstCrew(db, loadId, pool, { prefer: crew });
 
   const recent = await db.from("orders").select("id").eq("job_instructions", TRIP_SAMPLE_NOTE).gte("scheduled_end", addDays(today, -60)).limit(1);
   if (!recent.error && !(recent.data ?? []).length) {
@@ -2866,7 +2866,10 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
       { pair: 1, days: days.slice(3, 5), loads: 4 },
       { pair: 2, days: days.slice(5, 6), loads: 3 },
     ];
-    for (const p of plan) {
+    // The three jobs run side by side (demo creation speed): each has its own order and its own days, so they never
+    // compete for a truck, trailer or driver. Within a job, days and loads go one after another.
+    const made = await Promise.allSettled(plan.map(async (p) => {
+      let added = 0;
       const o = await newOrder(site(p.pair), pit(p.pair === 2 ? 0 : p.pair), p.days[0], p.days[p.days.length - 1]);
       for (const day of p.days) {
         let crew: Crew | null = null;
@@ -2882,10 +2885,14 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
           }
           const ticket = ((await must("trip sample ticket", db.rpc("submit_delivery_ticket", { p_payload: { load_id: loadId, order_line_id: o.lineId, delivered_date: day, delivered_time: hhmm(start + 60), quantity: String(qty), unit_code: src.unit_code, external_reference: `DEMO-${o.order_number}-${day.slice(5).replace("-", "")}-${k + 1}` } }))) as { ticket_id: string }).ticket_id;
           await must("accept", db.rpc("review_delivery_ticket", { p_ticket_id: ticket, p_action: "accept", p_note: "" }));
-          n++;
+          added++;
         }
       }
-    }
+      return added;
+    }));
+    // Every job finishes (or fails) before the first failure is reported, so nothing is still writing afterwards.
+    for (const r of made) if (r.status === "rejected") throw r.reason;
+    n += made.reduce((a, r) => a + (r.status === "fulfilled" ? r.value : 0), 0);
   }
 
   // Today: one load at the first pit and job site, started two hours ago, unloading longer than usual.

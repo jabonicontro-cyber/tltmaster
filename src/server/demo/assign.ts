@@ -30,3 +30,67 @@ async function withCreditReason(db: SupabaseClient, fn: "assign_load" | "assign_
   const r = await db.rpc(fn, { ...args, [key]: DEMO_CREDIT_REASON });
   return r.error?.code === "PGRST202" ? db.rpc(fn, args) : r;
 }
+
+/** A crew for a sample load: truck, trailer (or none) and driver. */
+export type DemoCrew = { truck: string; trailer: string | null; driver: string };
+
+/**
+ * What a refused assignment says about the crew it was tried with, so a search can skip combinations that would be
+ * refused for the same reason (demo sample speed: one try per busy truck instead of one per driver and trailer).
+ * Only reasons that depend on one resource alone are named; anything else is "other" and nothing is skipped for it.
+ * Read from the database's own messages (private.check_assignment, private.eligibility_message,
+ * private.resource_conflict); a reworded message only makes the search slower, never wrong.
+ */
+export function crewRefusal(message: string): { truck: boolean; trailer: boolean; pair: boolean; driver: boolean } {
+  const out = { truck: false, trailer: false, pair: false, driver: false };
+  const m = message.trim();
+  // Conflicts are checked truck, then trailer, then driver; the first one found is named.
+  if (/ is already assigned to .+ load /.test(m)) {
+    if (/^Truck /.test(m)) out.truck = true;
+    else if (/^Trailer /.test(m)) out.trailer = true;
+    else out.driver = true;
+    return out;
+  }
+  const eligibility = /^Not eligible(?: on [^:]+)?: ([\s\S]*)$/.exec(m);
+  if (!eligibility) return out;
+  // Each sentence is one blocker of one resource (or of the truck with its trailer).
+  for (const s of eligibility[1].split(/(?<=\.)\s+/)) {
+    if (/trailer/i.test(s)) out.pair = true; // the trailer, or the truck with this trailer (or with none)
+    else if (/hired truck is assigned only through an accepted offer/.test(s) || /^Truck /.test(s) || /\bthis truck\b/.test(s)) out.truck = true;
+    else if (/^Driver is inactive\./.test(s) || /^Driver has (approved|approved partial-day|a pending) time.off/.test(s)) out.driver = true;
+  }
+  return out;
+}
+
+/**
+ * Assigns a sample load to the first crew the dispatch rules accept, in the order trucks × drivers × trailers (the
+ * trailer list may start with null for none), through demoAssign. A preferred crew is tried first. Combinations that
+ * would be refused for a reason already seen on this load (crewRefusal) are skipped. Null when nobody can take it.
+ */
+export async function demoAssignFirstCrew(db: SupabaseClient, loadId: string, pool: { trucks: string[]; drivers: string[]; trailers: Array<string | null> }, opts: { note?: string; prefer?: DemoCrew | null } = {}): Promise<DemoCrew | null> {
+  const note = opts.note ?? "";
+  const tryCrew = (c: DemoCrew) => demoAssign(db, { p_load_id: loadId, p_truck_id: c.truck, p_trailer_id: c.trailer, p_driver_id: c.driver, p_note: note });
+  if (opts.prefer && !(await tryCrew(opts.prefer)).error) return opts.prefer;
+  const badTruck = new Set<string>();
+  const badTrailer = new Set<string | null>();
+  const badPair = new Set<string>();
+  const badDriver = new Set<string>();
+  for (const truck of pool.trucks) {
+    for (const driver of pool.drivers) {
+      if (badTruck.has(truck)) break;
+      if (badDriver.has(driver)) continue;
+      for (const trailer of pool.trailers) {
+        if (badTrailer.has(trailer) || badPair.has(`${truck}|${trailer}`)) continue;
+        const r = await tryCrew({ truck, trailer, driver });
+        if (!r.error) return { truck, trailer, driver };
+        const why = crewRefusal(r.error.message ?? "");
+        if (why.truck) badTruck.add(truck);
+        if (why.trailer) badTrailer.add(trailer);
+        if (why.pair) badPair.add(`${truck}|${trailer}`);
+        if (why.driver) badDriver.add(driver);
+        if (why.truck || why.driver) break;
+      }
+    }
+  }
+  return null;
+}
