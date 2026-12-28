@@ -14,6 +14,16 @@ on:
         required: true
         type: choice
         options: [inspect, dry-run, apply]
+      expect:
+        description: "dry-run/apply: the candidate counts from the inspect run, e.g. pto_banks=1,pay_rules=1"
+        required: false
+        type: string
+        default: ""
+      restore_settings:
+        description: "dry-run/apply: also put back the portal and payroll settings the samples changed (each only if unchanged since)"
+        required: true
+        type: choice
+        options: ["no", "yes"]
 
 permissions:
   contents: read
@@ -28,6 +38,8 @@ jobs:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
       MODE: ${{ inputs.mode }}
+      EXPECT: ${{ inputs.expect }}
+      RESTORE: ${{ inputs.restore_settings }}
     steps:
       - name: Check configuration
         run: |
@@ -63,5 +75,5 @@ jobs:
         run: |
           set -o pipefail
           /usr/lib/postgresql/17/bin/psql -X -q -v company="Top Line Trucking" \
-            -v win_from="2026-12-03 01:40:00+00" -v win_to="2026-12-03 01:42:00+00" -v mode="$MODE" \
+            -v win_from="2026-12-03 01:40:00+00" -v win_to="2026-12-03 01:42:00+00" -v mode="$MODE" -v expect="$EXPECT" -v restore_settings="$RESTORE" \
             -d "$SUPABASE_DB_URL" -f scripts/db/demo-leak-cleanup.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  //'

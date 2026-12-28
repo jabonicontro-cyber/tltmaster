@@ -9,6 +9,9 @@
 --   win_to    end of the refresh window (timestamptz, exclusive)
 --   mode      inspect (read only: what the window changed, from the history log) | dry-run (delete, then roll back) |
 --             apply (delete and commit; the workflow takes an encrypted backup first)
+--   expect    the candidate counts a person approved from the inspect output, "table=n,table=n" (dry-run and apply)
+--   restore_settings  yes: also put back the portal entitlement, portal settings and payroll settings the samples
+--             changed in the window, each only if nobody changed it since; no: leave them
 --
 -- Only rows that are BOTH created inside the window AND carry the demo sample's own marks are candidates (names ending
 -- "(demo)", "Paid time off", "Demo sample" notes, the "(Sample article in a demo company.)" text). Anything outside the
@@ -16,7 +19,8 @@
 \set ON_ERROR_STOP on
 begin;
 select set_config('cleanup.company', :'company', true), set_config('cleanup.win_from', :'win_from', true),
-       set_config('cleanup.win_to', :'win_to', true), set_config('cleanup.mode', :'mode', true) \gset
+       set_config('cleanup.win_to', :'win_to', true), set_config('cleanup.mode', :'mode', true),
+       set_config('cleanup.expect', :'expect', true), set_config('cleanup.restore_settings', :'restore_settings', true) \gset
 do $$
 declare
   v_mode text := current_setting('cleanup.mode');
@@ -25,6 +29,9 @@ declare
   v_co uuid;
   v_n int;
   v_bad int := 0;
+  v_seen text;
+  v_want text;
+  v_before jsonb;
   r record;
   fk record;
 begin
@@ -47,11 +54,36 @@ begin
     exists (select 1 from public.portal_settings s where s.company_id = v_co and s.welcome like '%(Demo company: all records are fictional.)%');
   raise notice 'payroll settings changed in window: %',
     exists (select 1 from public.payroll_settings s where s.company_id = v_co and s.updated_at >= v_from and s.updated_at < v_to);
+  -- Details (yes/no and counts only) to decide how each one goes back to how it was.
+  raise notice '--- details';
+  raise notice 'portal entitlement: entitled now %, unchanged since the window %',
+    (select e.entitled from private.portal_entitlements e where e.company_id = v_co),
+    (select e.set_at < v_to from private.portal_entitlements e where e.company_id = v_co);
+  raise notice 'portal settings: enabled now %, unchanged since the window %',
+    (select s.enabled from public.portal_settings s where s.company_id = v_co),
+    (select s.updated_at < v_to from public.portal_settings s where s.company_id = v_co);
+  raise notice 'payroll settings: enabled now %, unchanged since the window %, had settings before the window %',
+    (select s.enabled from public.payroll_settings s where s.company_id = v_co),
+    (select s.updated_at < v_to from public.payroll_settings s where s.company_id = v_co),
+    (select bool_or(a.details -> 'before' is not null and jsonb_typeof(a.details -> 'before') = 'object') from public.audit_events a
+      where a.company_id = v_co and a.occurred_at >= v_from and a.occurred_at < v_to and a.entity_type = 'payroll_settings');
+  for r in select (b.name like '%(demo)') as demo_name, (b.city = 'Fictional City' and b.region = 'ZZ') as fictional_address,
+                  (b.updated_at >= v_to) as edited_since, b.is_default, b.active, count(*) as n
+             from public.billing_entities b where b.company_id = v_co and b.created_at >= v_from and b.created_at < v_to
+            group by 1, 2, 3, 4, 5 loop
+    raise notice 'business created in window: demo name %, fictional address %, edited since %, default %, active % | %',
+      r.demo_name, r.fictional_address, r.edited_since, r.is_default, r.active, r.n;
+  end loop;
+  raise notice 'businesses in the company: % (created in window %)',
+    (select count(*) from public.billing_entities where company_id = v_co),
+    (select count(*) from public.billing_entities where company_id = v_co and created_at >= v_from and created_at < v_to);
 
   -- Candidates: created in the window and carrying the sample's marks.
   create temp table cand (tbl text not null, id uuid not null, primary key (tbl, id)) on commit drop;
+  -- A business someone renamed or edited since is theirs now: only untouched samples are candidates.
   insert into cand select 'billing_entities', id from public.billing_entities
-    where company_id = v_co and created_at >= v_from and created_at < v_to and name like '%(demo)';
+    where company_id = v_co and created_at >= v_from and created_at < v_to and name like '%(demo)'
+      and city = 'Fictional City' and region = 'ZZ' and updated_at < v_to;
   insert into cand select 'pto_banks', id from public.pto_banks
     where company_id = v_co and created_at >= v_from and created_at < v_to and name = 'Paid time off';
   insert into cand select 'pto_policies', p.id from public.pto_policies p
@@ -103,14 +135,42 @@ begin
 
   if v_mode = 'inspect' then raise notice 'inspect: nothing changed'; return; end if;
 
-  -- Expected from the read-only audit of 2026-12-03.
-  if (select count(*) from cand where tbl = 'billing_entities') <> 2 or (select count(*) from cand where tbl = 'pto_banks') <> 1
-     or (select count(*) from cand where tbl = 'pto_policies') <> 1 or (select count(*) from cand where tbl = 'pay_rules') <> 1
-     or (select count(*) from cand where tbl = 'pay_rule_versions') <> 1 or (select count(*) from cand where tbl = 'payroll_periods') <> 1
-     or (select count(*) from cand where tbl = 'portal_help_articles') <> 3 then
-    raise exception 'The candidates differ from the 2026-12-03 audit; nothing was deleted';
+  -- The counts a person read in the inspect run and approved (psql variable expect, "table=n,..."): any difference stops.
+  select string_agg(tbl || '=' || n, ',' order by tbl) into v_seen from (
+    select tbl, count(*)::text as n from cand group by tbl
+    union all select 'billing_entity_rules', count(*)::text from public.billing_entity_rules
+     where company_id = v_co and entity_id in (select id from cand where tbl = 'billing_entities')) x where n <> '0';
+  select string_agg(p, ',' order by p) into v_want from unnest(string_to_array(replace(current_setting('cleanup.expect'), ' ', ''), ',')) p where p <> '';
+  if v_seen is distinct from v_want then
+    raise exception 'The candidates (%) differ from the approved counts (%); nothing was deleted', v_seen, v_want;
   end if;
   if v_bad > 0 then raise exception 'Other records point at the candidates; nothing was deleted'; end if;
+
+  -- Settings the samples changed go back to how they were, each only if nobody changed it since the window.
+  if current_setting('cleanup.restore_settings') = 'yes' then
+    select a.details -> 'before' into v_before from public.audit_events a
+     where a.company_id = v_co and a.occurred_at >= v_from and a.occurred_at < v_to and a.entity_type = 'payroll_settings'
+     order by a.occurred_at limit 1;
+    if exists (select 1 from public.payroll_settings s where s.company_id = v_co and s.updated_at >= v_from and s.updated_at < v_to) then
+      if v_before is null or jsonb_typeof(v_before) <> 'object' then
+        delete from public.payroll_settings where company_id = v_co;
+      else
+        update public.payroll_settings set enabled = coalesce((v_before ->> 'enabled')::boolean, false),
+          period_length = v_before ->> 'period_length', period_anchor = (v_before ->> 'period_anchor')::date,
+          updated_at = now() where company_id = v_co;
+      end if;
+      raise notice 'payroll settings: put back';
+    else
+      raise notice 'payroll settings: not in the window or changed since, left as they are';
+    end if;
+    delete from public.portal_settings where company_id = v_co and updated_at >= v_from and updated_at < v_to
+      and welcome like '%(Demo company: all records are fictional.)%';
+    get diagnostics v_n = row_count;
+    raise notice 'portal settings: % put back (removed the demo settings)', v_n;
+    delete from private.portal_entitlements where company_id = v_co and note = 'Demo company (sample data)' and set_at >= v_from and set_at < v_to;
+    get diagnostics v_n = row_count;
+    raise notice 'portal entitlement: % put back (portal off, as before)', v_n;
+  end if;
 
   delete from public.payroll_entries where id in (select id from cand where tbl = 'payroll_entries');
   delete from public.pto_ledger where id in (select id from cand where tbl = 'pto_ledger');
