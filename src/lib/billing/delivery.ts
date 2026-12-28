@@ -96,3 +96,14 @@ export function deliveryLine(f: Pick<DeliveryFacts, "status" | "miles_one_way" |
   if (f.rate_cents == null || f.per_load_cents == null) return `Delivery: ${miles} per load, rate per mile missing`;
   return `Delivery: ${miles} × ${formatCents(f.rate_cents)} = ${formatCents(f.per_load_cents)} per load`;
 }
+
+/**
+ * The facts without money for someone who may not see sales money (`canSeeSalesTotals`). The database already removes
+ * them for the signed-in person, but a demo role preview narrows permissions only in the app (the database sees the
+ * demo owner), so the server removes them again before anything reaches the browser (security review DLV1, 2026-12-28).
+ */
+export function hideDeliveryMoney(f: DeliveryFacts): DeliveryFacts {
+  const { rate_cents: _r, rate_source: _s, per_load_cents: _p, charge_cents: _c, ...rest } = f;
+  void _r; void _s; void _p; void _c;
+  return { ...rest, money_visible: false };
+}

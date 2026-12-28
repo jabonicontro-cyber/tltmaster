@@ -1,8 +1,9 @@
 import "server-only";
-import type { DeliveryFacts, Trip } from "@/lib/billing/delivery";
+import { hideDeliveryMoney, type DeliveryFacts, type Trip } from "@/lib/billing/delivery";
+import { canSeeSalesTotals, type Access } from "@/lib/permissions";
 import { adminAvailable, createAdminClient } from "@/server/supabase/admin";
 import { createClient } from "@/server/supabase/server";
-import { routingStatus } from "@/server/routing/service";
+import { cachedRoadMiles, routingStatus } from "@/server/routing/service";
 
 // Delivery charge per mile from the dispatch base (DLV1, migration 20261120027700). Read with the person's own session;
 // the database decides the miles, the rate and who sees money (public.order_delivery).
@@ -30,25 +31,29 @@ async function readFacts(orderId: string): Promise<OrderDelivery> {
 
 const num = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
 
-export async function getOrderDelivery(orderId: string, access: Parameters<typeof routingStatus>[0]): Promise<OrderDelivery> {
+/** The order's delivery facts, without money unless this person (role previews included) may see sales money. */
+export async function getOrderDelivery(orderId: string, access: Access): Promise<OrderDelivery> {
+  const result = await loadFacts(orderId, access);
+  if (result.state !== "ok" || canSeeSalesTotals(access)) return result;
+  return { state: "ok", facts: hideDeliveryMoney(result.facts) };
+}
+
+async function loadFacts(orderId: string, access: Access): Promise<OrderDelivery> {
   const first = await readFacts(orderId);
   if (first.state !== "ok" || !first.facts.road_wanted || first.facts.status === "not_set_up" || first.facts.status === "not_applicable") return first;
   const f = first.facts;
   const status = routingStatus(access);
   const [blat, blng, slat, slng] = [num(f.base?.latitude), num(f.base?.longitude), num(f.site?.latitude), num(f.site?.longitude)];
   if (status.state !== "ready" || !adminAvailable() || !f.base || !f.site || blat === null || blng === null || slat === null || slng === null) return first;
-  try {
-    const road = await status.provider.route({ lat: blat, lng: blng }, { lat: slat, lng: slng });
-    if (!(road.miles > 0)) return first;
-    const { data } = await createAdminClient().rpc("record_site_road_miles", {
-      p_site: f.site.id, p_base: f.base.id, p_miles: road.miles,
-      p_site_latitude: slat, p_site_longitude: slng, p_base_latitude: blat, p_base_longitude: blng,
-    });
-    return data === true ? await readFacts(orderId) : first;
-  } catch {
-    // Provider not answering: miles stay missing and the page names the next step.
-    return first;
-  }
+  // Through the routing cache: an answer is reused for hours and a failure is remembered for a while, so opening the
+  // page again does not ask the provider again.
+  const miles = await cachedRoadMiles({ lat: blat, lng: blng }, { lat: slat, lng: slng }, status.provider);
+  if (miles === null) return first;
+  const { data } = await createAdminClient().rpc("record_site_road_miles", {
+    p_site: f.site.id, p_base: f.base.id, p_miles: miles,
+    p_site_latitude: slat, p_site_longitude: slng, p_base_latitude: blat, p_base_longitude: blng,
+  });
+  return data === true ? await readFacts(orderId) : first;
 }
 
 export interface TownRow {

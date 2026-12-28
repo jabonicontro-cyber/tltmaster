@@ -103,9 +103,10 @@ export default async function OrderBillingPage({ params, searchParams }: { param
   // Truck-day orders (UX11): truck-hours from the company's setting; absent before 20261120008600.
   const truckHoursRes = await (await createClient()).rpc("truck_day_hours", { p_order: id });
   const truckHours = truckHoursRes.error ? null : (truckHoursRes.data as TruckHours);
-  // Extra charges (MK2): the company's active charges billed per occurrence; none before 20261120008200.
+  // Extra charges (MK2): the company's active charges billed per occurrence; none before 20261120008200. Delivery per mile
+  // is left out: it is added from its own card, which records the loads it charges (DLV1; the database refuses it too).
   const extras = canManage && o.readiness !== "handed_off" && !["draft", "canceled"].includes(String(o.status ?? ""))
-    ? await (await createClient()).from("charge_items").select("id, name, default_unit_code").eq("active", true).eq("ticket_required", false).eq("calc_method", "per_unit").order("name")
+    ? await (await createClient()).from("charge_items").select("id, name, default_unit_code").eq("active", true).eq("ticket_required", false).eq("calc_method", "per_unit").or("code.is.null,code.neq.DELIVERY_MILE").order("name")
     : null;
   const delivery = await getOrderDelivery(id, access);
   const extraOptions = ((extras && !extras.error ? extras.data : []) ?? []).map((c) => ({ id: c.id as string, name: c.name as string, unit: String(c.default_unit_code ?? "") }));

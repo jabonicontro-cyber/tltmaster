@@ -378,6 +378,30 @@ test("a prospect demo's owner sees sample data in every demo mode after Refresh"
   const limitCustomer = (await one(admin.from("customers").select("id").eq("company_id", co!.id).not("credit_limit_cents", "is", null).limit(1).maybeSingle()))?.id;
   for (const [what, id] of Object.entries({ priceOrder, operatorDraft, readingTruck, sampleDriver, limitCustomer })) expect(id, `${what} sample exists`).toBeTruthy();
 
+  // Delivery per mile (DLV1): the sample job site in a town has an order; the owner sees the rate, the Dispatcher modes
+  // (no sales money) see the miles without any dollar amount, also on the card's details.
+  const townSite = ((await one(admin.from("site_delivery_towns").select("site_id").eq("company_id", co!.id).limit(1).maybeSingle())) as { site_id?: string } | null)?.site_id;
+  const deliveryOrder = townSite
+    ? (await one(admin.from("orders").select("id").eq("company_id", co!.id).eq("site_id", townSite).neq("status", "canceled").neq("status", "draft").order("order_date", { ascending: false }).limit(1).maybeSingle()))?.id
+    : null;
+  expect(deliveryOrder, "delivery sample order exists").toBeTruthy();
+  await visit(page, `/orders/${deliveryOrder}`);
+  await closeDemoWelcomeIfShown(page);
+  await expect(page.getByTestId("delivery-line"), "owner sees the delivery rate").toContainText("$4.00");
+  try {
+    for (const role of ["dispatcher", "multi"] as const) {
+      await context.addCookies([{ name: PREVIEW_COOKIE, value: role, url: new URL("/", page.url()).href }]);
+      await visit(page, `/orders/${deliveryOrder}`);
+      await closeDemoWelcomeIfShown(page);
+      const line = page.getByTestId("delivery-line");
+      await expect(line, `${role} sees the delivery miles`).toContainText(/Delivery: \d+(\.\d)? mi one way per load/);
+      const card = page.locator("section, div").filter({ has: line }).filter({ hasText: "Delivery per mile" }).last();
+      await expect(card, `${role}: no dollar amounts on the delivery card`).not.toContainText("$");
+    }
+  } finally {
+    await context.clearCookies({ name: PREVIEW_COOKIE });
+  }
+
   // Own-order actions (MD1, samples.ts ownDraftSample): the operator ran Refresh, so the draft is theirs; in the
   // Dispatcher modes (orders.create, no orders.edit) they may still confirm or cancel their own draft.
   try {
