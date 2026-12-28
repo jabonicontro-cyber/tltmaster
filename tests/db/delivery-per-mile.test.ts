@@ -168,7 +168,7 @@ describe("delivery per mile from the base", () => {
       await s.as(owner);
       expect((await pgError(s.query("select public.delivery_save_settings('both')"))).code).toBe("22023");
       await s.query("select public.delivery_save_settings('round_trip')");
-      expect((await s.query("select 1 from public.audit_events where action = 'delivery_setting.created'")).rowCount).toBe(1);
+      expect((await s.query("select 1 from public.audit_events where action = 'delivery_setting.created' and occurred_at >= now()")).rowCount).toBe(1);
       await s.as(office);
       f = await facts(s, order.id);
       expect(f).toMatchObject({ trip: "round_trip", per_load_cents: 14400, charge_cents: 28800 });
@@ -219,6 +219,43 @@ describe("delivery per mile from the base", () => {
       expect((await s.query("select 1 from public.order_lines where order_id = $1", [order.id])).rowCount).toBe(lines);
       await s.query("select public.order_set_delivery_miles($1, 7.5, '')", [order.id]);
       expect(await facts(s, order.id)).toMatchObject({ status: "ready", miles_source: "typed", per_load_cents: 3000, charge_cents: 3000 });
+    });
+  });
+
+  it("delivery is charged once, whichever way billing tries to add it", async () => {
+    await withSession(async (s) => {
+      const owner = await s.createUser("owner");
+      const office = await s.createUser("office");
+      await s.asAdmin();
+      await s.query("delete from public.price_list_entries where charge_item_id in (select id from public.charge_items where company_id = $1 and code = 'DELIVERY_MILE')", [TOP_LINE]);
+      const order = await deliveredOrder(s, office, owner, 1, false);
+      const other = await deliveredOrder(s, office, owner, 1, false);
+      await s.as(office);
+      const item = (await s.query<{ id: string }>("select public.delivery_setup() as id")).rows[0].id;
+      const std = (await s.query<{ id: string }>("select id from public.price_lists where is_standard")).rows[0].id;
+      await s.query("insert into public.price_list_entries (price_list_id, charge_item_id, unit_code, rate_cents, effective_from) values ($1, $2, 'mile', 400, current_date - 60)", [std, item]);
+      const deliveryLines = async (o: string) => (await s.query("select 1 from public.order_lines where order_id = $1 and charge_item_id = $2", [o, item])).rowCount;
+
+      // As an extra charge it is refused, before and after the delivery card added it: one line, the load charged once.
+      await s.query("select public.order_set_delivery_miles($1, 10, '')", [order.id]);
+      expect((await pgError(s.query("select public.order_add_charge($1, $2, 10, 400, '')", [order.id, item]))).message).toMatch(/Delivery per mile/);
+      await s.query("select public.delivery_apply($1, 4000)", [order.id]);
+      expect((await pgError(s.query("select public.order_add_charge($1, $2, 10, 400, '')", [order.id, item]))).code).toBe("22023");
+      expect(await deliveryLines(order.id)).toBe(1);
+      expect((await s.query("select 1 from public.delivery_load_charges where order_id = $1", [order.id])).rowCount).toBe(1);
+
+      // A delivery line put on the order another way (here written directly, as an earlier extra charge was): the card
+      // refuses to bill the same loads again.
+      await s.query("select public.order_set_delivery_miles($1, 10, '')", [other.id]);
+      await s.asAdmin();
+      await s.query("select set_config('tlt.billed_extra', 'on', true)");
+      await s.query(`insert into public.order_lines (company_id, order_id, line_no, kind, calc_method, charge_item_id, description, unit_code, unit_label, quantity, unit_rate_cents, price_source, taxable, amount_cents)
+        select company_id, id, 99, 'hauling', 'per_unit', $2, 'Delivery (per mile)', 'mile', '', 10, 400, 'manual', false, 4000 from public.orders where id = $1`, [other.id, item]);
+      await s.query("select set_config('tlt.billed_extra', 'off', true)");
+      await s.as(office);
+      expect((await pgError(s.query("select public.delivery_apply($1, 4000)", [other.id]))).message).toMatch(/added by hand/);
+      expect(await deliveryLines(other.id)).toBe(1);
+      expect((await s.query("select 1 from public.delivery_load_charges where order_id = $1", [other.id])).rowCount).toBe(0);
     });
   });
 

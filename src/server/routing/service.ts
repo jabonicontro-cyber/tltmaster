@@ -105,6 +105,36 @@ export async function addRoadEstimates(routes: TruckRoute[], provider: RoutingPr
   return { calls, capped };
 }
 
+const FAILURE_TTL_MS = 30 * 60 * 1000;
+const failures = new Map<string, number>();
+
+/**
+ * Road miles for one leg (delivery per mile, DLV1), through the same cache as the route planner. A failure (no route,
+ * timeout, rate limit, provider error) is remembered for 30 minutes per pair of points, so pages that open again do not
+ * call the provider again; null = no miles (the page says "Miles missing").
+ */
+export async function cachedRoadMiles(a: Point, b: Point, provider: RoutingProvider): Promise<number | null> {
+  const k = keyOf(a, b);
+  const hit = cache.get(k);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.value instanceof RoutingError || !hit.value ? null : hit.value.miles;
+  const failedAt = failures.get(k);
+  if (failedAt !== undefined && Date.now() - failedAt < FAILURE_TTL_MS) return null;
+  let value: Leg["road"] | RoutingError;
+  try {
+    value = await provider.route(a, b);
+  } catch (e) {
+    value = e instanceof RoutingError ? e : new RoutingError("provider", "The routing provider failed.");
+  }
+  if (value instanceof RoutingError || !value || !(value.miles > 0)) {
+    if (failures.size >= MAX_ENTRIES) failures.delete(failures.keys().next().value!);
+    failures.set(k, Date.now());
+    return null;
+  }
+  if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+  cache.set(k, { at: Date.now(), value });
+  return value.miles;
+}
+
 function applyResult(leg: Leg, value: Leg["road"] | RoutingError) {
   if (value instanceof RoutingError) {
     leg.road = null;
@@ -117,4 +147,5 @@ function applyResult(leg: Leg, value: Leg["road"] | RoutingError) {
 
 export function clearRoutingCacheForTests() {
   cache.clear();
+  failures.clear();
 }

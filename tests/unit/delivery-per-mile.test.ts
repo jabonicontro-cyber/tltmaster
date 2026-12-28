@@ -1,7 +1,11 @@
 // Delivery charge per mile from the base (DLV1): the rule the database applies (20261120027700), mirrored for the
 // pages, and the plain-words line. Charge per load = rate per mile x miles per load (round trip doubles the miles).
-import { describe, expect, it } from "vitest";
-import { deliveryCharge, deliveryLine, formatMiles, milesPerLoad, milesSourceText, pickMiles, roundCents } from "@/lib/billing/delivery";
+import { describe, expect, it, vi } from "vitest";
+import { deliveryCharge, deliveryLine, formatMiles, hideDeliveryMoney, milesPerLoad, milesSourceText, pickMiles, roundCents, type DeliveryFacts } from "@/lib/billing/delivery";
+import { RoutingError, type RoutingProvider } from "@/server/routing/here";
+import { cachedRoadMiles, clearRoutingCacheForTests } from "@/server/routing/service";
+
+vi.mock("server-only", () => ({}));
 
 describe("which miles are used", () => {
   it("most specific first: typed for the order, then the town, then road miles", () => {
@@ -52,5 +56,38 @@ describe("plain words", () => {
     expect(formatMiles("14.30")).toBe("14.3");
     expect(formatMiles("18.0")).toBe("18");
     expect(formatMiles(null)).toBe("–");
+  });
+});
+
+describe("money for people who may not see it (role previews included)", () => {
+  it("removes the rate and the amounts and says money is hidden", () => {
+    const f = { status: "ready", money_visible: true, rate_cents: 400, rate_source: "standard", per_load_cents: 7200, charge_cents: 7200, miles_one_way: 18, miles_per_load: 18, trip: "one_way" } as unknown as DeliveryFacts;
+    const h = hideDeliveryMoney(f);
+    expect(h.money_visible).toBe(false);
+    for (const k of ["rate_cents", "rate_source", "per_load_cents", "charge_cents"]) expect(k in h).toBe(false);
+    expect(deliveryLine(h)).toBe("Delivery: 18 mi one way per load");
+    expect(JSON.stringify(h)).not.toMatch(/400|7200/);
+  });
+});
+
+describe("automatic road miles go through the routing cache", () => {
+  const a = { lat: 41.5, lng: -87.5 };
+  const b = { lat: 41.7, lng: -87.2 };
+  it("asks once and reuses the answer", async () => {
+    clearRoutingCacheForTests();
+    const route = vi.fn(async () => ({ miles: 23.4, minutes: 31, notices: [] }));
+    const provider = { route } as unknown as RoutingProvider;
+    expect(await cachedRoadMiles(a, b, provider)).toBe(23.4);
+    expect(await cachedRoadMiles(a, b, provider)).toBe(23.4);
+    expect(route).toHaveBeenCalledTimes(1);
+  });
+  it("remembers a failure, so the page does not ask the provider again", async () => {
+    clearRoutingCacheForTests();
+    const route = vi.fn(async () => { throw new RoutingError("timeout", "slow"); });
+    const provider = { route } as unknown as RoutingProvider;
+    expect(await cachedRoadMiles(a, b, provider)).toBeNull();
+    expect(await cachedRoadMiles(a, b, provider)).toBeNull();
+    expect(route).toHaveBeenCalledTimes(1);
+    clearRoutingCacheForTests();
   });
 });
