@@ -286,8 +286,8 @@ revoke all on function private.parts_invoice_work_order(uuid, uuid) from public,
 -- -----------------------------------------------------------------------------
 -- 5. Enter an invoice
 -- -----------------------------------------------------------------------------
--- p: { submission_key, supplier, invoice_number, invoice_date, base_id, note, source ('typed' | 'ai_reading' |
---      'sample_reading'), reading_id, with_prices (default true; false only narrows), tax_cents, total_cents,
+-- p: { submission_key, supplier, invoice_number, invoice_date, base_id, note, reading_id, with_prices (default true;
+--      false only narrows), tax_cents, total_cents,
 --      lines: [{ part_id | part_name + part_number + unit, description, quantity, disposition, truck_id, work_order_id,
 --                unit_cost_cents, line_total_cents, reading_line }] }
 create or replace function public.parts_invoice_submit(p jsonb)
@@ -305,7 +305,9 @@ declare
   v_number   text := left(trim(coalesce(p ->> 'invoice_number', '')), 60);
   v_date     date;
   v_base     uuid;
-  v_source   text := coalesce(nullif(p ->> 'source', ''), 'typed');
+  -- Worked out here, never taken from the browser: 'ai_reading' or 'sample_reading' only when this person's own held
+  -- reading (parts_invoice_hold_reading, scan route) is used; a sample reading exists only in demo companies.
+  v_source   text := 'typed';
   v_reading  private.parts_invoice_readings%rowtype;
   v_held     jsonb;
   v_id       uuid;
@@ -357,9 +359,6 @@ begin
   if v_supplier = '' then
     raise exception 'Enter the supplier''s name (who sent the invoice).' using errcode = '22023';
   end if;
-  if v_source not in ('typed', 'ai_reading', 'sample_reading') then
-    v_source := 'typed';
-  end if;
   if nullif(p ->> 'invoice_date', '') is not null then
     begin
       v_date := (p ->> 'invoice_date')::date;
@@ -397,8 +396,9 @@ begin
     end if;
   end if;
 
-  -- The prices a reading found for someone without cost access (held by the scan route), as suggestions.
-  if not v_costs and nullif(p ->> 'reading_id', '') is not null then
+  -- The reading this person's scan produced (held by the scan route): it sets the source, and for someone without cost
+  -- access its prices become suggestions for the price check.
+  if nullif(p ->> 'reading_id', '') is not null then
     begin
       select * into v_reading from private.parts_invoice_readings r
        where r.id = (p ->> 'reading_id')::uuid and r.company_id = v_company and r.user_id = auth.uid()
@@ -408,7 +408,10 @@ begin
       v_reading := null;
     end;
     if v_reading.id is not null then
-      v_held := v_reading.prices;
+      v_source := case when v_reading.simulated then 'sample_reading' else 'ai_reading' end;
+      if not v_costs then
+        v_held := v_reading.prices;
+      end if;
       update private.parts_invoice_readings set used_at = now() where id = v_reading.id;
     end if;
   end if;
@@ -607,20 +610,37 @@ begin
        set unit_cost_cents = excluded.unit_cost_cents, line_total_cents = excluded.line_total_cents, confirmed = true,
            source = case when parts_invoice_prices.unit_cost_cents is not distinct from excluded.unit_cost_cents then parts_invoice_prices.source else 'entered' end,
            updated_by = auth.uid(), updated_at = now();
-    -- The cost the part came in at, on the line's stock movements.
+    -- The cost the part came in at, on the line's stock movements, and on any part already returned to stock from the
+    -- line's use (part_return before the price check copies the use's cost, which was still unknown).
     update public.part_movements set unit_cost_cents = v_unit where invoice_line_id = l.id and company_id = v_company;
+    update public.part_movements r set unit_cost_cents = v_unit
+      from public.part_movements u
+     where u.invoice_line_id = l.id and u.kind = 'used' and r.returned_from = u.id and r.company_id = v_company;
     if l.disposition = 'work_order' then
       select * into v_wo from public.work_orders where id = l.work_order_id;
       if v_wo.status in ('closed', 'canceled') then
         v_skipped := v_skipped + 1;
-      elsif l.cost_line_id is not null then
-        update public.work_order_costs set unit_cost_cents = v_unit where id = l.cost_line_id and unit_cost_cents is distinct from v_unit;
       else
+        if l.cost_line_id is not null then
+          update public.work_order_costs set unit_cost_cents = v_unit where id = l.cost_line_id and unit_cost_cents is distinct from v_unit;
+        else
+          select * into v_part from public.parts where id = l.part_id;
+          insert into public.work_order_costs (company_id, work_order_id, kind, description, part_number, vendor_name, quantity, unit_cost_cents, created_by)
+          values (v_company, l.work_order_id, 'part', left(v_part.name, 200), v_part.part_number, left(v.supplier, 120), l.quantity, v_unit, auth.uid())
+          returning id into v_cost_line;
+          update public.parts_invoice_lines set cost_line_id = v_cost_line where id = l.id;
+        end if;
+        -- Returns from this use, as part_return does: the full quantity is charged and each return gets its credit line
+        -- (negative quantity, returned_movement_id) at the same unit cost, so the work order is charged the net quantity.
+        update public.work_order_costs c set unit_cost_cents = v_unit
+          from public.part_movements r join public.part_movements u on u.id = r.returned_from
+         where u.invoice_line_id = l.id and u.kind = 'used' and c.returned_movement_id = r.id and c.unit_cost_cents is distinct from v_unit;
         select * into v_part from public.parts where id = l.part_id;
-        insert into public.work_order_costs (company_id, work_order_id, kind, description, part_number, vendor_name, quantity, unit_cost_cents, created_by)
-        values (v_company, l.work_order_id, 'part', left(v_part.name, 200), v_part.part_number, left(v.supplier, 120), l.quantity, v_unit, auth.uid())
-        returning id into v_cost_line;
-        update public.parts_invoice_lines set cost_line_id = v_cost_line where id = l.id;
+        insert into public.work_order_costs (company_id, work_order_id, kind, description, part_number, quantity, unit_cost_cents, created_by, returned_movement_id)
+        select v_company, l.work_order_id, 'part', left('Returned to stock: ' || v_part.name, 200), v_part.part_number, -r.quantity, v_unit, auth.uid(), r.id
+          from public.part_movements r join public.part_movements u on u.id = r.returned_from
+         where u.invoice_line_id = l.id and u.kind = 'used' and r.kind = 'returned'
+           and not exists (select 1 from public.work_order_costs c where c.returned_movement_id = r.id);
       end if;
     end if;
     v_in := null;
@@ -715,6 +735,22 @@ begin
   v_path := format('%s/parts-invoices/%s.%s', v_company, gen_random_uuid(), case p_mime when 'image/png' then 'png' when 'image/webp' then 'webp' else 'jpg' end);
   update public.parts_invoices set photo_path = v_path, photo_mime = p_mime where id = v.id;
   return v_path;
+end;
+$$;
+
+-- The upload failed (or storage was unavailable) after parts_invoice_photo_begin reserved the path: the scan route
+-- (service role, after its own checks) releases it, so has_photo stays false and the person can try again. Only that
+-- exact reserved path is cleared; nothing an app user can call.
+create or replace function public.parts_invoice_photo_release(p_invoice uuid, p_path text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.parts_invoices set photo_path = null, photo_mime = null
+   where id = p_invoice and photo_path is not null and photo_path = p_path;
+  return found;
 end;
 $$;
 
@@ -817,9 +853,10 @@ $$;
 
 revoke all on function public.parts_invoice_submit(jsonb), public.parts_invoice_confirm_prices(uuid, jsonb),
   public.parts_invoice_hold_reading(uuid, uuid, jsonb, boolean), public.parts_invoice_photo_begin(uuid, text, integer),
-  public.parts_invoice_photo_path(uuid), public.demo_parts_invoice_samples() from public, anon, authenticated;
+  public.parts_invoice_photo_path(uuid), public.parts_invoice_photo_release(uuid, text), public.demo_parts_invoice_samples()
+  from public, anon, authenticated;
 grant execute on function public.parts_invoice_submit(jsonb), public.parts_invoice_confirm_prices(uuid, jsonb),
   public.parts_invoice_photo_begin(uuid, text, integer), public.parts_invoice_photo_path(uuid), public.demo_parts_invoice_samples() to authenticated;
-grant execute on function public.parts_invoice_hold_reading(uuid, uuid, jsonb, boolean) to service_role;
+grant execute on function public.parts_invoice_hold_reading(uuid, uuid, jsonb, boolean), public.parts_invoice_photo_release(uuid, text) to service_role;
 
 notify pgrst, 'reload schema';

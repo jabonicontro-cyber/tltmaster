@@ -619,12 +619,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   } else if (tab === "export") {
     content = <DataExportPanel demo={Boolean(access.isDemo)} />;
   } else if (tab === "audit") {
+    // Cost entries only with Costs and profit (FIN1), and maintenance cost entries (part prices, work-order costs; PINV1)
+    // only with Maintenance costs: a demo role preview with the audit log but without them is narrowed here (the database
+    // already hides them from people without them; security review L2).
+    let auditQuery = supabase.from("audit_events").select("*");
+    if (!canSeeCosts(access)) auditQuery = auditQuery.not("action", "like", "costs.*").not("action", "like", "cost_rates.*");
+    if (!can(access, "maintenance.costs")) auditQuery = auditQuery.not("action", "like", "parts_invoice_price.*").not("action", "like", "work_order_cost.*");
     const [{ data }, names] = await Promise.all([
-      // Cost entries only with Costs and profit (FIN1): a demo role preview with the audit log but without it is narrowed here
-      // (the database already hides them from people without it; security review L2).
-      canSeeCosts(access)
-        ? supabase.from("audit_events").select("*").order("occurred_at", { ascending: false }).limit(200)
-        : supabase.from("audit_events").select("*").not("action", "like", "costs.*").not("action", "like", "cost_rates.*").order("occurred_at", { ascending: false }).limit(200),
+      auditQuery.order("occurred_at", { ascending: false }).limit(200),
       getUserNames(),
     ]);
     const rows = (data ?? []) as Array<{ id: string; occurred_at: string; actor_id: string | null; action: string; entity_type: string; entity_id: string | null; summary: string; details: Record<string, unknown> }>;

@@ -522,7 +522,9 @@ through `parts_invoice_submit` like a typed invoice. A wrong reading is fixed by
 the person types the lines; the screen and the result are the same.
 
 **Prices (owner decision 2).** `splitReading` separates the lines (for everyone) from the prices. Prices reach the
-browser only for people with `maintenance.costs`. For anyone else the server holds them in
+browser only for people with `maintenance.costs`. Every reading is held on the server for the person who scanned
+(`parts_invoice_hold_reading`); saving with its id is the only way an invoice is labelled "Read from the photo (AI)"
+or "Sample reading (demo)", never a label from the browser. For people without cost access the server holds the prices in
 `private.parts_invoice_readings` (`parts_invoice_hold_reading`, service role, for that person, one day, used once); when
 the invoice is saved they become unconfirmed suggestions labelled "From the photo (AI)" on **Invoices to price-check**,
 and count only after a cost holder's **Confirm prices**. A missing unit price is derived only from the printed line
