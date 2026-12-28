@@ -177,6 +177,10 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   // outside repair with a fictional vendor invoice and a running warranty (after the maintenance board and history).
   note("parts on order", await rpcCount(db, "demo_part_wait_samples"));
   note("outside repair", await rpcCount(db, "demo_outside_repair_samples"));
+  // Scan a parts invoice (PINV1, 20261120027640), after the parts and the open work orders: one priced invoice into stock
+  // and one entered without prices (a line on the open work order, one on a truck, one into stock) waiting on
+  // Invoices to price-check with the sample reading's prices as unconfirmed suggestions.
+  note("parts invoices", await rpcCount(db, "demo_parts_invoice_samples"));
   // Compliance calendar (CC1): a driver training credential and a truck permit coming due, kept in the future.
   note("compliance calendar", await complianceSamples(db, today));
   // Spreadsheet import (B106): a customer file waiting for review. Shift offers (B102): an open driver shift with a request.

@@ -80,6 +80,8 @@ const ALLOWED = new Set([
   // Something's wrong / Suggest (FB1): reports from a demo are stored and labelled demo in the console, never emailed.
   "src/server/feedback.ts",
   "src/components/admin/feedback-list.tsx",
+  // Scan a parts invoice (PINV1): a demo never sends the invoice photo to an AI provider; a labelled sample reading fills the screen.
+  "src/app/(app)/maintenance/parts/scan/read/route.ts",
 ]);
 
 function files(dir: string): string[] {

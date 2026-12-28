@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { Boxes, CircleDollarSign, PackageX } from "lucide-react";
+import { Boxes, CircleDollarSign, PackageX, ReceiptText, ScanLine } from "lucide-react";
 import { MaintenanceTabs } from "@/components/maintenance/tabs";
 import { CountButton, PartDialogButton, ReceiveButton } from "@/components/maintenance/parts-controls";
 import { Badge } from "@/components/ui/badge";
+import { ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatTile } from "@/components/ui/stat-tile";
@@ -13,6 +14,7 @@ import { formatCents } from "@/lib/money";
 import { can } from "@/lib/permissions";
 import { requirePagePermission } from "@/server/auth";
 import { isLow, listParts, partCosts, recentMovements } from "@/server/data/parts";
+import { invoicesToPriceCheck } from "@/server/data/parts-invoices";
 import { getUserNames } from "@/server/data/quotes";
 import { businessToday } from "@/server/data/settings";
 
@@ -30,8 +32,9 @@ export default async function PartsPage({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const manage = can(access, "maintenance.manage");
   const canCosts = can(access, "maintenance.costs");
-  const [{ installed, parts }, costs, movements, names, { timezone }] = await Promise.all([
+  const [{ installed, parts }, costs, movements, names, { timezone }, toPriceCheck] = await Promise.all([
     listParts(), canCosts ? partCosts() : Promise.resolve(new Map()), recentMovements(25), getUserNames(), businessToday(),
+    canCosts ? invoicesToPriceCheck() : Promise.resolve(0),
   ]);
   const active = parts.filter((p) => p.active);
   const low = active.filter(isLow);
@@ -41,8 +44,23 @@ export default async function PartsPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <PageHeader title="Maintenance" description="Shop work, preventive maintenance and returning trucks to service." actions={manage && installed && <PartDialogButton />} />
+      <PageHeader title="Maintenance" description="Shop work, preventive maintenance and returning trucks to service."
+        actions={installed && (
+          <>
+            <ButtonLink href="/maintenance/parts/invoices" variant="ghost" icon={<ReceiptText className="size-4" aria-hidden />}>Invoices</ButtonLink>
+            {manage && <PartDialogButton variant="secondary" />}
+            {/* PINV1: the one main action for the shop: add the parts from a supplier's invoice. */}
+            {manage && <ButtonLink href="/maintenance/parts/scan" icon={<ScanLine className="size-4" aria-hidden />}>Scan invoice</ButtonLink>}
+          </>
+        )} />
       <MaintenanceTabs active="parts" />
+      {installed && toPriceCheck > 0 && (
+        <div className="mb-5">
+          <Notice title={`${toPriceCheck} ${toPriceCheck === 1 ? "invoice waits" : "invoices wait"} for a price check`}>
+            The parts are already in stock. <Link href="/maintenance/parts/invoices" className="font-semibold underline">Check the prices</Link> against the invoice photos.
+          </Notice>
+        </div>
+      )}
       {!installed ? (
         <Notice title="Not available yet">Parts inventory needs a database update that has not been installed yet.</Notice>
       ) : (
