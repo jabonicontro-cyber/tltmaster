@@ -267,6 +267,11 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   // Detention (DT1): the customer whose recorded waits run longest gets free time and an hourly rate, so billing sees
   // proposals; extra charges (detention, lumper, truck ordered not used) are billed without a ticket. Once per demo.
   note("detention", await detentionSample(db));
+  // Delivery per mile from the base (DLV1, 20261120027700): "Delivery (per mile)" at a fictional $4.00 a mile in the
+  // standard price list, three fictional towns with one-way miles from each base, one recent job site in a town, one with
+  // sample road miles (the routing provider is never called for a demo) and the next left without miles ("Miles
+  // missing"). Once per demo; the demo's own towns and rates are never changed.
+  note("delivery per mile", await rpcCount(db, "demo_delivery_samples"));
   // Sample dates that read right (owner 2026-11-09): quote history sent on its quote date and decided within its
   // validity; back-dated orders confirmed and scheduled before their deliveries. Times only, sample records only.
   note("sample history times", await rpcCount(db, "demo_sample_timeline"));

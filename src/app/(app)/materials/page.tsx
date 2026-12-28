@@ -4,7 +4,10 @@ import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
-import { can } from "@/lib/permissions";
+import { can, canSeeSalesTotals } from "@/lib/permissions";
+import { TownsPanel } from "@/components/delivery/towns-panel";
+import { getDeliverySetup } from "@/server/data/delivery";
+import { businessToday } from "@/server/data/settings";
 import { requirePagePermission } from "@/server/auth";
 import { listChargeItems, listMaterials, listPriceLists, listUnits } from "@/server/data/catalog";
 import { createClient } from "@/server/supabase/server";
@@ -20,6 +23,8 @@ const TABS = [
   { key: "charges", label: "Hauling & charges" },
   { key: "prices", label: "Price lists" },
   { key: "units", label: "Units" },
+  // Delivery per mile (DLV1): the same panel as Settings, Delivery towns and miles, next to the price lists.
+  { key: "towns", label: "Delivery towns" },
 ] as const;
 
 /** Where a person came from in Settings, so the page offers the way back (owner walkthrough 2026-11-29). */
@@ -45,6 +50,10 @@ export default async function MaterialsPage({ searchParams }: { searchParams: Pr
   } else if (tab === "charges") {
     const [rows, units] = await Promise.all([listChargeItems({ includeInactive: true }), listUnits()]);
     content = <ChargesTable rows={rows} units={units} canEdit={canEdit} industry={industry} />;
+  } else if (tab === "towns") {
+    const { today } = await businessToday();
+    const data = await getDeliverySetup({ money: canSeeSalesTotals(access), today });
+    content = <TownsPanel data={data} canEditTowns={can(access, "pricing.edit")} canSetTrip={can(access, "settings.manage")} canSetUp={canEdit} money={canSeeSalesTotals(access)} />;
   } else if (tab === "units") {
     content = <UnitsTable rows={await listUnits(true)} canEdit={canEdit} />;
   } else {
