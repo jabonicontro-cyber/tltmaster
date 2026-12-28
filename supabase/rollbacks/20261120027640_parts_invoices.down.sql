@@ -5,6 +5,7 @@
 -- to the one of 20261120025200. Invoice photos stay in the bucket (no file is deleted by a rollback).
 begin;
 drop function if exists public.demo_parts_invoice_samples();
+drop function if exists public.parts_invoice_photo_release(uuid, text);
 drop function if exists public.parts_invoice_photo_path(uuid);
 drop function if exists public.parts_invoice_photo_begin(uuid, text, integer);
 drop function if exists public.parts_invoice_hold_reading(uuid, uuid, jsonb, boolean);

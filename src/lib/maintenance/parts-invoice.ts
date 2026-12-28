@@ -96,10 +96,13 @@ export function draftErrors(d: { supplier: string; lines: readonly DraftLine[] }
   return e;
 }
 
-/** The payload for parts_invoice_submit. Prices only when the person may enter them. */
+/**
+ * The payload for parts_invoice_submit. Prices only when the person may enter them. No source label: the database works
+ * it out from the held reading (`reading_id`), which is sent for everyone who scanned.
+ */
 export function submitPayload(d: {
   submissionKey: string; supplier: string; invoiceNumber: string; invoiceDate: string; baseId: string; note: string;
-  source: "typed" | "ai_reading" | "sample_reading"; readingId: string | null; lines: readonly DraftLine[]; tax: string; total: string;
+  readingId: string | null; lines: readonly DraftLine[]; tax: string; total: string;
 }, withPrices: boolean) {
   return {
     submission_key: d.submissionKey,
@@ -108,8 +111,7 @@ export function submitPayload(d: {
     invoice_date: d.invoiceDate || null,
     base_id: d.baseId || null,
     note: d.note.trim(),
-    source: d.source,
-    reading_id: withPrices ? null : d.readingId,
+    reading_id: d.readingId,
     with_prices: withPrices,
     ...(withPrices ? { tax_cents: centsFromText(d.tax) ?? null, total_cents: centsFromText(d.total) ?? null } : {}),
     lines: d.lines.map((l) => ({

@@ -34,7 +34,6 @@ const payload = z.object({
   invoice_date: z.string().nullable().optional(),
   base_id: uuid.nullable().optional(),
   note: z.string().max(300).default(""),
-  source: z.enum(["typed", "ai_reading", "sample_reading"]).default("typed"),
   reading_id: uuid.nullable().optional(),
   with_prices: z.boolean(),
   tax_cents: cents,
@@ -53,7 +52,7 @@ export async function submitPartsInvoice(input: unknown): Promise<ActionResult<S
     if (p.invoice_date && !isOperationalDate(p.invoice_date)) return fail("Enter the invoice date as a calendar date.");
     const withPrices = p.with_prices && can(access, "maintenance.costs");
     const body = withPrices
-      ? { ...p, with_prices: true, reading_id: null }
+      ? { ...p, with_prices: true }
       : { ...p, with_prices: false, tax_cents: null, total_cents: null, lines: p.lines.map((l) => ({ ...l, unit_cost_cents: null })) };
     const { data, error } = await (await createClient()).rpc("parts_invoice_submit", { p: body });
     // The same supplier's invoice number twice: the database names the earlier entry ("Invoice … from … was already

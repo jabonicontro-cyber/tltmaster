@@ -137,9 +137,8 @@ export function PartsInvoiceScan({ options, canCosts }: { options: ScanOptions; 
       return;
     }
     setSending(true);
-    const source = answer?.ai === "read" ? (answer.simulated ? "sample_reading" : "ai_reading") : "typed";
     const readingId = answer?.ai === "read" ? answer.readingId ?? null : null;
-    const res = await submitPartsInvoice(submitPayload({ submissionKey, supplier, invoiceNumber, invoiceDate, baseId, note: "", source, readingId, lines, tax, total }, canCosts));
+    const res = await submitPartsInvoice(submitPayload({ submissionKey, supplier, invoiceNumber, invoiceDate, baseId, note: "", readingId, lines, tax, total }, canCosts));
     setSending(false);
     if (!res.ok) { setFormError(res.error); topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     toast.success(res.message ?? "Saved to parts.");

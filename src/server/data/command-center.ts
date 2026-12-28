@@ -137,6 +137,8 @@ export async function loadActivity(access: Access, page: number): Promise<Loaded
   // Cost entries only with Costs and profit (FIN1): the database hides them from people without it, and a demo role
   // preview without it is narrowed here (security review L2).
   if (!canSeeCosts(access)) audit = audit.not("action", "like", "costs.*").not("action", "like", "cost_rates.*");
+  // Maintenance cost entries (part prices, work-order costs; PINV1) only with Maintenance costs, the same way.
+  if (!can(access, "maintenance.costs")) audit = audit.not("action", "like", "parts_invoice_price.*").not("action", "like", "work_order_cost.*");
   const quotes = !fullAudit && can(access, "quotes.view")
     ? supabase.from("quote_status_events").select("id, occurred_at, actor_id, quote_id, to_status, note, quotes(quote_number)").order("occurred_at", { ascending: false }).limit(upto)
     : null;

@@ -527,10 +527,14 @@ sequence. Functions: see IMPLEMENTATION_PLAN §5w.
   for a truck or a work order; prices, movement costs and a vendor cost line on the work order only when the caller has
   `maintenance.costs`, is not on a support visit and the app did not send `with_prices: false` for a role preview);
   `parts_invoice_confirm_prices(invoice, p)` (`maintenance.costs`, not on a support visit; every line priced; updates
-  the movements' costs and the work-order cost lines; marks the invoice complete). An AI reading's prices for someone
+  the movements' costs, including parts already returned from a line's use, and the work-order cost lines, adding the
+  credit line `part_return` would have added for such a return, so the work order is charged the net quantity; marks
+  the invoice complete). The `source` is set by the database: `ai_reading` or `sample_reading` only when the person's
+  own held reading is used, otherwise `typed`. An AI reading's prices for someone
   without cost access are held in `private.parts_invoice_readings` (no grants; `parts_invoice_hold_reading`, service
   role only, one day) and become unconfirmed suggestions on the saved invoice. `parts_invoice_photo_begin` reserves the
-  photo path (the person who entered it or a cost holder, once). `part_movements` gains `truck_id` (a part used straight
+  photo path (the person who entered it or a cost holder, once); `parts_invoice_photo_release(invoice, path)` (service
+  role, the photo route after a failed upload) clears that exact path so the photo can be sent again. `part_movements` gains `truck_id` (a part used straight
   on a truck: kind `used`, no work order, never returnable) and `invoice_line_id`. Audit entries
   `parts_invoice_price.*` and `work_order_cost.*` are readable only with `maintenance.costs` as well as `audit.view`.
   `demo_parts_invoice_samples()` (demo owner).

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { SAMPLE_READING, hasPrices, splitReading, type PartsInvoiceReading } from "@/lib/ai/parts-invoice-reading";
+import { SAMPLE_READING, splitReading, type PartsInvoiceReading } from "@/lib/ai/parts-invoice-reading";
 import { checkPhoto } from "@/lib/files/images";
 import { can } from "@/lib/permissions";
 import { aiConfig, runSettings } from "@/server/ai/config";
@@ -72,13 +72,15 @@ export async function POST(request: NextRequest) {
   }
 
   const { lines, prices } = splitReading(reading);
-  if (can(access, "maintenance.costs")) return scanReply(200, { ai: "read", simulated, reading: lines, prices });
-  // No cost access: hold the prices for the price check; the browser gets the lines only.
+  // Every reading is held on the server for this person: saving with its id is how the invoice is labelled as read by
+  // AI (or as the demo's sample), never a label from the browser. Its prices are used only for someone without cost
+  // access, as suggestions for the price check; those people never receive the prices here.
   let readingId: string | null = null;
-  if (hasPrices(prices) && adminAvailable()) {
+  if (adminAvailable()) {
     const held = await createAdminClient().rpc("parts_invoice_hold_reading", { p_company: access.companyId, p_user: access.userId, p_prices: prices, p_simulated: simulated });
     if (held.error) console.error("Parts invoice reading not held", { code: held.error.code });
     else readingId = held.data as string;
   }
+  if (can(access, "maintenance.costs")) return scanReply(200, { ai: "read", simulated, reading: lines, prices, readingId });
   return scanReply(200, { ai: "read", simulated, reading: lines, readingId });
 }

@@ -36,12 +36,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const bytes = new Uint8Array(await file.arrayBuffer());
   const check = checkPhoto(bytes, file.type);
   if (!check.ok) return reply(check.status, { error: check.error });
+  // Storage first, so a path is never reserved when the file cannot be stored.
+  if (!adminAvailable()) return reply(503, { error: "The photo cannot be stored right now. The invoice was saved without it." });
   const begin = await (await createClient()).rpc("parts_invoice_photo_begin", { p_invoice: id, p_mime: check.type, p_size: bytes.length });
   if (begin.error) return reply(begin.error.code === "42501" ? 403 : 400, { error: dbErrorMessage(begin.error) });
-  if (!adminAvailable()) return reply(503, { error: "The photo cannot be stored right now. The invoice was saved without it." });
-  const up = await createAdminClient().storage.from("maintenance-photos").upload(begin.data as string, bytes, { contentType: check.type, upsert: false, cacheControl: "private, max-age=0" });
+  const path = begin.data as string;
+  const admin = createAdminClient();
+  const up = await admin.storage.from("maintenance-photos").upload(path, bytes, { contentType: check.type, upsert: false, cacheControl: "private, max-age=0" });
   if (up.error) {
     console.error("Parts invoice photo upload failed", { error: up.error.message });
+    // Release the reserved path so the invoice does not claim a photo it lacks, and the photo can be sent again.
+    const released = await admin.rpc("parts_invoice_photo_release", { p_invoice: id, p_path: path });
+    if (released.error) console.error("Parts invoice photo path not released", { code: released.error.code });
     return reply(502, { error: "The photo could not be stored. The invoice was saved without it." });
   }
   return reply(200, { ok: true });

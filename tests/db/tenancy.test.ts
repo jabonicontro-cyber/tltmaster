@@ -669,7 +669,7 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // hold_reading is service role only (the scan route) and refuses a person who is not an active member of the company.
   // demo_parts_invoice_samples: the demo owner only (demo_owner_company).
   "public.parts_invoice_submit", "public.parts_invoice_confirm_prices", "public.parts_invoice_hold_reading",
-  "public.parts_invoice_photo_begin", "public.parts_invoice_photo_path", "public.demo_parts_invoice_samples",
+  "public.parts_invoice_photo_begin", "public.parts_invoice_photo_path", "public.parts_invoice_photo_release", "public.demo_parts_invoice_samples",
   "private.parts_invoice_truck", "private.parts_invoice_work_order",
 ];
 

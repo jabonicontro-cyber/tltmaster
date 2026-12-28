@@ -10,7 +10,7 @@ import { parseAiConfig } from "@/server/ai/config";
 import { partsInvoiceReadingRequest, readPartsInvoice } from "@/server/ai/parts-invoice-reading";
 import type { RunSettings, UsageLedger, UsageRecord } from "@/server/ai/run";
 import { AiError, type AiProvider, type CompletionRequest, type CompletionResponse } from "@/server/ai/types";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // PINV1 "Scan a parts invoice": the capability (off until evaluated), the reading's checks, the split of lines (for
@@ -218,11 +218,11 @@ describe("the review screen", () => {
     expect(centsFromText("-3")).toBeUndefined();
   });
 
-  it("sends prices only for a cost holder; otherwise the held reading's id", () => {
+  it("sends prices only for a cost holder, the held reading's id for everyone, and never a source label", () => {
     const lines: DraftLine[] = [{ ...emptyLine("a"), partId: "p1", quantity: "2", unitCost: "18.95", readingLine: 0 }, { ...emptyLine("b"), name: "Bulb", partNumber: "1157", quantity: "10", disposition: "work_order", workOrderId: "w1", truckId: "t-ignored" }];
-    const base = { submissionKey: "k", supplier: " Northgate ", invoiceNumber: "NTP-1", invoiceDate: "2026-09-21", baseId: "", note: "", source: "ai_reading" as const, readingId: "r1", lines, tax: "1.00", total: "38.90" };
+    const base = { submissionKey: "k", supplier: " Northgate ", invoiceNumber: "NTP-1", invoiceDate: "2026-09-21", baseId: "", note: "", readingId: "r1", lines, tax: "1.00", total: "38.90" };
     const costs = submitPayload(base, true);
-    expect(costs).toMatchObject({ supplier: "Northgate", with_prices: true, reading_id: null, tax_cents: 100, total_cents: 3890, base_id: null });
+    expect(costs).toMatchObject({ supplier: "Northgate", with_prices: true, reading_id: "r1", tax_cents: 100, total_cents: 3890, base_id: null });
     expect(costs.lines).toEqual([
       { part_id: "p1", description: "", quantity: "2", disposition: "stock", truck_id: null, work_order_id: null, reading_line: 0, unit_cost_cents: 1895 },
       { part_name: "Bulb", part_number: "1157", description: "", quantity: "10", disposition: "work_order", truck_id: null, work_order_id: "w1", reading_line: null, unit_cost_cents: null },
@@ -230,5 +230,22 @@ describe("the review screen", () => {
     const none = submitPayload(base, false);
     expect(none).toMatchObject({ with_prices: false, reading_id: "r1" });
     expect(JSON.stringify(none)).not.toMatch(/cents/);
+    expect(JSON.stringify(costs)).not.toMatch(/source/);
+  });
+});
+
+describe("maintenance cost entries in the audit log (security review, PINV1)", () => {
+  it("a role preview without maintenance costs never lists part-price or work-order cost entries", () => {
+    for (const f of ["src/app/(app)/settings/page.tsx", "src/server/data/command-center.ts"]) {
+      const text = readFileSync(join(process.cwd(), f), "utf8");
+      expect(text, f).toMatch(/!can\(access, "maintenance\.costs"\)\) \w+ = \w+\.not\("action", "like", "parts_invoice_price\.\*"\)\.not\("action", "like", "work_order_cost\.\*"\)/);
+    }
+  });
+
+  it("the source label is never taken from the browser", () => {
+    const action = readFileSync(join(process.cwd(), "src/app/(app)/maintenance/parts/invoice-actions.ts"), "utf8");
+    expect(action).not.toMatch(/\bsource\b\s*:/);
+    const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261120027640_parts_invoices.sql"), "utf8");
+    expect(sql).not.toMatch(/p ->> 'source'/);
   });
 });

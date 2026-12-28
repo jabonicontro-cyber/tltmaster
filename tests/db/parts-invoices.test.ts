@@ -128,12 +128,15 @@ describe("parts invoices", () => {
       await s.as(other);
       const foreign = await submit(s, { supplier: "Reader Co (test)", reading_id: held, source: "ai_reading", lines: [{ part_id: w.part, quantity: "2", reading_line: 0 }] });
       expect((await readAsAdmin(s, other, "select 1 from public.parts_invoice_prices where invoice_id = $1", [foreign.invoice_id])).rowCount).toBe(0);
+      // The browser's label is ignored: without this person's own held reading the invoice is typed.
+      expect((await s.query("select source from public.parts_invoices where id = $1", [foreign.invoice_id])).rows[0].source).toBe("typed");
 
       await s.as(w.mechanic);
       const r = await submit(s, { supplier: "Reader Co (test)", invoice_number: `R-${tag()}`, reading_id: held, source: "ai_reading", lines: [
         { part_id: w.part, quantity: "2", reading_line: 0 }, { part_name: "Fuel filter (test)", quantity: "1", reading_line: 1 }, { part_name: "Typed by hand (test)", quantity: "1" },
       ] });
       expect(r.status).toBe("needs_price_check");
+      expect((await s.query("select source from public.parts_invoices where id = $1", [r.invoice_id])).rows[0].source).toBe("ai_reading");
       expect((await s.query("select 1 from public.parts_invoice_prices where invoice_id = $1", [r.invoice_id])).rowCount).toBe(0); // RLS: no rows for the mechanic
       await s.as(w.office);
       const seen = await s.query<{ position: number | null; unit_cost_cents: string | null; total_cents: string | null; source: string; confirmed: boolean }>(
@@ -143,8 +146,19 @@ describe("parts invoices", () => {
       ]);
       // Used once.
       await s.as(w.mechanic);
-      const again = await submit(s, { supplier: "Reader Co (test)", reading_id: held, lines: [{ part_id: w.part, quantity: "1", reading_line: 0 }] });
+      const again = await submit(s, { supplier: "Reader Co (test)", reading_id: held, source: "sample_reading", lines: [{ part_id: w.part, quantity: "1", reading_line: 0 }] });
       expect((await readAsAdmin(s, w.mechanic, "select 1 from public.parts_invoice_prices where invoice_id = $1", [again.invoice_id])).rowCount).toBe(0);
+      expect((await s.query("select source from public.parts_invoices where id = $1", [again.invoice_id])).rows[0].source).toBe("typed");
+
+      // A cost holder's scan: the held reading labels the invoice; the prices saved are the ones the person entered.
+      await s.asAdmin();
+      await s.query("set local role service_role");
+      const ownerHeld = (await s.query<{ id: string }>("select public.parts_invoice_hold_reading($1, $2, $3::jsonb, false) id", [TOP_LINE, w.owner, JSON.stringify(prices)])).rows[0].id;
+      await s.query("reset role");
+      await s.as(w.owner);
+      const priced = await submit(s, { supplier: "Reader Co (test)", reading_id: ownerHeld, lines: [{ part_id: w.part, quantity: "2", reading_line: 0, unit_cost_cents: 1900 }] });
+      expect((await s.query("select source from public.parts_invoices where id = $1", [priced.invoice_id])).rows[0].source).toBe("ai_reading");
+      expect((await s.query<{ c: string; source: string }>("select unit_cost_cents c, source from public.parts_invoice_prices where invoice_id = $1 and line_id is not null", [priced.invoice_id])).rows.map((x) => [Number(x.c), x.source])).toEqual([[1900, "entered"]]);
     });
   });
 
@@ -168,6 +182,40 @@ describe("parts invoices", () => {
       expect(moves.rows.map((m) => Number(m.c))).toEqual([700, 2500, 2500]);
       expect((await s.query<{ c: string }>("select unit_cost_cents c from public.work_order_costs where work_order_id = $1", [w.wo])).rows.map((x) => Number(x.c))).toEqual([2500]);
       expect((await pgError(confirm(full))).message).toMatch(/already checked/);
+    });
+  });
+
+  it("a return made before the price check: the work order is charged the net quantity and the ledger stays consistent", async () => {
+    await withSession(async (s) => {
+      const w = await world(s);
+      await s.as(w.mechanic);
+      const r = await submit(s, { supplier: "Return Co (test)", invoice_number: `RT-${tag()}`, lines: [{ part_id: w.part, quantity: "4", disposition: "work_order", work_order_id: w.wo }] });
+      const line = (await s.query<{ id: string }>("select id from public.parts_invoice_lines where invoice_id = $1", [r.invoice_id])).rows[0].id;
+      const use = (await readAsAdmin<{ id: string }>(s, w.mechanic, "select id from public.part_movements where invoice_line_id = $1 and kind = 'used'", [line])).rows[0].id;
+      // 2 of the 4 go back before anyone knows the price: no cost yet, so no credit line yet.
+      const back = (await s.query<{ r: { cost_credited: boolean } }>("select public.part_return($1, 2, 'Not needed (test)') r", [use])).rows[0].r;
+      expect(back.cost_credited).toBe(false);
+      expect(await onHand(s, w.mechanic, w.part)).toBe(2);
+      await s.as(w.office);
+      await s.query("select public.parts_invoice_confirm_prices($1, $2::jsonb)", [r.invoice_id, JSON.stringify({ lines: [{ line_id: line, unit_cost_cents: 2500 }] })]);
+      const costs = await s.query<{ q: string; c: string; credit: boolean }>(
+        "select quantity q, unit_cost_cents c, returned_movement_id is not null credit from public.work_order_costs where work_order_id = $1 order by quantity desc", [w.wo]);
+      expect(costs.rows.map((x) => [Number(x.q), Number(x.c), x.credit])).toEqual([[4, 2500, false], [-2, 2500, true]]);
+      const net = await s.query<{ n: string }>("select sum(quantity * unit_cost_cents) n from public.work_order_costs where work_order_id = $1", [w.wo]);
+      expect(Number(net.rows[0].n)).toBe(2 * 2500);
+      // The ledger: received 4, used 4, returned 2, all at the confirmed cost; the credit points at the return.
+      const moves = await readAsAdmin<{ kind: string; q: string; c: string }>(s, w.office,
+        "select kind, quantity q, unit_cost_cents c from public.part_movements where invoice_line_id = $1 or returned_from = $2 order by id", [line, use]);
+      expect(moves.rows.map((m) => [m.kind, Number(m.q), Number(m.c)])).toEqual([["received", 4, 2500], ["used", -4, 2500], ["returned", 2, 2500]]);
+      const credit = await s.query<{ ok: boolean }>(
+        "select c.returned_movement_id = m.id ok from public.work_order_costs c join public.part_movements m on m.returned_from = $2 where c.work_order_id = $1 and c.quantity < 0", [w.wo, use]);
+      expect(credit.rows).toEqual([{ ok: true }]);
+      // The rest can still go back, credited at the confirmed cost; never more than was used.
+      await s.as(w.mechanic);
+      expect((await s.query<{ r: { cost_credited: boolean } }>("select public.part_return($1, 2, 'Not needed either (test)') r", [use])).rows[0].r.cost_credited).toBe(true);
+      expect((await pgError(s.query("select public.part_return($1, 1, 'Too many (test)')", [use]))).code).toBe("22023");
+      await s.as(w.office);
+      expect(Number((await s.query<{ n: string }>("select sum(quantity * unit_cost_cents) n from public.work_order_costs where work_order_id = $1", [w.wo])).rows[0].n)).toBe(0);
     });
   });
 
@@ -284,8 +332,20 @@ describe("parts invoices", () => {
       expect((await pgError(s.query("select public.parts_invoice_photo_begin($1, 'image/jpeg', 1000)", [mine.invoice_id]))).message).toMatch(/already has/);
       expect((await s.query("select public.parts_invoice_photo_path($1) p", [mine.invoice_id])).rows[0].p).toBeNull();
       expect((await s.query("select has_photo from public.parts_invoices where id = $1", [mine.invoice_id])).rows[0].has_photo).toBe(true);
+      // A failed upload: only the service role releases the reserved path, and only that exact path; then it can be sent again.
+      expect((await pgError(s.query("select public.parts_invoice_photo_release($1, $2)", [mine.invoice_id, path]))).code).toBe("42501");
+      await s.asAdmin();
+      await s.query("set local role service_role");
+      expect((await s.query("select public.parts_invoice_photo_release($1, $2) ok", [mine.invoice_id, `${TOP_LINE}/parts-invoices/${randomUUID()}.jpg`])).rows[0].ok).toBe(false);
+      expect((await s.query("select public.parts_invoice_photo_release($1, $2) ok", [mine.invoice_id, path])).rows[0].ok).toBe(true);
+      await s.query("reset role");
+      await s.as(w.mechanic);
+      expect((await s.query("select has_photo from public.parts_invoices where id = $1", [mine.invoice_id])).rows[0].has_photo).toBe(false);
+      const retry = (await s.query<{ p: string }>("select public.parts_invoice_photo_begin($1, 'image/jpeg', 1000) p", [mine.invoice_id])).rows[0].p;
+      expect(retry).toMatch(new RegExp(`^${TOP_LINE}/parts-invoices/[0-9a-f-]{36}\\.jpg$`));
       await s.as(w.office);
-      expect((await s.query("select public.parts_invoice_photo_path($1) p", [mine.invoice_id])).rows[0].p).toBe(path);
+      expect((await s.query("select public.parts_invoice_photo_path($1) p", [mine.invoice_id])).rows[0].p).toBe(retry);
+      await s.as(w.mechanic);
       // Another mechanic cannot add a photo to someone else's invoice.
       const other = await s.createUser("mechanic");
       await s.as(other);
