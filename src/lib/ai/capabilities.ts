@@ -4,7 +4,7 @@ import type { Permission } from "@/lib/permissions";
 // same rules decide what the server runs and what the setup page shows. A capability runs only when its gate is Ready
 // or Limited; Needs review and Blocked never call a model.
 
-export type AiCapabilityId = "plan_explanation" | "ops_assistant" | "ticket_reading";
+export type AiCapabilityId = "plan_explanation" | "ops_assistant" | "ticket_reading" | "parts_invoice_reading";
 
 export interface AiCapability {
   id: AiCapabilityId;
@@ -72,6 +72,19 @@ export const AI_CAPABILITIES: AiCapability[] = [
     // (tickets.edit) scan a stack of paper tickets the same way. The office's Read the photo still asserts
     // tickets.review itself.
     anyPermission: ["tickets.review", "driver.portal", "tickets.edit"],
+    maxToolKind: "read",
+    evalVersion: 1,
+    minPassRate: 0.9,
+    evidenceMaxAgeDays: 90,
+    needsStructuredOutput: true,
+    sendsImages: true,
+  },
+  {
+    id: "parts_invoice_reading",
+    label: "Read a parts invoice photo",
+    description: "Reads a supplier's parts invoice photo (supplier, invoice number and date, each part line with its quantity and price, tax and total) to fill in Scan invoice in the shop's parts. The person checks every line and where it goes before anything is saved. Prices from the reading are shown only to people who see maintenance costs; for everyone else they wait, unconfirmed, for a cost holder's price check.",
+    // PINV1: whoever enters parts invoices (maintenance.manage: mechanics and owners by default).
+    permission: "maintenance.manage",
     maxToolKind: "read",
     evalVersion: 1,
     minPassRate: 0.9,

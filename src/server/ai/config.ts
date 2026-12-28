@@ -26,6 +26,8 @@ const settings = {
   AI_FALLBACK_MODEL_OPS_ASSISTANT: MODEL,
   AI_MODEL_TICKET_READING: MODEL,
   AI_FALLBACK_MODEL_TICKET_READING: MODEL,
+  AI_MODEL_PARTS_INVOICE_READING: MODEL,
+  AI_FALLBACK_MODEL_PARTS_INVOICE_READING: MODEL,
   // Ticket photos go to the provider only when the owner says so: an image cannot be checked for names like text can.
   AI_SEND_PHOTOS: z.enum(["on", "off"]),
   AI_MONTHLY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(1_000_000_000),
@@ -107,11 +109,13 @@ export function parseAiConfig(source: Record<string, string | undefined>): AiCon
       ...(v.AI_MODEL_PLAN_EXPLANATION ? { plan_explanation: v.AI_MODEL_PLAN_EXPLANATION } : {}),
       ...(v.AI_MODEL_OPS_ASSISTANT ? { ops_assistant: v.AI_MODEL_OPS_ASSISTANT } : {}),
       ...(v.AI_MODEL_TICKET_READING ? { ticket_reading: v.AI_MODEL_TICKET_READING } : {}),
+      ...(v.AI_MODEL_PARTS_INVOICE_READING ? { parts_invoice_reading: v.AI_MODEL_PARTS_INVOICE_READING } : {}),
     },
     fallbackModels: {
       ...(v.AI_FALLBACK_MODEL_PLAN_EXPLANATION ? { plan_explanation: v.AI_FALLBACK_MODEL_PLAN_EXPLANATION } : {}),
       ...(v.AI_FALLBACK_MODEL_OPS_ASSISTANT ? { ops_assistant: v.AI_FALLBACK_MODEL_OPS_ASSISTANT } : {}),
       ...(v.AI_FALLBACK_MODEL_TICKET_READING ? { ticket_reading: v.AI_FALLBACK_MODEL_TICKET_READING } : {}),
+      ...(v.AI_FALLBACK_MODEL_PARTS_INVOICE_READING ? { parts_invoice_reading: v.AI_FALLBACK_MODEL_PARTS_INVOICE_READING } : {}),
     },
     monthlyTokenLimit: v.AI_MONTHLY_TOKEN_LIMIT ? Number(v.AI_MONTHLY_TOKEN_LIMIT) : null,
     requestsPerMinute: v.AI_REQUESTS_PER_MINUTE ? Number(v.AI_REQUESTS_PER_MINUTE) : 6,

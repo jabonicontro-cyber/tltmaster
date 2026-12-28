@@ -20,6 +20,7 @@ export interface AiFailureLine {
 
 const CAPABILITY: Record<string, string> = {
   ticket_reading: "Ticket photo reading",
+  parts_invoice_reading: "Parts invoice reading",
   ops_assistant: "Ask Taviron",
   plan_explanation: "Plan explanations",
 };
