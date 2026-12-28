@@ -42,6 +42,8 @@ import { OrderDocuments } from "@/components/orders/order-documents";
 import { getOrderDocuments, getOrderStops } from "@/server/data/orders";
 import { getUserNames } from "@/server/data/quotes";
 import { formatUnitQuantity } from "@/lib/units";
+import { DeliveryCard } from "@/components/delivery/delivery-card";
+import { getOrderDelivery } from "@/server/data/delivery";
 
 export const metadata = { title: "Order billing" };
 
@@ -101,10 +103,12 @@ export default async function OrderBillingPage({ params, searchParams }: { param
   // Truck-day orders (UX11): truck-hours from the company's setting; absent before 20261120008600.
   const truckHoursRes = await (await createClient()).rpc("truck_day_hours", { p_order: id });
   const truckHours = truckHoursRes.error ? null : (truckHoursRes.data as TruckHours);
-  // Extra charges (MK2): the company's active charges billed per occurrence; none before 20261120008200.
+  // Extra charges (MK2): the company's active charges billed per occurrence; none before 20261120008200. Delivery per mile
+  // is left out: it is added from its own card, which records the loads it charges (DLV1; the database refuses it too).
   const extras = canManage && o.readiness !== "handed_off" && !["draft", "canceled"].includes(String(o.status ?? ""))
-    ? await (await createClient()).from("charge_items").select("id, name, default_unit_code").eq("active", true).eq("ticket_required", false).eq("calc_method", "per_unit").order("name")
+    ? await (await createClient()).from("charge_items").select("id, name, default_unit_code").eq("active", true).eq("ticket_required", false).eq("calc_method", "per_unit").or("code.is.null,code.neq.DELIVERY_MILE").order("name")
     : null;
+  const delivery = await getOrderDelivery(id, access);
   const extraOptions = ((extras && !extras.error ? extras.data : []) ?? []).map((c) => ({ id: c.id as string, name: c.name as string, unit: String(c.default_unit_code ?? "") }));
   // Delivery documents (MK2): proof of delivery from the office or the driver's phone, to check before billing. Read with
   // the person's own session, so only someone who also sees orders (orders.view) gets them; opening and removing stay on
@@ -265,6 +269,10 @@ export default async function OrderBillingPage({ params, searchParams }: { param
         </Card>
         </div>
 
+        {/* Delivery per mile from the base (DLV1): billing adds it for the delivered loads; nothing is added by itself. */}
+        {delivery.state === "ok" && !["not_set_up", "not_applicable"].includes(delivery.facts.status) && (
+          <DeliveryCard facts={delivery.facts} canManage={canManage} canEditTowns={can(access, "pricing.edit")} where="billing" />
+        )}
         {extraOptions.length > 0 && <ExtraChargeForm orderId={id} options={extraOptions} />}
         {truckHours?.job_type === "truck_day" && <TruckHoursCard data={truckHours} timeZone={timezone} orderId={id} canManage={canManage} locked={o.readiness === "handed_off"} />}
         {detentionRows.length > 0 && <DetentionCard orderId={id} rows={detentionRows} canManage={canManage} locked={o.readiness === "handed_off"} />}

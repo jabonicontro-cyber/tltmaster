@@ -191,6 +191,10 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   note("combined invoice", await rpcCount(db, "demo_combined_invoice_sample"));
   // Payments by ticket (TP1): a check paying one ticket in full and one in part, with a little kept as credit.
   note("payments by ticket", await rpcCount(db, "demo_ticket_payment_samples"));
+  // Invoice from picked tickets (TKINV1, 20261120027900), after the invoice samples (Taviron issues the demo's invoices):
+  // two orders of one customer under way with accepted tickets to pick, and one order whose fuel surcharge is billed on
+  // the whole order, so its tickets say why they cannot be picked. Nothing is invoiced by the sample. Once per demo.
+  note("tickets ready to invoice", await ticketInvoiceSamples(db, today));
   // Customer money fields (financial review L1, 20261120016200): a fictional credit limit on one customer, so Owner and
   // Office see it on the customer page and Dispatcher does not. After the invoice samples; once per demo.
   note("credit limit", await creditLimitSample(db));
@@ -267,6 +271,11 @@ export async function ensureFeatureSamples(unpinned: Db, today: string): Promise
   // Detention (DT1): the customer whose recorded waits run longest gets free time and an hourly rate, so billing sees
   // proposals; extra charges (detention, lumper, truck ordered not used) are billed without a ticket. Once per demo.
   note("detention", await detentionSample(db));
+  // Delivery per mile from the base (DLV1, 20261120027700): "Delivery (per mile)" at a fictional $4.00 a mile in the
+  // standard price list, three fictional towns with one-way miles from each base, one recent job site in a town, one with
+  // sample road miles (the routing provider is never called for a demo) and the next left without miles ("Miles
+  // missing"). Once per demo; the demo's own towns and rates are never changed.
+  note("delivery per mile", await rpcCount(db, "demo_delivery_samples"));
   // Sample dates that read right (owner 2026-11-09): quote history sent on its quote date and decided within its
   // validity; back-dated orders confirmed and scheduled before their deliveries. Times only, sample records only.
   note("sample history times", await rpcCount(db, "demo_sample_timeline"));
@@ -957,6 +966,41 @@ async function cashSampleInvoice(db: Db, tmpl: BillingTemplate, today: string, t
   return n;
 }
 
+/** The job notes that mark the ticket-invoice sample orders (ticketInvoiceSamples). */
+export const TICKET_INVOICE_NOTES = {
+  first: "Demo: job under way; its accepted tickets can go on an invoice now (Billing, Tickets ready to invoice).",
+  second: "Demo: second job for the same customer; its tickets can go on the same invoice.",
+  surcharge: "Demo: job with a fuel surcharge on the whole order, so it is billed as a whole, not by ticket.",
+} as const;
+
+/**
+ * Tickets ready to invoice (TKINV1): for one customer that needs no PO and is not on credit hold, two jobs under way
+ * (24 of 36 ordered delivered, the job running until next week, so neither is ready to bill as a whole) with two
+ * accepted tickets each, and a third job with a 5 % fuel surcharge on the whole order, whose tickets show the reason
+ * they cannot be picked. Through the real order, dispatch and ticket paths; nothing is invoiced. Once per demo (marked
+ * by the first job's note); nothing before 20261120027900 is installed.
+ */
+async function ticketInvoiceSamples(db: Db, today: string): Promise<number> {
+  const probe = await db.rpc("ticket_invoice_candidates", { p_customer: null, p_from: null, p_to: null, p_order: null, p_site: "no such site (probe)" });
+  if (probe.error) return 0; // not installed, or no billing access for the person running the samples
+  const done = await db.from("orders").select("id").eq("job_instructions", TICKET_INVOICE_NOTES.first).limit(1);
+  if (done.error || (done.data ?? []).length) return 0;
+  const holds = await db.rpc("customer_credit_holds", { p_customers: null });
+  const exclude = new Set(((holds.data ?? []) as Array<{ customer_id: string }>).map((h) => h.customer_id));
+  const tmpl = await billingTemplate(db, exclude);
+  if (!tmpl) return 0;
+  const end = weekdayOnOrAfter(addDays(today, 5));
+  let n = 0;
+  for (const [note, back] of [[TICKET_INVOICE_NOTES.first, 3], [TICKET_INVOICE_NOTES.second, 2]] as const) {
+    const o = await deliveredOrder(db, tmpl, weekdayOnOrBefore(addDays(today, -back)), note, { ordered: 36, end });
+    n += o.delivered;
+    if (!o.delivered) return n;
+  }
+  const fuel = { kind: "surcharge", calc_method: "percent_of_subtotal", description: "Fuel surcharge", percent_bp: 500, taxable: false };
+  const o = await deliveredOrder(db, tmpl, weekdayOnOrBefore(addDays(today, -1)), TICKET_INVOICE_NOTES.surcharge, { ordered: 36, end, extra: [fuel] });
+  return n + o.delivered;
+}
+
 /** The weekday on or before a date. */
 function weekdayOnOrBefore(day: string): string {
   let d = day;
@@ -994,7 +1038,14 @@ async function billingTemplate(db: Db, exclude: Set<string> = new Set()): Promis
  * when it needs one, and driver the dispatch rules accept at that time) and their tickets entered and accepted.
  * Returns how many loads were delivered (stops at the first load nobody can take).
  */
-async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: string): Promise<{ orderId: string; delivered: number }> {
+async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: string, opts: {
+  /** Ordered quantity (default both loads exactly). More than delivered keeps the order under way, not ready to bill. */
+  ordered?: number;
+  /** The last day of the job (default the delivery day). */
+  end?: string;
+  /** Lines after the delivered one (for example a percentage surcharge). */
+  extra?: Array<Record<string, unknown>>;
+} = {}): Promise<{ orderId: string; delivered: number }> {
   const qty = 12;
   const { src } = t;
   const trucks = ((await db.from("trucks").select("id").eq("active", true).eq("service_status", "in_service").order("unit_number")).data ?? []) as Array<{ id: string }>;
@@ -1003,12 +1054,15 @@ async function deliveredOrder(db: Db, t: BillingTemplate, day: string, note: str
   const o = (await must("billing order", db.rpc("save_order_draft", { p_payload: {
     customer_id: t.customer_id, order_date: day, project_name: `${t.site_label ?? "Site"} · ${src.description}`,
     job_instructions: note, site_label: t.site_label, site_line1: t.site_line1, site_city: t.site_city,
-    lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(qty * 2), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
+    lines: [
+      { kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(opts.ordered ?? qty * 2), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable },
+      ...(opts.extra ?? []),
+    ],
   } }))) as { order_id: string; order_number: string };
   await must("confirm", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "confirmed", p_note: "" }));
-  await must("schedule", db.rpc("update_order_schedule", { p_order_id: o.order_id, p_expected_edit_seq: null, p_payload: { scheduled_start: day, scheduled_end: day } }));
+  await must("schedule", db.rpc("update_order_schedule", { p_order_id: o.order_id, p_expected_edit_seq: null, p_payload: { scheduled_start: day, scheduled_end: opts.end ?? day } }));
   await must("scheduled", db.rpc("set_order_status", { p_order_id: o.order_id, p_status: "scheduled", p_note: "" }));
-  const lineId = (((await must("line", db.from("order_lines").select("id").eq("order_id", o.order_id).limit(1))) as Array<{ id: string }>)[0]).id;
+  const lineId = (((await must("line", db.from("order_lines").select("id").eq("order_id", o.order_id).order("line_no").limit(1))) as Array<{ id: string }>)[0]).id;
   let delivered = 0;
   for (const [k, [start, end]] of [["16:00", "16:45"], ["17:00", "17:45"]].entries()) {
     const loadId = ((await must("billing load", db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: day, start_time: start, end_time: end, planned_quantity: String(qty), unit_code: src.unit_code } }))) as { load_id: string }).load_id;

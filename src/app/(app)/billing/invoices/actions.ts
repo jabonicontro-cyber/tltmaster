@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, type ActionResult } from "@/lib/action-result";
 import { parseAmountCents } from "@/lib/billing/invoices";
+import { ticketIdsFromForm } from "@/lib/billing/ticket-invoice";
 import { isIsoDate } from "@/lib/dates";
 import { assertPermission } from "@/server/auth";
 import { getInvoice } from "@/server/data/invoices";
@@ -63,6 +64,26 @@ export async function createCombinedInvoice(formData: FormData) {
   refresh();
   revalidatePath(back);
   redirect(`${page(data as string)}?saved=created`);
+}
+
+/**
+ * A draft invoice from the delivery tickets ticked on Tickets ready to invoice (TKINV1). The database checks
+ * billing.manage, one customer, that each ticket is billable and not invoiced yet, and the billing businesses, and makes a
+ * draft (nothing is issued or sent).
+ */
+export async function createInvoiceFromTickets(formData: FormData) {
+  const raw = String(formData.get("back") ?? "");
+  const back = raw.startsWith("/billing/tickets") && !raw.startsWith("//") ? raw.slice(0, 500) : "/billing/tickets";
+  const ids = ticketIdsFromForm(formData.getAll("ticket"));
+  if (ids.length === 0) go(back, "error", "Tick at least one ticket to put on the invoice.");
+  if (ids.length > 500) go(back, "error", "One invoice can bill up to 500 tickets.");
+  await manage(back);
+  const { data, error } = await (await createClient()).rpc("invoice_create_from_tickets", { p_tickets: ids });
+  // Two people at once: the second waits for the first, then the one-invoice-per-ticket index refuses it.
+  if (error) go(back, "error", error.code === "23505" ? "One of these tickets was just put on another invoice. The list is up to date again: check it and try once more." : dbErrorMessage(error));
+  refresh();
+  revalidatePath("/billing/tickets");
+  redirect(`${page(data as string)}?saved=created_tickets`);
 }
 
 export async function issueInvoice(formData: FormData) {

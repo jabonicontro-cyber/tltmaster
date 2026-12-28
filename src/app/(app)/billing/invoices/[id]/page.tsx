@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/states";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
+import { isTicketInvoice } from "@/lib/billing/ticket-invoice";
 import { STATE_LABEL, paymentLabel, balanceCents, defaultInvoiceEmail, invoiceState, ordersWord, overdueNeverSent, paidCents } from "@/lib/billing/invoices";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { trimNumber } from "@/lib/fleet/labels";
@@ -27,6 +28,7 @@ export const metadata = { title: "Invoice" };
 
 const SAVED: Record<string, string> = {
   created: "Draft invoice created from the handed-off order. Check it, then issue it.",
+  created_tickets: "Draft invoice made from the tickets you picked. Check it, then issue it. Nothing was sent.",
   issued: "Issued. The invoice is numbered and locked; send it or download the PDF.",
   sent: "Emailed to the customer with the PDF attached.",
   marked_sent: "Marked as sent by you. Taviron did not email it.",
@@ -58,6 +60,9 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const paid = paidCents(inv);
   const email = defaultInvoiceEmail(inv, formatCents(inv.total_cents), inv.due_date ? formatDate(inv.due_date) : "", sender.name);
   const b = inv.bill_to;
+  // Made from picked tickets (TKINV1): one line per ticket, so the lines show the date, ticket and job site.
+  const fromTickets = isTicketInvoice(inv.lines);
+  const freed = fromTickets ? "tickets" : orders.length > 1 ? "orders" : "order";
 
   return (
     <>
@@ -101,8 +106,36 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-5">
           <Card>
-            <CardHeader title="What it charges" description="From the order as it was handed off for billing; later changes to the order do not change this invoice." />
-            <TableWrap>
+            <CardHeader
+              title="What it charges"
+              description={fromTickets
+                ? "One line per delivery ticket you picked, at the order's price; hauling and delivery for a ticket are on their own lines. Later changes to the orders do not change this invoice."
+                : "From the order as it was handed off for billing; later changes to the order do not change this invoice."}
+            />
+            {fromTickets ? (
+              <TableWrap>
+                <Table stack aria-label="Invoice lines">
+                  <thead><tr><Th>Date</Th><Th>Ticket</Th><Th>Job site</Th><Th>Material</Th><Th align="right">Quantity</Th><Th align="right">Unit price</Th><Th align="right">Amount</Th></tr></thead>
+                  <tbody>
+                    {inv.lines.map((l, i) => {
+                      const tied = l.billed_from !== "ticket";
+                      return (
+                        <Tr key={i}>
+                          <Td label="Date" className="whitespace-nowrap tabular">{tied ? "" : l.delivered_on ? formatDate(l.delivered_on) : ""}</Td>
+                          <Td primary className={tied ? "text-muted" : "whitespace-nowrap font-semibold tabular"}>{tied ? l.description : l.ticket_number}{!tied && l.order_number && <span className="block text-xs font-normal text-muted">Order {l.order_number}</span>}</Td>
+                          <Td label="Job site" empty={tied}>{tied ? "" : l.job_site}</Td>
+                          <Td label="Material" empty={tied}>{tied ? "" : l.material}</Td>
+                          <Td label="Quantity" align="right" className="whitespace-nowrap">{l.quantity != null ? `${trimNumber(String(l.quantity))} ${l.unit_code ?? ""}` : ""}</Td>
+                          <Td label="Unit price" align="right" className="whitespace-nowrap">{l.unit_rate_cents != null ? formatCents(Number(l.unit_rate_cents)) : ""}</Td>
+                          <Td label="Amount" align="right" className="whitespace-nowrap">{formatCents(Number(l.amount_cents))}</Td>
+                        </Tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+              </TableWrap>
+            ) : (
+              <TableWrap>
               <Table aria-label="Invoice lines">
                 <thead><tr><Th>Description</Th><Th align="right" className="hidden sm:table-cell">Quantity</Th><Th align="right" className="hidden sm:table-cell">Rate</Th><Th align="right">Amount</Th></tr></thead>
                 <tbody>
@@ -121,6 +154,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                 </tbody>
               </Table>
             </TableWrap>
+            )}
             <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-y-1 px-5 py-4 text-sm sm:px-6" aria-label="Totals">
               <dt className="text-muted">Subtotal</dt><dd className="text-right tabular">{formatCents(inv.subtotal_cents)}</dd>
               {inv.discount_cents ? <><dt className="text-muted">Discounts</dt><dd className="text-right tabular">−{formatCents(Math.abs(inv.discount_cents))}</dd></> : null}
@@ -133,7 +167,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
 
           {orders.length > 1 && (
             <Card>
-              <CardHeader title={`${orders.length} orders on this invoice`} description="Each line above names its order." />
+              <CardHeader title={`${orders.length} orders on this invoice`} description={fromTickets ? "Each ticket line names its order." : "Each line above names its order."} />
               <ul className="divide-y divide-line border-t border-line" aria-label="Orders on this invoice">
                 {orders.map((o) => (
                   <li key={o.order_id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm sm:px-6">
@@ -258,7 +292,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
 
           {manage && inv.status !== "void" && paid === 0 && (
             <Card>
-              <CardHeader title={inv.status === "draft" ? "Discard this draft" : "Void this invoice"} description={inv.status === "draft" ? `The ${orders.length > 1 ? "orders" : "order"} can be invoiced again.` : `It stays on record with its number and your reason; the ${orders.length > 1 ? "orders" : "order"} can then be invoiced again.`} />
+              <CardHeader title={inv.status === "draft" ? "Discard this draft" : "Void this invoice"} description={inv.status === "draft" ? `The ${freed} can be invoiced again.` : `It stays on record with its number and your reason; the ${freed} can then be invoiced again.`} />
               <CardBody>
                 <form action={voidInvoice} className="space-y-3">
                   <input type="hidden" name="invoice" value={inv.id} />

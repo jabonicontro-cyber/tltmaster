@@ -20,6 +20,8 @@ import { orderCostIncreases } from "@/server/data/costs";
 import { repeatCostChecks } from "@/server/data/repeat-costs";
 import { RepeatCostCheckList } from "@/components/orders/repeat-cost-check";
 import { requirePagePermission } from "@/server/auth";
+import { DeliveryCard } from "@/components/delivery/delivery-card";
+import { getOrderDelivery } from "@/server/data/delivery";
 import { getOrderDispatch } from "@/server/data/dispatch";
 import { liveTicketsForLoads, orderLineTickets } from "@/server/data/tickets";
 import { lineProgress } from "@/lib/tickets/context";
@@ -170,6 +172,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     now: new Date(),
   });
 
+  const delivery = await getOrderDelivery(order.id, access);
   return (
     <>
       <ReturnLink back={back} />
@@ -545,6 +548,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               </p>
             )}
           </Card>
+          {/* Delivery per mile from the base (DLV1): shown once the company set it up; money only with sales access. */}
+          {delivery.state === "ok" && !["not_set_up", "not_applicable"].includes(delivery.facts.status) && (
+            <DeliveryCard facts={delivery.facts} canManage={can(access, "billing.manage")} canEditTowns={can(access, "pricing.edit")} where="order" />
+          )}
           <OrderTrackingCard orderId={order.id} canEdit={can(access, "orders.edit")} />
         </div>
 

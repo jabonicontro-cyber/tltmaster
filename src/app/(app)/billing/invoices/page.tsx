@@ -41,6 +41,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       description="Invoices Taviron issued from handed-off orders, what is paid, and what each customer still owes. Nothing here charges a card or posts to an accounting system."
       actions={<>
         <ButtonLink href="/billing/invoices/combine" variant="ghost">One invoice for several orders</ButtonLink>
+        <ButtonLink href="/billing/tickets" variant="ghost">Invoice picked tickets</ButtonLink>
         <ButtonLink href="/billing?view=handed_off" variant="secondary">Handed-off orders</ButtonLink>
       </>}
     />

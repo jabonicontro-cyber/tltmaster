@@ -71,10 +71,28 @@ const TENANT_TABLES = [
   // EOD1 (20261120026600): close-out records read with dispatch.view, tickets.view or settings.manage; times by members;
   // written only through the close_out_* functions.
   "close_outs", "close_out_carries", "close_out_settings",
+  // DLV1 (20261120027700): delivery miles and towns read by members (typed order miles and charged loads with
+  // orders.view or billing.view); written only through the delivery_* functions (pricing.edit, billing.manage,
+  // settings.manage) and record_site_road_miles (service role).
+  "delivery_settings", "delivery_towns", "delivery_town_miles", "site_delivery_towns", "order_delivery_miles", "site_road_miles", "delivery_load_charges",
+  // TKINV1 (20261120027900): the tickets an invoice made from tickets bills, read with billing.view; written only by
+  // invoice_create_from_tickets (billing.manage) and the void trigger.
+  "invoice_tickets",
 ];
 
 /** Every SECURITY DEFINER function has been reviewed for company checks. Adding one fails this test until it is reviewed. */
 const REVIEWED_DEFINER_FUNCTIONS = [
+  // Invoice from picked tickets (TKINV1, 20261120027900): require_company() and the caller's dispatch bases
+  // (order_base_ok) on every ticket; ticket_invoice_candidates needs billing.view, invoice_create_from_tickets
+  // billing.manage, Taviron issuing and no support visit; ticket ids only (never a company id), each checked against the
+  // caller's company and locked.
+  "public.ticket_invoice_candidates", "public.invoice_create_from_tickets",
+  // Delivery per mile (DLV1, 20261120027700): require_company() and the order's base (order_base_ok) on every order
+  // function; money (rate, amounts) only with private.sales_money_ok(); towns and town miles pricing.edit, typed miles and
+  // adding the charge billing.manage, the trip setting settings.manage, setup materials.edit; record_site_road_miles is
+  // service role only and takes the company from the site; demo_delivery_samples demo_owner_company() only.
+  "public.order_delivery", "public.delivery_setup", "public.delivery_save_settings", "public.delivery_town_save", "public.delivery_town_set_miles",
+  "public.site_set_delivery_town", "public.order_set_delivery_miles", "public.record_site_road_miles", "public.delivery_apply", "public.demo_delivery_samples",
   // TKP1 printable tickets (20261120026100): ticket_pad_reserve needs require_company() and tickets.edit and writes only
   // that company's counter and range (no company id argument; the per-company row is locked FOR UPDATE);
   // ticket_pad_set_start needs require_company() and settings.manage, once, before the first print;

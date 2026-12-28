@@ -1,7 +1,7 @@
 import { AccountantAccess, type AccountantRow } from "@/components/settings/accountant-access";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Building2, BookOpenCheck, LifeBuoy, Calculator, CalendarDays, CalendarPlus, CalendarX2, ClockAlert, Fuel, Navigation, Percent, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
+import { Building2, BookOpenCheck, Milestone, LifeBuoy, Calculator, CalendarDays, CalendarPlus, CalendarX2, ClockAlert, Fuel, Navigation, Percent, Receipt, Database, Hash, Lock, Mail, MapPin, Route, ScrollText, Upload, Users, type LucideIcon } from "lucide-react";
 import {
   BrandingForm,
   CompanySettingsForm,
@@ -17,7 +17,9 @@ import { Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
 import { cn } from "@/lib/cn";
 import { addDays, formatDateTime } from "@/lib/dates";
-import { can, canManageCosts, canSeeCosts, type Access, type AppRole } from "@/lib/permissions";
+import { can, canManageCosts, canSeeCosts, canSeeSalesTotals, type Access, type AppRole } from "@/lib/permissions";
+import { TownsPanel } from "@/components/delivery/towns-panel";
+import { getDeliverySetup } from "@/server/data/delivery";
 import { CostsTab, COST_TABS, type CostTab } from "@/components/settings/costs-tab";
 import { requireAccess } from "@/server/auth";
 import { emailStatusSummary } from "@/server/email/provider";
@@ -102,7 +104,7 @@ const IMPORT_STATUS: Record<string, { label: string; tone: "amber" | "green" | "
 
 const TAB_ICONS: Record<string, LucideIcon> = {
   company: Building2, "closed-days": CalendarX2, "end-of-day": ClockAlert, numbering: Hash, costs: Calculator, "material-costs": Calculator, markups: Percent, fuel: Fuel, invoicing: Receipt, email: Mail, dispatch: Route, bases: MapPin, "time-off": CalendarDays,
-  permissions: Users, accountants: BookOpenCheck, support: LifeBuoy, security: Lock, sample: Database, import: Upload, "shift-offers": CalendarPlus, gps: Navigation, audit: ScrollText,
+  towns: Milestone, permissions: Users, accountants: BookOpenCheck, support: LifeBuoy, security: Lock, sample: Database, import: Upload, "shift-offers": CalendarPlus, gps: Navigation, audit: ScrollText,
 };
 
 type Group = "Company" | "Operations" | "Access" | "System";
@@ -117,6 +119,8 @@ const TABS: Array<{ key: string; label: string; group: Group; visible: (a: Acces
   { key: "closed-days", label: "Closed days and holidays", group: "Operations", visible: () => true },
   { key: "end-of-day", label: "End of day", group: "Operations", visible: () => true },
   { key: "bases", label: "Dispatch Bases", group: "Operations", visible: (a) => can(a, "settings.manage") || can(a, "users.manage") || can(a, "dispatch.view") },
+  // Delivery per mile from the base (DLV1, owner 2026-12-28): the town list sits with the other pricing settings.
+  { key: "towns", label: "Delivery towns and miles", group: "Operations", visible: (a) => can(a, "materials.view") || can(a, "pricing.edit") || can(a, "settings.manage") },
   { key: "time-off", label: "Time off", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "shift-offers", label: "Shift offers", group: "Operations", visible: (a) => can(a, "settings.manage") },
   { key: "gps", label: "GPS and hours", group: "Operations", visible: (a) => can(a, "settings.manage") },
@@ -302,6 +306,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       ]);
       content = <BasesPanel bases={bases} summary={summary} allowance={allowance} people={people} access={members} canEdit={can(access, "settings.manage")} canManagePeople={can(access, "users.manage")} crossBase={cross.error ? null : Boolean((cross.data as { cross_base_dispatch?: boolean } | null)?.cross_base_dispatch)} />;
     }
+  } else if (tab === "towns") {
+    const data = await getDeliverySetup({ money: canSeeSalesTotals(access), today });
+    content = <TownsPanel data={data} canEditTowns={can(access, "pricing.edit")} canSetTrip={can(access, "settings.manage")} canSetUp={can(access, "materials.edit")} money={canSeeSalesTotals(access)} />;
   } else if (tab === "time-off") {
     const chain = await approvalChain();
     content = (
@@ -718,7 +725,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           ))}
         </nav>
       )}
-      {!can(access, "settings.manage") ? (
+      {!can(access, "settings.manage") && !(tab === "towns" && can(access, "pricing.edit")) ? (
         <p className="mb-3 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink">
           You can view these settings. Changing them needs the company settings permission (an owner or administrator).
         </p>
