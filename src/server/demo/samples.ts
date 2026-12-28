@@ -2731,7 +2731,7 @@ async function supportSampleReply(db: Db): Promise<number> {
   return 1;
 }
 
-/** The instructions on the trip-time sample orders (CYC1), and the note on today's sample load. */
+/** The instructions on the trip-time sample history orders (CYC1), and the note on today's sample load. */
 export const TRIP_SAMPLE_NOTE = "Demo: sample trips for learned trip times (fictional).";
 
 /**
@@ -2740,7 +2740,7 @@ export const TRIP_SAMPLE_NOTE = "Demo: sample trips for learned trip times (fict
  * two weeks back (so no other sample day is touched): the first pit and job site 3 days of 4 loads, a second 2 days of 4,
  * a third one day of 3 (fewer than 5 trips: "not enough trips yet"); each day's loads on one truck, one after another,
  * tickets entered and accepted. And one load of today at the first job site, at the site longer than usual, for the
- * running-late note. The history is made once per 60 days and today's load once per day; a second run adds nothing.
+ * running-late note, and one open load tomorrow there, for Plan the day. The history is made once per 60 days and today's load once per day; a second run adds nothing.
  * Aggregate demos only (freight stops are not learned from). Nothing before 20261120027800 is installed.
  */
 async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<number> {
@@ -2773,10 +2773,11 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
   const qty = 12;
   let n = 0;
 
-  const newOrder = async (s: Site, pickup: string, from: string, to: string) => {
+  const DAY_ORDER = "Demo: a trip at a job site with learned trip times (fictional).";
+  const newOrder = async (s: Site, pickup: string, from: string, to: string, instructions = TRIP_SAMPLE_NOTE) => {
     const o = (await must("trip sample order", db.rpc("save_order_draft", { p_payload: {
       customer_id: s.customer_id, order_date: from, project_name: `${s.site_label || s.site_line1} · ${src.description}`,
-      job_instructions: TRIP_SAMPLE_NOTE, site_label: s.site_label, site_line1: s.site_line1, site_city: s.site_city,
+      job_instructions: instructions, site_label: s.site_label, site_line1: s.site_line1, site_city: s.site_city,
       lines: [{ kind: src.kind, calc_method: "per_unit", material_id: src.material_id, description: src.description, unit_code: src.unit_code, quantity: String(qty * 12), unit_rate_cents: Number(src.unit_rate_cents), taxable: src.taxable }],
     } }))) as { order_id: string; order_number: string };
     await must("pickup", db.rpc("set_order_pickup", { p_order: o.order_id, p_location: pickup }));
@@ -2796,7 +2797,7 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
     return null;
   };
 
-  const recent = await db.from("orders").select("id").eq("job_instructions", TRIP_SAMPLE_NOTE).lt("scheduled_start", today).gte("scheduled_end", addDays(today, -60)).limit(1);
+  const recent = await db.from("orders").select("id").eq("job_instructions", TRIP_SAMPLE_NOTE).gte("scheduled_end", addDays(today, -60)).limit(1);
   if (!recent.error && !(recent.data ?? []).length) {
     // Six weekdays, the newest 16 days back.
     const days: string[] = [];
@@ -2834,13 +2835,22 @@ async function tripTimeSamples(db: Db, today: string, notes: string[]): Promise<
   if (!todays.error && !(todays.data ?? []).length) {
     const tz = (((await db.from("company_settings").select("timezone").maybeSingle()).data ?? null) as { timezone?: string | null } | null)?.timezone || "America/Chicago";
     const start = Math.max(0, minutesNow(tz) - 120);
-    const o = await newOrder(site(0), pit(0), today, today);
+    const o = await newOrder(site(0), pit(0), today, today, DAY_ORDER);
     const saved = await db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: today, start_time: hhmm(start), end_time: hhmm(Math.min(start + 180, 23 * 60 + 59)), planned_quantity: String(qty), unit_code: src.unit_code, notes: TRIP_SAMPLE_NOTE } });
     if (!saved.error) {
       const loadId = (saved.data as { load_id: string }).load_id;
       if (await assignTo(loadId, null)) n++;
       else await db.rpc("cancel_order_load", { p_load_id: loadId, p_reason: "Demo: no truck free for this sample trip." });
     }
+  }
+  // Tomorrow: one open load at the first pit and job site, so Plan the day shows its trip time (left for the dispatcher).
+  const PLANNED = "Demo: a planned trip at a job site with learned trip times (fictional).";
+  const tomorrow = addDays(today, 1);
+  const planned = await db.from("order_loads").select("id").eq("load_date", tomorrow).eq("notes", PLANNED).limit(1);
+  if (!planned.error && !(planned.data ?? []).length) {
+    const o = await newOrder(site(0), pit(0), tomorrow, tomorrow, DAY_ORDER);
+    const saved = await db.rpc("save_order_load", { p_payload: { order_id: o.order_id, load_date: tomorrow, start_time: "08:00", end_time: "09:00", planned_quantity: String(qty), unit_code: src.unit_code, notes: PLANNED } });
+    if (!saved.error) n++;
   }
   const { data, error } = await db.rpc("demo_trip_time_samples", { p_note: TRIP_SAMPLE_NOTE });
   if (missing(error)) return n;
