@@ -63,6 +63,8 @@ const TENANT_TABLES = [
   "yard_fuel_tanks", "yard_fuel_deliveries", "yard_fuel_delivery_prices", "yard_fuel_fills", "yard_fuel_fill_costs",
   // PHONE1 (20261120027500): the driver's location consent and the daily miles kept after 90 days.
   "driver_location_consents", "driver_daily_miles",
+  // PINV1 (20261120027640): parts invoices; the prices only with maintenance.costs.
+  "parts_invoices", "parts_invoice_lines", "parts_invoice_prices",
   "yard_fuel_readings", "yard_fuel_settings", "yard_fuel_check_reviews",
   // FB1 (20261120026300): the reporter reads their own rows only; the Taviron team through platform_feedback_list.
   "feedback_reports",
@@ -629,6 +631,16 @@ const REVIEWED_DEFINER_FUNCTIONS = [
   // from require_company(), needs billing.view and a base of the caller (my_bases), and reads only that company's orders
   // through private.billing_line_charges (invoker, not callable by app users).
   "public.billing_charges",
+  // Scan a parts invoice (PINV1, 20261120027640; tests/db/parts-invoices.test.ts): submit takes the company from
+  // require_company() and needs maintenance.manage (prices only with maintenance.costs outside a support visit), checks
+  // parts, trucks (own fleet), work orders (open) and bases (my_bases) through the private helpers, which get the
+  // company from it; confirm_prices needs maintenance.costs, refuses support visits and checks the base; photo_begin
+  // needs maintenance.manage and the person who entered it (or a cost holder); photo_path only for maintenance.costs.
+  // hold_reading is service role only (the scan route) and refuses a person who is not an active member of the company.
+  // demo_parts_invoice_samples: the demo owner only (demo_owner_company).
+  "public.parts_invoice_submit", "public.parts_invoice_confirm_prices", "public.parts_invoice_hold_reading",
+  "public.parts_invoice_photo_begin", "public.parts_invoice_photo_path", "public.demo_parts_invoice_samples",
+  "private.parts_invoice_truck", "private.parts_invoice_work_order",
 ];
 
 /**
@@ -652,7 +664,9 @@ const COMPANY_ID_ARGUMENT_REVIEWED = ["public.switch_company", "public.platform_
   "public.billing_service_onboarding_failed", "public.billing_service_sync_subscription", "public.billing_service_invoice_failed",
   "public.billing_service_invoice_paid", "public.billing_service_store_coupon", "public.billing_service_upgrade_result", "public.billing_service_set_checkout",
   // MFA2: the company whose owner a Taviron Admin resets (Admin level checked in each; the owner must belong to it).
-  "public.platform_mfa_reset_targets", "public.platform_mfa_reset_begin"]; // delivery_proof_issue: service role only (L2)
+  "public.platform_mfa_reset_targets", "public.platform_mfa_reset_begin",
+  // PINV1: service role only (the scan route holds the prices a reading found for the signed-in person's own company).
+  "public.parts_invoice_hold_reading"]; // delivery_proof_issue: service role only (L2)
 
 interface World {
   ids: Awaited<ReturnType<typeof sampleIds>>;
