@@ -24,7 +24,8 @@ describe("trip times", () => {
     const t = fromRow(row({ drive_back_trips: 4, drive_back_minutes: 33, round_trip_minutes: 98 }));
     expect(t.parts.drive_back.minutes).toBeNull(); // even if a figure came back
     expect(t.roundTripMinutes).toBeNull();
-    expect(tripSentence(t)).toBe("Trip times from Kessler Quarry: Not enough trips yet (4 of 5).");
+    expect(tripSentence(t)).toBe("Trip times from Kessler Quarry: drive back not enough trips yet (4 of 5).");
+    expect(tripSentence(fromRow(row({ trips: 3, load_trips: 3, drive_out_trips: 3, unload_trips: 2, drive_back_trips: 1 })))).toBe("Trip times from Kessler Quarry: Not enough trips yet (3 of 5).");
     expect(partsLine(t)).toBe("Loading 15 min · Drive out 30 min · Unloading 20 min · Drive back not enough trips yet");
     expect(tripSentence(fromRow(row({ trips: 0, load_trips: 0, drive_out_trips: 0, unload_trips: 0, drive_back_trips: 0 })))).toBeNull();
     expect(tripSentence(fromRow(row({ pit_name: null })))).toBeNull(); // no pit: nothing is said

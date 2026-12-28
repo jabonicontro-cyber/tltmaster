@@ -5,7 +5,8 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Notice } from "@/components/ui/states";
 import { Table, TableWrap, Td, Th, Tr } from "@/components/ui/table";
-import { formatDate } from "@/lib/dates";
+import { formatDate, todayIn } from "@/lib/dates";
+import { businessToday } from "@/server/data/settings";
 import { durationLabel, estimateLabel, loadsPerDay, loadsPerDayLabel, MIN_TRIPS, notEnoughLabel, PART_LABEL, TRIP_PARTS } from "@/lib/dispatch/trip-times";
 import { plural } from "@/lib/plural";
 import { can } from "@/lib/permissions";
@@ -22,7 +23,7 @@ export const metadata = { title: "Trip times" };
 export default async function TripTimesPage() {
   const say = await getSay();
   const access = await requirePagePermission("dispatch.view");
-  const [list, settings] = await Promise.all([tripTimesList(), tripTimeSettings()]);
+  const [list, settings, { timezone }] = await Promise.all([tripTimesList(), tripTimeSettings(), businessToday()]);
   const header = (
     <PageHeader
       title="Trip times"
@@ -81,12 +82,12 @@ export default async function TripTimesPage() {
                             <span className="block text-xs text-muted">{estimateLabel(t.roundTripTrips)}</span>
                           </>
                         ) : (
-                          <Badge tone="gray">{notEnoughLabel(Math.min(...TRIP_PARTS.map((p) => t.parts[p].trips)))}</Badge>
+                          <Badge tone="gray">{t.trips < MIN_TRIPS ? notEnoughLabel(t.trips) : `${TRIP_PARTS.filter((p) => t.parts[p].minutes === null).map((p) => PART_LABEL[p]).join(", ")}: ${notEnoughLabel(Math.min(...TRIP_PARTS.map((p) => t.parts[p].trips))).toLowerCase()}`}</Badge>
                         )}
                       </Td>
                       <Td className="text-right tabular">
                         {t.trips}
-                        {t.lastTripAt && <span className="block text-xs text-muted">last {formatDate(t.lastTripAt.slice(0, 10))}</span>}
+                        {t.lastTripAt && <span className="block text-xs text-muted">last {formatDate(todayIn(timezone, new Date(t.lastTripAt)))}</span>}
                       </Td>
                     </Tr>
                   );

@@ -129,7 +129,10 @@ export function tripSentence(t: TripTimes | null | undefined, window?: { start?:
     return `Typical round trip from ${t.pitName}: ${durationLabel(t.roundTripMinutes)}${perDay ? `, ${loadsPerDayLabel(perDay)}` : ""}. ${estimateLabel(t.roundTripTrips)}.`;
   }
   if (t.trips === 0) return null;
-  return `Trip times from ${t.pitName}: ${notEnoughLabel(Math.min(...TRIP_PARTS.map((p) => t.parts[p].trips)))}.`;
+  if (t.trips < MIN_TRIPS) return `Trip times from ${t.pitName}: ${notEnoughLabel(t.trips)}.`;
+  // Enough trips, but a part is short (often driving back: the last load of a day has none).
+  const short = TRIP_PARTS.filter((p) => t.parts[p].minutes === null);
+  return `Trip times from ${t.pitName}: ${short.map((p) => `${PART_LABEL[p].toLowerCase()} ${notEnoughLabel(t.parts[p].trips).toLowerCase()}`).join(", ")}.`;
 }
 
 /** "Loading 15 min · Drive out 30 min · Unloading 20 min · Drive back 25 min" (a part under 5 trips reads "not enough trips yet"). */

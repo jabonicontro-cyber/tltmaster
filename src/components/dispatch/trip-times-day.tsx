@@ -20,7 +20,9 @@ export interface DayJob {
  */
 export function TripTimesForDay({ jobs, trips }: { jobs: DayJob[]; trips: Record<string, TripTimes> }) {
   if (!jobs.length) return null;
-  const known = jobs.filter((j) => tripSentence(trips[j.orderId], { start: j.windowStart, end: j.windowEnd }));
+  // Jobs with a learned round trip first, then those still collecting trips.
+  const known = jobs.filter((j) => tripSentence(trips[j.orderId], { start: j.windowStart, end: j.windowEnd }))
+    .sort((a, b) => Number(trips[b.orderId]?.roundTripMinutes != null) - Number(trips[a.orderId]?.roundTripMinutes != null));
   const unknown = jobs.length - known.length;
   return (
     <Card className="mb-5">

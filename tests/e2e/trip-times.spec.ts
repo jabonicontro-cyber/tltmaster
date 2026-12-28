@@ -47,7 +47,7 @@ test("a dispatcher sees learned trip times and a running-late note in the demo",
   // Plan the day (tomorrow): the sample open load's job shows its trip time; nothing is assigned by it.
   await page.goto("/dispatch/plan");
   await expect(page.getByRole("heading", { level: 2, name: "Trip times for this day's jobs" }).or(page.getByText("Trip times for this day's jobs")).first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId("plan-trip-estimate").first()).toContainText("Typical round trip from");
+  await expect(page.getByTestId("plan-trip-estimate").first()).toContainText(/Typical round trip from .+ about \d+ loads? .+ Estimate from \d+ trips/);
 
   // Settings → Dispatch rules: the Dispatcher mode reads the setting but cannot change it (settings.manage).
   await page.goto("/settings?tab=dispatch");
